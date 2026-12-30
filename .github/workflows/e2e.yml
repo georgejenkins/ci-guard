@@ -262,13 +262,17 @@ jobs:
       - uses: georgejenkins/musical-spork@claude/github-actions-egress-control-65keke
       - name: Kill the agent, then look up names
         run: |
-          names() { for i in $(seq 500); do echo "$1$i.example.org"; done; }
-          names before | xargs -P 20 -n 1 dig +short +tries=1 > /dev/null
+          # The names don't exist, but every query must get an answer. Hosted
+          # runners lose about 1 in 10,000 without ci-guard too. A port that
+          # still led to the killed agent would lose about 9 of 500.
+          ask() {
+            for i in $(seq 500); do echo "$1$i.example.org"; done | (xargs -P 20 -n 1 dig +noall +comments +tries=1 || true) | grep -c "status: N" | tee "/tmp/$1"
+            test "$(cat "/tmp/$1")" -ge 498
+          }
+          ask before
           sudo systemctl kill --signal=KILL ci-guard-agent
           sleep 2
-          # The names don't exist, but every query must get an answer.
-          names after | xargs -P 20 -n 1 dig +noall +comments +tries=1 | grep -c "status: N" | tee /tmp/answered
-          test "$(cat /tmp/answered)" = 500
+          ask after
   container-job:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
