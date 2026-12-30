@@ -137,6 +137,32 @@ func systemServers(files ...string) (out []netip.AddrPort) {
 	return out
 }
 
+// OwnNames returns a function that reports whether a name is the VM's own, with
+// or without its domain. Programs such as sudo and git look it up.
+func OwnNames() func(name string) bool {
+	self, _ := os.Hostname()
+	return ownNames(self, "/run/systemd/resolve/resolv.conf", "/etc/resolv.conf")
+}
+
+func ownNames(self string, files ...string) func(string) bool {
+	self = strings.ToLower(self)
+	names := map[string]bool{"localhost": true, self: true}
+	for _, name := range files {
+		data, _ := os.ReadFile(name)
+		for line := range strings.Lines(string(data)) {
+			f := strings.Fields(line)
+			if len(f) < 2 || (f[0] != "search" && f[0] != "domain") {
+				continue
+			}
+			for _, domain := range f[1:] {
+				names[self+"."+strings.ToLower(strings.Trim(domain, "."))] = true
+			}
+		}
+	}
+	delete(names, "")
+	return func(name string) bool { return names[strings.ToLower(name)] }
+}
+
 // upstream returns the server that gets a query sent to server.
 func (r *Resolver) upstream(server netip.AddrPort) netip.AddrPort {
 	// Only root can have a server on this port of the VM itself.

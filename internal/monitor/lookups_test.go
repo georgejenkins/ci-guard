@@ -144,6 +144,16 @@ func TestLookupsThroughDocker(t *testing.T) {
 	forward(45.01, "172.18.0.2:7006", "late.example")
 	ask(45, container(webID, 501, 45))
 
+	// Two containers ask one after the other, and Docker from its own address.
+	ask(47, container(appID, 603, 47))
+	forward(47.01, "127.0.0.1:7007", "first.example")
+	ask(47.5, container(webID, 502, 47.5))
+	forward(47.51, "127.0.0.1:7008", "second.example")
+	// These two ask at the same time.
+	ask(49, container(appID, 604, 49))
+	ask(49.02, container(webID, 503, 49))
+	forward(49.03, "127.0.0.1:7009", "either.example")
+
 	expect(t, lines(m.Report(sec(50))),
 		"web.example container [0] wget web",
 		"app.example container [1] wget app",
@@ -151,6 +161,9 @@ func TestLookupsThroughDocker(t *testing.T) {
 		"only.example container [3] wget app",
 		"registry.example docker [3] dockerd",
 		"late.example container [3] wget web",
+		"first.example container [3] wget app",
+		"second.example container [3] wget web",
+		"either.example docker [3] dockerd",
 	)
 }
 

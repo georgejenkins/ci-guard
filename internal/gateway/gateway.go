@@ -11,7 +11,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -114,13 +113,12 @@ func (g *gateway) start(ctx context.Context) error {
 	c := g.config
 	o := resolver.Options{Log: func(q resolver.Query) { g.add(Event{Lookup: &q}) }, Strict: c.enforce()}
 	if c.Policy != nil {
-		// Programs such as sudo look up the VM's own name. That stays on the VM.
-		self, _ := os.Hostname()
+		own := resolver.OwnNames()
 		o.Blocked = func(name string) bool {
 			if !c.enforce() {
 				return c.Policy.Blocks(name)
 			}
-			return !c.Policy.AllowsHost(name) && name != "localhost" && !strings.EqualFold(name, self)
+			return !c.Policy.AllowsHost(name) && !own(name)
 		}
 		if c.enforce() {
 			o.Alias = func(name string) bool { return !c.Policy.Blocks(name) }

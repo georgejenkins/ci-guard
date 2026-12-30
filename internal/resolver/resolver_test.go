@@ -600,6 +600,25 @@ func TestBlockedNames(t *testing.T) {
 	})
 }
 
+func TestOwnNames(t *testing.T) {
+	file := t.TempDir() + "/resolv.conf"
+	if err := os.WriteFile(file, []byte("nameserver 127.0.0.53\nsearch compute.example. Corp.Example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	own := ownNames("IP-10-0-0-4", file, "/missing")
+	for name, want := range map[string]bool{
+		"localhost": true, "ip-10-0-0-4": true, "IP-10-0-0-4.compute.example": true, "ip-10-0-0-4.corp.example": true,
+		"": false, "compute.example": false, "x.compute.example": false, "ip-10-0-0-4.evil.example": false, "x.ip-10-0-0-4.compute.example": false,
+	} {
+		if own(name) != want {
+			t.Errorf("%q: got %v", name, !want)
+		}
+	}
+	if own := ownNames("", file); own("") || own("compute.example") {
+		t.Error("a VM without a name owns a name")
+	}
+}
+
 // The VM's own resolver may look up an alias and its target separately.
 func TestAliases(t *testing.T) {
 	if !inNamespace(t) {

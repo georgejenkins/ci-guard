@@ -39,6 +39,8 @@ const (
 	maxLookups  = 50000
 	maxLookupIP = 256
 	askerAge    = 5 * time.Second
+	askerDelay  = 500 * time.Millisecond
+	askerMargin = 100 * time.Millisecond
 	maxRecent   = 200
 )
 
@@ -151,8 +153,17 @@ func (m *Monitor) asker(l *lookup) Chain {
 			return s.chain
 		}
 	}
-	if len(l.askers) == 1 && !l.askers[0].time.After(l.Time) {
-		return l.askers[0].chain
+	// Docker may ask from the VM's own address. It passes a query on at once, so
+	// the last to ask is the one, unless another asked at about the same time.
+	var before []send
+	for _, s := range l.askers {
+		if s.time.Before(l.Time.Add(askerMargin)) {
+			before = append(before, s)
+		}
+	}
+	slices.SortFunc(before, func(a, b send) int { return b.time.Compare(a.time) })
+	if len(before) == 1 || (len(before) > 1 && l.Time.Sub(before[0].time) < askerDelay && before[0].time.Sub(before[1].time) > askerMargin) {
+		return before[0].chain
 	}
 	return l.chain
 }

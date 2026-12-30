@@ -12,13 +12,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/georgejenkins/musical-spork/internal/gateway"
 	"github.com/georgejenkins/musical-spork/internal/monitor"
 	"github.com/georgejenkins/musical-spork/internal/redact"
+	"github.com/georgejenkins/musical-spork/internal/resolver"
 )
 
 // The gateway is a service of its own, so that filtering goes on if the agent
@@ -171,13 +171,12 @@ func (e *events) sync(ctx context.Context) error {
 
 // record sends what the gateway saw to a monitor.
 func record(m *monitor.Monitor) func(gateway.Event) {
-	// Programs such as sudo look up the VM's own name. That stays on the VM.
-	self, _ := os.Hostname()
+	own := resolver.OwnNames()
 	return func(e gateway.Event) {
 		switch {
 		case e.Lookup != nil:
 			q := e.Lookup
-			if strings.EqualFold(q.Name, self) {
+			if own(q.Name) {
 				return
 			}
 			m.Lookup(monitor.Lookup{
