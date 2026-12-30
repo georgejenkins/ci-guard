@@ -534,7 +534,7 @@ func TestBlockedNames(t *testing.T) {
 	rec := new(recorder)
 	_, stop := start(t, Options{
 		Log: rec.log, Strict: true, Blocked: func(name string) bool { return !strings.HasSuffix(name, "allowed.example") },
-		servers: Servers{list: []netip.AddrPort{netip.MustParseAddrPort("198.51.100.1:53")}},
+		servers: Servers{netip.MustParseAddrPort("198.51.100.1:53")},
 	})
 	defer stop()
 
@@ -603,35 +603,29 @@ func TestBlockedNames(t *testing.T) {
 }
 
 func TestServers(t *testing.T) {
-	parse := func(list ...string) (out []netip.AddrPort) {
-		for _, s := range list {
-			out = append(out, netip.MustParseAddrPort(s+":53"))
-		}
-		return out
-	}
 	const azure, stub, github = "168.63.129.16", "127.0.0.53", "127.0.0.100"
 	for _, c := range []struct {
-		name   string
-		list   []netip.AddrPort
-		stub   string
-		server string
-		want   string
+		name         string
+		list         []string
+		server, want string
 	}{
-		{"the usual", parse(azure, stub), stub, stub, stub},
-		{"GitHub's own", parse(azure, github, stub, azure), stub, github, stub},
-		{"GitHub's own, without systemd-resolved", parse(github, azure), "", github, azure},
-		{"the VM's server directly", parse(azure, stub), stub, azure, azure},
-		{"someone else's", parse(azure, stub), stub, "1.1.1.1", azure},
-		{"one that a job runs", parse(azure, stub), stub, "127.0.0.1", "127.0.0.1"},
-		{"only a local one", parse("127.0.0.1"), "", "127.0.0.1", "127.0.0.1"},
-		{"only a local one, asked for another", parse("127.0.0.1"), "", "1.1.1.1", "127.0.0.1"},
-		{"no settings", nil, "", "1.1.1.1", "1.1.1.1"},
+		{"the usual", []string{azure, stub}, stub, stub},
+		{"GitHub's own", []string{azure, github, stub, azure}, github, azure},
+		{"systemd-resolved, next to GitHub's own", []string{azure, github, stub, azure}, stub, stub},
+		{"GitHub's own, without systemd-resolved", []string{github, azure}, github, azure},
+		{"the VM's server directly", []string{azure, stub}, azure, azure},
+		{"someone else's", []string{azure, stub}, "1.1.1.1", azure},
+		{"one that a job runs", []string{azure, stub}, "127.0.0.1", "127.0.0.1"},
+		{"only a local one", []string{"127.0.0.1"}, "127.0.0.1", "127.0.0.1"},
+		{"only a local one, asked for another", []string{"127.0.0.1"}, "1.1.1.1", "127.0.0.1"},
+		{"no settings", nil, "1.1.1.1", "1.1.1.1"},
 	} {
-		s := Servers{list: c.list}
-		if c.stub != "" {
-			s.stub = parse(c.stub)[0]
+		at := func(a string) netip.AddrPort { return netip.MustParseAddrPort(a + ":53") }
+		var s Servers
+		for _, a := range c.list {
+			s = append(s, at(a))
 		}
-		if got := s.Replace(parse(c.server)[0]); got != parse(c.want)[0] {
+		if got := s.Replace(at(c.server)); got != at(c.want) {
 			t.Errorf("%s: got %v, want %s", c.name, got, c.want)
 		}
 	}

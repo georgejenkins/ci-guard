@@ -23,8 +23,11 @@ def answer(query, client):
     listen.sendto(reply, client)
 while True: threading.Thread(target=answer, args=listen.recvfrom(4096), daemon=True).start()
 P
-sudo cp --remove-destination /dev/stdin /etc/resolv.conf <<< "nameserver 127.0.0.100
+sudo install -m 644 /dev/stdin /etc/resolv.conf <<< "nameserver 127.0.0.100
 nameserver 127.0.0.53
 $(grep -v '^#' /run/systemd/resolve/resolv.conf)"
 sleep 1
-getent ahostsv4 api.github.com | grep -q "^127.0.0.2 " && getent hosts github.com
+cat "$RUNNER_TEMP/local-dns.log" /etc/resolv.conf
+getent ahostsv4 api.github.com | tee "$RUNNER_TEMP/api"
+grep -q "^127.0.0.2 " "$RUNNER_TEMP/api"
+getent hosts github.com

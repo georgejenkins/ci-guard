@@ -96,7 +96,7 @@ func New(o Options) (*Resolver, error) {
 		ctx:      ctx,
 		stop:     stop,
 	}
-	if r.servers.list == nil {
+	if r.servers == nil {
 		r.servers = SystemServers()
 	}
 	var err error
@@ -121,19 +121,12 @@ func New(o Options) (*Resolver, error) {
 func (r *Resolver) Port() uint16 { return r.port }
 
 // Servers are the VM's own DNS servers.
-type Servers struct {
-	list []netip.AddrPort
-	// stub is where systemd-resolved listens, if it runs.
-	stub netip.AddrPort
-}
+type Servers []netip.AddrPort
 
-// SystemServers reads the VM's settings.
+// SystemServers reads the VM's settings. The first file has the servers that
+// systemd-resolved asks.
 func SystemServers() Servers {
-	s := Servers{list: listServers("/run/systemd/resolve/resolv.conf", "/etc/resolv.conf")}
-	if list := listServers("/run/systemd/resolve/stub-resolv.conf"); len(list) > 0 {
-		s.stub = list[0]
-	}
-	return s
+	return listServers("/run/systemd/resolve/resolv.conf", "/etc/resolv.conf")
 }
 
 func listServers(files ...string) (out []netip.AddrPort) {
@@ -155,27 +148,30 @@ func listServers(files ...string) (out []netip.AddrPort) {
 	return out
 }
 
+// stub is where systemd-resolved listens. In enforce mode its own queries go
+// through a resolver like this one too.
+var stub = netip.MustParseAddrPort("127.0.0.53:53")
+
 // Replace returns the server that gets a query sent to server, if programs may
 // not choose one.
 //
 // Some hosted runners have another DNS server on the VM, which GitHub adds to
 // the VM's settings. It says that api.github.com is a proxy on the VM, and that
-// would keep the traffic away from ci-guard's. The regular one doesn't.
+// would keep the traffic away from ci-guard's. A server outside the VM is asked
+// instead.
 func (s Servers) Replace(server netip.AddrPort) netip.AddrPort {
-	listed := slices.Contains(s.list, server)
-	remote := slices.IndexFunc(s.list, func(a netip.AddrPort) bool { return !a.Addr().IsLoopback() })
+	listed := slices.Contains(s, server)
+	remote := slices.IndexFunc(s, func(a netip.AddrPort) bool { return !a.Addr().IsLoopback() })
 	switch {
+	case server == stub, listed && !server.Addr().IsLoopback():
+		return server
 	case server.Addr().IsLoopback() && !listed:
 		// Only root can have a server on this port of the VM itself.
 		return server
-	case listed && !server.Addr().IsLoopback():
-		return server
-	case server.Addr().IsLoopback() && s.stub.IsValid():
-		return s.stub
 	case remote >= 0:
-		return s.list[remote]
-	case len(s.list) > 0 && !listed:
-		return s.list[0]
+		return s[remote]
+	case len(s) > 0 && !listed:
+		return s[0]
 	}
 	return server
 }
