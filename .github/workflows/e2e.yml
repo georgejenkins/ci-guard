@@ -199,8 +199,6 @@ jobs:
           go-version-file: go.mod
       - name: Start the policy server
         env:
-          VM_WORKSPACE: ${{ github.workspace }}
-          VM_TEMP: ${{ runner.temp }}
           REPOSITORY_ID: ${{ github.repository_id }}
           OWNER_ID: ${{ github.repository_owner_id }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
@@ -210,9 +208,11 @@ jobs:
           sed -e "s|\$REPOSITORY_ID|$REPOSITORY_ID|; s|\$WORKFLOW_REF|$WORKFLOW_REF|; s|\$DOCKER|restricted|" \
             e2e/enforce/policy.yml | tee "$RUNNER_TEMP/policies/enforce.yml"
           chmod -R a+rwX "$RUNNER_TEMP"
+          # The runner changes the VM's paths in this step to the container's.
+          work="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/__w"}}{{.Source}}{{end}}{{end}}' "$(hostname)")"
           in_vm() { docker run --rm --privileged --pid host alpine:3 nsenter -t 1 -m -u -i -n -- "$@"; }
           in_vm systemd-run --unit=policy-server --uid=runner --service-type=oneshot --remain-after-exit \
-            --working-directory="$VM_WORKSPACE" --setenv=RUNNER_TEMP="$VM_TEMP" --setenv=OWNER_ID="$OWNER_ID" \
+            --working-directory="$work/${GITHUB_WORKSPACE#/__w/}" --setenv=RUNNER_TEMP="$work/_temp" --setenv=OWNER_ID="$OWNER_ID" \
             bash e2e/server.sh policies || { in_vm journalctl --no-pager -u policy-server; exit 1; }
       - name: Set up
         id: start
