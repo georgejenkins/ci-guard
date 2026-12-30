@@ -336,7 +336,7 @@ func TestResolver(t *testing.T) {
 	}
 
 	// This process's own lookups aren't recorded.
-	d := netfilter.Dialer()
+	d := netfilter.Dialer(nil)
 	c, err := d.Dial("udp", "127.0.0.53:53")
 	if err != nil {
 		t.Fatal(err)
@@ -437,7 +437,7 @@ func TestPortsUsedAgain(t *testing.T) {
 		rec.wait(t, name)
 		// The agent's own lookups must not leave traces either.
 		if i < 100 {
-			conn, err := netfilter.Dialer().Resolver.Dial(t.Context(), "udp", "127.0.0.53:53")
+			conn, err := netfilter.Dialer(nil).Resolver.Dial(t.Context(), "udp", "127.0.0.53:53")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -532,9 +532,11 @@ func TestBlockedNames(t *testing.T) {
 		}()
 	}
 	rec := new(recorder)
-	r, stop := start(t, Options{Log: rec.log, Strict: true, Blocked: func(name string) bool { return !strings.HasSuffix(name, "allowed.example") }})
+	_, stop := start(t, Options{
+		Log: rec.log, Strict: true, Blocked: func(name string) bool { return !strings.HasSuffix(name, "allowed.example") },
+		servers: Servers{list: []netip.AddrPort{netip.MustParseAddrPort("198.51.100.1:53")}},
+	})
 	defer stop()
-	r.servers = []netip.AddrPort{netip.MustParseAddrPort("198.51.100.1:53")}
 
 	conn := dial(t, "udp", "127.0.0.53:53")
 	if a := exchange(t, conn, ask(t, 1, "www.allowed.example.", dnsmessage.TypeA)); len(a.addrs) != 1 {
@@ -598,6 +600,41 @@ func TestBlockedNames(t *testing.T) {
 		t.Errorf("%s got %q", address, msg)
 		return true
 	})
+}
+
+func TestServers(t *testing.T) {
+	parse := func(list ...string) (out []netip.AddrPort) {
+		for _, s := range list {
+			out = append(out, netip.MustParseAddrPort(s+":53"))
+		}
+		return out
+	}
+	const azure, stub, github = "168.63.129.16", "127.0.0.53", "127.0.0.100"
+	for _, c := range []struct {
+		name   string
+		list   []netip.AddrPort
+		stub   string
+		server string
+		want   string
+	}{
+		{"the usual", parse(azure, stub), stub, stub, stub},
+		{"GitHub's own", parse(azure, github, stub, azure), stub, github, stub},
+		{"GitHub's own, without systemd-resolved", parse(github, azure), "", github, azure},
+		{"the VM's server directly", parse(azure, stub), stub, azure, azure},
+		{"someone else's", parse(azure, stub), stub, "1.1.1.1", azure},
+		{"one that a job runs", parse(azure, stub), stub, "127.0.0.1", "127.0.0.1"},
+		{"only a local one", parse("127.0.0.1"), "", "127.0.0.1", "127.0.0.1"},
+		{"only a local one, asked for another", parse("127.0.0.1"), "", "1.1.1.1", "127.0.0.1"},
+		{"no settings", nil, "", "1.1.1.1", "1.1.1.1"},
+	} {
+		s := Servers{list: c.list}
+		if c.stub != "" {
+			s.stub = parse(c.stub)[0]
+		}
+		if got := s.Replace(parse(c.server)[0]); got != parse(c.want)[0] {
+			t.Errorf("%s: got %v, want %s", c.name, got, c.want)
+		}
+	}
 }
 
 func TestOwnNames(t *testing.T) {

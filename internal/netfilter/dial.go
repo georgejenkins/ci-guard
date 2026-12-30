@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -19,10 +20,14 @@ import (
 // Only root can set one.
 const Mark = 0x63696764
 
-// Dialer connects without going through the resolver or the proxy.
-func Dialer() *net.Dialer {
+// Dialer connects without going through the resolver or the proxy. replace
+// chooses another DNS server, if it isn't nil.
+func Dialer(replace func(netip.AddrPort) netip.AddrPort) *net.Dialer {
 	d := &net.Dialer{Timeout: 10 * time.Second, Control: SetMark}
 	d.Resolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+		if server, err := netip.ParseAddrPort(address); err == nil && replace != nil {
+			address = replace(server).String()
+		}
 		return DialDNS(ctx, 5*time.Second, network, address)
 	}}
 	return d

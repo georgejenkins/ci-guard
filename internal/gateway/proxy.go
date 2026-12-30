@@ -21,6 +21,7 @@ import (
 
 	"github.com/georgejenkins/musical-spork/internal/netfilter"
 	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/musical-spork/internal/resolver"
 )
 
 // Request is one connection to a web port, or one request if it could be read.
@@ -75,7 +76,7 @@ func newProxy(p *policy.Effective, authority *Authority, record func(Request)) (
 		policy: p, enforce: p.Mode == policy.ModeEnforce, log: record,
 		accepted: make(chan net.Conn), slots: make(chan struct{}, maxConnections), done: make(chan struct{}),
 	}
-	x.dialer, x.direct = netfilter.Dialer(), &net.Dialer{Timeout: 30 * time.Second, Control: netfilter.SetMark}
+	x.dialer, x.direct = netfilter.Dialer(resolver.SystemServers().Replace), &net.Dialer{Timeout: 30 * time.Second, Control: netfilter.SetMark}
 	x.dialer.ControlContext, x.dialer.Control = nil, func(network, address string, c syscall.RawConn) error {
 		if to, err := netip.ParseAddrPort(address); err != nil || !reachable(to.Addr()) {
 			return errAddress

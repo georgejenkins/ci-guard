@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -262,5 +263,6 @@ func (m *Monitor) reportLookups(r *Report) *hostnames {
 }
 
 func repeats(l ReportLookup) bool {
-	return l.Source == SourceSystem && program(l.Program) == "systemd-resolved"
+	// The second is GitHub's, on some hosted runners.
+	return l.Source == SourceSystem && (program(l.Program) == "systemd-resolved" || strings.HasPrefix(l.Program, "/opt/hca/"))
 }

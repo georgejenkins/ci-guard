@@ -152,3 +152,26 @@ func TestCanaryBusy(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestRunnerTools(t *testing.T) {
+	dir := t.TempDir()
+	r := &runner{root: filepath.Join(dir, "cached/2.338.2")}
+	for _, d := range []string{"cached/2.338.2", "cached/other", "cache/externals", "secret"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := r.tools(); got != "" {
+		t.Errorf("without a folder: %q", got)
+	}
+	link := filepath.Join(r.root, "externals")
+	for to, want := range map[string]string{"cache/externals": filepath.Join(dir, "cache/externals"), "secret": ""} {
+		os.Remove(link)
+		if err := os.Symlink(filepath.Join(dir, to), link); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.tools(); got != want {
+			t.Errorf("a link to %s: got %q, want %q", to, got, want)
+		}
+	}
+}

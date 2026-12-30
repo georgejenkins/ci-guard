@@ -23,6 +23,7 @@ import (
 	"github.com/georgejenkins/musical-spork/internal/monitor"
 	"github.com/georgejenkins/musical-spork/internal/netfilter"
 	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/musical-spork/internal/resolver"
 )
 
 // Setup is what the action passes to the agent. The parts that a step could
@@ -351,7 +352,7 @@ func bind(ctx context.Context, client *http.Client, id *Setup, key string) (res 
 // and its own DNS lookups aren't recorded.
 func bindClient() *http.Client {
 	return &http.Client{
-		Transport:     &http.Transport{DialContext: netfilter.Dialer().DialContext, ForceAttemptHTTP2: true},
+		Transport:     &http.Transport{DialContext: netfilter.Dialer(resolver.SystemServers().Replace).DialContext, ForceAttemptHTTP2: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }

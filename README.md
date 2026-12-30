@@ -44,6 +44,7 @@ In monitor mode, a job gets a warning and carries on if monitoring can't start o
 - Anything before its setup hook runs: job setup, starting service containers, building container actions, and the setup hooks of actions listed before it.
 - Connections to `127.0.0.1`.
 - Lookups that a program encrypts, such as DNS over HTTPS. The connection itself is listed.
+- In monitor mode on some hosted runners, connections to `api.github.com`. GitHub runs a proxy for it on the VM, and connections inside the VM are left out. The lookup is listed. In enforce mode, these requests go through ci-guard's proxy instead.
 - Proof that a connection was for the name shown. Many names can share an address, and a program can connect for a different one.
 - Connections that fail before a packet is sent, for example because there is no route.
 - Environment variables, request headers, bodies and query strings, which are never collected. Secrets in program arguments are removed before anything is kept. A short secret passed as a plain argument, such as `./deploy.sh hunter2`, can't be recognized.

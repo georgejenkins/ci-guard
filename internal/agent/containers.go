@@ -155,13 +155,17 @@ func (a *agent) limitDocker(ctx, startCtx context.Context, p *policy.Effective, 
 	if err != nil {
 		errs = append(errs, fmt.Errorf("listing the running containers: %w", err))
 	}
+	readable := []string{"/usr", "/etc/ssl/certs"}
+	if dir := a.runner.tools(); dir != "" {
+		readable = append(readable, dir)
+	}
 	f := &docker.Filter{
 		Socket: daemonSocket, Containers: p.Docker == policy.DockerRestricted, Everything: p.Docker == policy.DockerFull,
 		Env: containerEnv(), HostEnv: env, Certificates: certificatesDir,
 		Pin: (&docker.Pins{
 			Dir: filepath.Join(privateDir, "mounts"), UID: user.UID, GID: user.GID,
 			Folders: append([]string{user.Home}, lockdown.ToolFolders()...), Temp: "/tmp",
-			Readable: []string{"/usr", "/etc/ssl/certs"},
+			Readable: readable,
 			Sockets:  []string{dockerSocket, Socket},
 		}).Pin,
 		Blocked: func(method, path string, reason error) {

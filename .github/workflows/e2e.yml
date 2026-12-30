@@ -141,6 +141,9 @@ jobs:
           mkdir "$RUNNER_TEMP/policies"
           envsubst < e2e/enforce/policy.yml | tee "$RUNNER_TEMP/policies/enforce.yml"
           e2e/server.sh policies
+      - name: Add a DNS server like GitHub's
+        if: matrix.docker == 'build'
+        run: e2e/local-dns.sh
       - name: Set up
         id: start
         run: |

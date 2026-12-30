@@ -77,6 +77,9 @@ func (p *Pins) Pin(path string, readOnly, create bool) (pinned string, nowReadOn
 	}
 	ok, readable := p.allows(real, &st)
 	if !ok {
+		if real != path {
+			path += " (" + real + ")"
+		}
 		return "", false, refusef("%s can't be mounted into a container. A job can mount its home folder, tool folders and its own folders in %s, and can read files that are open to everyone", path, p.Temp)
 	}
 	readOnly = readOnly || readable

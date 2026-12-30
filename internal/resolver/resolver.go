@@ -53,6 +53,8 @@ type Options struct {
 	// Strict leaves a build no other way to send data. Queries go only to the
 	// VM's own servers, with only a name and a type.
 	Strict bool
+
+	servers Servers // the VM's own, unless a test sets others
 }
 
 const (
@@ -67,7 +69,6 @@ const (
 type Resolver struct {
 	Options
 	tracker  *netfilter.Tracker
-	servers  []netip.AddrPort // the VM's own
 	udp      []*udpSocket
 	tcp      []net.Listener
 	port     uint16
@@ -92,9 +93,11 @@ func New(o Options) (*Resolver, error) {
 		Options:  o,
 		inFlight: make(chan struct{}, maxInFlight),
 		dialer:   net.Dialer{Timeout: udpTimeout, Control: netfilter.SetMark},
-		servers:  systemServers("/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"),
 		ctx:      ctx,
 		stop:     stop,
+	}
+	if r.servers.list == nil {
+		r.servers = SystemServers()
 	}
 	var err error
 	if r.tracker, err = netfilter.NewTracker(); err != nil {
@@ -117,8 +120,23 @@ func New(o Options) (*Resolver, error) {
 // Port is where the resolver listens, for UDP and TCP.
 func (r *Resolver) Port() uint16 { return r.port }
 
-// systemServers reads the VM's DNS servers.
-func systemServers(files ...string) (out []netip.AddrPort) {
+// Servers are the VM's own DNS servers.
+type Servers struct {
+	list []netip.AddrPort
+	// stub is where systemd-resolved listens, if it runs.
+	stub netip.AddrPort
+}
+
+// SystemServers reads the VM's settings.
+func SystemServers() Servers {
+	s := Servers{list: listServers("/run/systemd/resolve/resolv.conf", "/etc/resolv.conf")}
+	if list := listServers("/run/systemd/resolve/stub-resolv.conf"); len(list) > 0 {
+		s.stub = list[0]
+	}
+	return s
+}
+
+func listServers(files ...string) (out []netip.AddrPort) {
 	for _, name := range files {
 		data, err := os.ReadFile(name)
 		if err != nil {
@@ -135,6 +153,31 @@ func systemServers(files ...string) (out []netip.AddrPort) {
 		}
 	}
 	return out
+}
+
+// Replace returns the server that gets a query sent to server, if programs may
+// not choose one.
+//
+// Some hosted runners have another DNS server on the VM, which GitHub adds to
+// the VM's settings. It says that api.github.com is a proxy on the VM, and that
+// would keep the traffic away from ci-guard's. The regular one doesn't.
+func (s Servers) Replace(server netip.AddrPort) netip.AddrPort {
+	listed := slices.Contains(s.list, server)
+	remote := slices.IndexFunc(s.list, func(a netip.AddrPort) bool { return !a.Addr().IsLoopback() })
+	switch {
+	case server.Addr().IsLoopback() && !listed:
+		// Only root can have a server on this port of the VM itself.
+		return server
+	case listed && !server.Addr().IsLoopback():
+		return server
+	case server.Addr().IsLoopback() && s.stub.IsValid():
+		return s.stub
+	case remote >= 0:
+		return s.list[remote]
+	case len(s.list) > 0 && !listed:
+		return s.list[0]
+	}
+	return server
 }
 
 // OwnNames returns a function that reports whether a name is the VM's own, with
@@ -163,13 +206,11 @@ func ownNames(self string, files ...string) func(string) bool {
 	return func(name string) bool { return names[strings.ToLower(name)] }
 }
 
-// upstream returns the server that gets a query sent to server.
 func (r *Resolver) upstream(server netip.AddrPort) netip.AddrPort {
-	// Only root can have a server on this port of the VM itself.
-	if !r.Strict || server.Addr().IsLoopback() || slices.Contains(r.servers, server) || len(r.servers) == 0 {
+	if !r.Strict {
 		return server
 	}
-	return r.servers[0]
+	return r.servers.Replace(server)
 }
 
 // decide returns the message to pass on, or the answer to give instead.

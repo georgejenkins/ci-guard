@@ -62,6 +62,17 @@ func findRunner(proc string) (*runner, error) {
 	return r, nil
 }
 
+// tools returns the folder with the runner's copies of Node.js. The runner
+// mounts it into job containers. On hosted runners it is a link.
+func (r *runner) tools() string {
+	const name = "externals"
+	dir, err := filepath.EvalSymlinks(filepath.Join(r.root, name))
+	if err != nil || filepath.Base(dir) != name {
+		return ""
+	}
+	return dir
+}
+
 // openLog finds the diagnostic log that the worker is writing to.
 func openLog(fdDir string) (string, error) {
 	fds, err := os.ReadDir(fdDir)
