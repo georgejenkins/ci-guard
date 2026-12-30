@@ -1,5 +1,5 @@
-// Package agent watches a job on a GitHub-hosted runner. It runs as root,
-// outside the job's own processes, and only observes.
+// Package agent watches a job on a GitHub-hosted runner, and applies its policy.
+// It runs as root, outside the job's own processes.
 package agent
 
 import (
@@ -13,15 +13,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/georgejenkins/musical-spork/internal/builder"
+	"github.com/georgejenkins/musical-spork/internal/gateway"
 	"github.com/georgejenkins/musical-spork/internal/monitor"
-	"github.com/georgejenkins/musical-spork/internal/redact"
-	"github.com/georgejenkins/musical-spork/internal/resolver"
+	"github.com/georgejenkins/musical-spork/internal/policy"
 	"github.com/georgejenkins/musical-spork/internal/runnerlog"
 	"github.com/georgejenkins/musical-spork/internal/tetragon"
 )
@@ -29,105 +30,174 @@ import (
 const (
 	// Dir holds the installed programs, and RunDir the sockets. Only root can
 	// write to either.
-	Dir    = "/opt/ci-guard"
+	Dir    = "/usr/lib/ci-guard"
 	RunDir = "/run/ci-guard"
 	// Socket serves health and the report. Any process may read it; nothing
 	// can change the agent through it.
 	Socket = RunDir + "/agent.sock"
 
-	dockerSocket = "/var/run/docker.sock"
-
 	healthInterval = 10 * time.Second
 	// A busy VM can delay events by several seconds.
 	healthTimeout = 30 * time.Second
 	reportTimeout = 15 * time.Second
+	// startTimeout is how long the agent may take to start. That is seconds on
+	// a hosted runner, but can be minutes on a VM that is emulated.
+	startTimeout = 4 * time.Minute
+)
+
+// State says how far the agent is.
+type State string
+
+const (
+	StateStarting State = "starting"
+	StateReady    State = "ready"
+	StateFailed   State = "failed"
 )
 
 // Health is the agent's own state.
 type Health struct {
-	Healthy  bool      `json:"healthy"`
+	State State `json:"state"`
+	// Error says why the agent failed.
+	Error string `json:"error,omitempty"`
+	// Enforced means that a failure or a problem must fail the job.
+	Enforced bool      `json:"enforced"`
 	Started  time.Time `json:"started"`
 	Tetragon string    `json:"tetragon"`
 	Problems []string  `json:"problems"`
 	// Policy is null if the job has none.
 	Policy *monitor.ReportPolicy `json:"policy"`
+	// Env has variables that later steps need, and Path more folders with
+	// programs.
+	Env  map[string]string `json:"env,omitempty"`
+	Path []string          `json:"path,omitempty"`
 }
 
 type agent struct {
 	log        io.Writer
+	runner     *runner
+	hasDocker  bool
 	monitor    *monitor.Monitor
 	tetragon   *tetragon.Tetragon
-	started    time.Time
 	canary     chan struct{}
 	canaryBusy chan struct{} // holds one value while a test event is awaited
 	stopped    atomic.Bool   // events no longer arrive
 	// key is the private half of the key that the job's policy is bound to.
 	// It is nil if the policy server was not used.
-	key ed25519.PrivateKey
+	key    ed25519.PrivateKey
+	events *events                // nil if there is no gateway
+	allows func(host string) bool // whether the policy lists a host
 
-	mu       sync.Mutex
-	problems []string
-	policy   *monitor.ReportPolicy
-	resolver *resolver.Resolver // nil if lookups aren't recorded
+	mu     sync.Mutex
+	health Health
 }
 
-// Run watches the job until ctx ends.
+// Run watches the job until ctx ends. If something fails in a job whose policy
+// must be enforced, it stays to say so, with the network closed.
 func Run(ctx context.Context, log io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if err := os.MkdirAll(RunDir, 0o755); err != nil {
 		return err
 	}
+	setup, err := takeSetup(setupFile)
+	if err != nil {
+		return err
+	}
+	a := &agent{log: log, canary: make(chan struct{}, 1), canaryBusy: make(chan struct{}, 1)}
+	// Until the policy is known, assume the worst.
+	a.health = Health{State: StateStarting, Enforced: setup.expectsPolicy(), Tetragon: tetragon.Version, Problems: []string{}}
+	served := make(chan error, 1)
+	go func() { served <- a.serve(ctx) }()
 
-	r, err := findRunner("/proc")
-	if err != nil {
-		return err
-	}
-	workerLog, err := os.Open(r.log)
-	if err != nil {
-		return err
-	}
-	defer workerLog.Close()
-	steps := runnerlog.New()
-
-	// This can take a while, so do it while Tetragon starts.
-	id, err := takeIdentity(identityFile)
-	if err != nil {
-		return err
-	}
-	type result struct {
-		policy *boundPolicy
-		key    ed25519.PrivateKey
-	}
-	bound := make(chan result, 1)
-	go func() {
-		p, key := getPolicy(ctx, id, bindClient(), bindLimit)
-		bound <- result{p, key}
+	err = a.start(ctx, setup)
+	defer func() {
+		if a.tetragon != nil {
+			a.tetragon.Stop()
+		}
 	}()
+	if ctx.Err() != nil {
+		return nil
+	}
+	a.mu.Lock()
+	a.health.State = StateReady
+	if err != nil {
+		a.health.State, a.health.Error = StateFailed, err.Error()
+		fmt.Fprintln(log, "failed:", err)
+	}
+	a.mu.Unlock()
+	return <-served
+}
 
-	startCtx, stopStart := context.WithTimeout(ctx, 2*time.Minute)
-	defer stopStart()
-	tg, err := tetragon.Start(startCtx, filepath.Join(Dir, "tetragon"), RunDir, log)
+// start sets everything up. The parts that take long run at the same time.
+func (a *agent) start(ctx context.Context, setup *Setup) error {
+	startCtx, stop := context.WithTimeout(ctx, startTimeout)
+	defer stop()
+	var err error
+	if a.hasDocker, err = linkDocker(); err != nil {
+		err = fmt.Errorf("finding Docker: %w", err)
+	}
+	var runnerErr error
+	if a.runner, runnerErr = findRunner("/proc"); runnerErr != nil {
+		err = errors.Join(err, runnerErr)
+	}
+	network := make(chan error, 1)
+	go func() {
+		c, err := a.startNetwork(startCtx, setup)
+		if a.isEnforced() && c != nil {
+			// This is needed after a failure too, because some steps always run.
+			err = errors.Join(err, a.lock(ctx, startCtx, c, setup.Installer))
+		}
+		network <- err
+	}()
+	if err == nil {
+		err = a.startMonitor(ctx, startCtx)
+	}
+	if err = errors.Join(err, <-network); err != nil {
+		return err
+	}
+	// Docker may have been restarted, so nothing could follow it before.
+	a.watchDocker(ctx)
+	if err := a.sendCanary(startCtx); err != nil {
+		return fmt.Errorf("no events arrive from Tetragon: %w", err)
+	}
+	if a.events != nil {
+		a.events.handle = record(a.monitor)
+		go a.followGateway(ctx)
+	}
+	go a.checkHealth(ctx)
+	return nil
+}
+
+// startMonitor begins to record what the job's processes do.
+func (a *agent) startMonitor(ctx, startCtx context.Context) error {
+	workerLog, err := os.Open(a.runner.log)
 	if err != nil {
 		return err
 	}
-	defer tg.Stop()
-
-	a := &agent{log: log, tetragon: tg, canary: make(chan struct{}, 1), canaryBusy: make(chan struct{}, 1)}
-	stream, err := tg.Subscribe(ctx)
+	steps := runnerlog.New()
+	if a.tetragon, err = tetragon.Start(startCtx, filepath.Join(Dir, "tetragon"), RunDir, a.log); err != nil {
+		return err
+	}
+	stream, err := a.tetragon.Subscribe(ctx)
 	if err != nil {
 		return err
 	}
-	if err := tg.LoadPolicies(startCtx, r.root); err != nil {
+	if err := a.tetragon.LoadPolicies(startCtx, a.runner.root); err != nil {
 		return err
 	}
-	a.started = time.Now()
-	a.monitor = monitor.New(steps, a.started, r.pids)
+	started := time.Now()
+	a.monitor = monitor.New(steps, started, a.runner.pids)
+	a.mu.Lock()
+	a.health.Started = started
+	a.mu.Unlock()
 
 	h := &tetragon.Handler{
-		Monitor: a.monitor,
-		Self:    []int{os.Getpid(), tg.PID()},
-		Runner:  r.pids,
+		Monitor:  a.monitor,
+		Self:     []int{os.Getpid(), a.tetragon.PID()},
+		Program:  filepath.Join(Dir, agentUnit),
+		User:     a.runner.uid,
+		Resolver: builder.Resolver,
+		Runner:   a.runner.pids,
 		Canary: func() {
 			select {
 			case a.canary <- struct{}{}:
@@ -142,7 +212,7 @@ func Run(ctx context.Context, log io.Writer) error {
 				if ctx.Err() == nil {
 					a.stopped.Store(true)
 					a.problem("Tetragon's event stream ended, so later activity is missing.")
-					fmt.Fprintln(log, "event stream:", err)
+					fmt.Fprintln(a.log, "event stream:", err)
 				}
 				return
 			}
@@ -150,128 +220,83 @@ func Run(ctx context.Context, log io.Writer) error {
 		}
 	}()
 	go func() {
+		defer workerLog.Close()
 		if err := runnerlog.Tail(ctx, workerLog, steps); err != nil {
 			a.problem("Reading the runner's log failed, so later steps are missing.")
-			fmt.Fprintln(log, "runner log:", err)
+			fmt.Fprintln(a.log, "runner log:", err)
 		}
 	}()
-	a.watchDocker(ctx)
-
-	if err := a.sendCanary(startCtx); err != nil {
-		return fmt.Errorf("no events arrive from Tetragon: %w", err)
-	}
-	a.startResolver()
-	defer a.stopResolver()
-	select {
-	case b := <-bound:
-		a.key = b.key
-		a.setPolicy(b.policy)
-	case <-ctx.Done():
-		return nil
-	}
-	go a.checkHealth(ctx)
-	go a.checkResolver(ctx)
-	return a.serve(ctx)
+	return nil
 }
 
-func (a *agent) setPolicy(b *boundPolicy) {
-	if b.policy != nil {
-		a.monitor.SetPolicy(b.report, b.policy.AllowsHost)
-		a.mu.Lock()
-		a.policy = &b.report
-		a.mu.Unlock()
+// startNetwork gets the job's policy and starts the gateway with it. If there
+// should be a policy but isn't, the network closes.
+func (a *agent) startNetwork(ctx context.Context, setup *Setup) (*gateway.Config, error) {
+	b := newBinder(setup)
+	j, policyErr := b.policy(ctx)
+	a.key = b.key
+	if policyErr != nil {
+		policyErr = fmt.Errorf("this job has no policy: %w", policyErr)
+		strict := policy.StrictDefault().WithRepository("")
+		j = &jobPolicy{policy: &strict}
 	}
-	if b.problem != "" {
-		a.problem(b.problem)
-	}
-}
-
-// startResolver begins to record DNS lookups. Without it the rest of the
-// report is still useful, so a failure is only a gap.
-func (a *agent) startResolver() {
-	// Programs such as sudo look up the VM's own name. That stays on the VM.
-	self, _ := os.Hostname()
-	r, err := resolver.Start(func(q resolver.Query) {
-		if strings.EqualFold(q.Name, self) {
-			return
+	c := &gateway.Config{Policy: j.policy}
+	enforce := j.policy != nil && j.policy.Mode == policy.ModeEnforce
+	if enforce {
+		if a.hasDocker && c.Policy.Docker == policy.DockerBuild {
+			c.Interface = builder.Interface
+			p := *c.Policy
+			p.HTTPS = append(slices.Clone(p.HTTPS), builder.Download())
+			c.Policy = &p
 		}
-		a.monitor.Lookup(monitor.Lookup{
-			Time:   q.Time,
-			Flow:   monitor.Flow{Protocol: q.Protocol, Client: q.Client, Server: q.Server},
-			Name:   redact.Hostname(q.Name),
-			Type:   q.Type,
-			Result: q.Result,
-			Addrs:  q.Addrs,
-		})
-	})
-	if err != nil {
-		a.problem("DNS lookups are not recorded, because the resolver didn't start.")
-		fmt.Fprintln(a.log, "resolver:", err)
-		return
+		var err error
+		if c.Authority, err = gateway.NewAuthority(j.policy); err != nil {
+			return nil, errors.Join(policyErr, err)
+		}
 	}
+	a.mu.Lock()
+	a.health.Enforced = enforce
+	if policyErr == nil && j.policy != nil {
+		a.health.Policy = &j.report
+	}
+	if j.policy != nil {
+		a.allows = j.policy.AllowsHost
+	}
+	a.mu.Unlock()
+	if j.problem != "" {
+		a.problem(j.problem)
+	}
+
+	err := startGateway(ctx, c, enforce)
+	switch {
+	case err == nil:
+		a.events = new(events)
+	case enforce:
+		return c, errors.Join(policyErr, err)
+	default:
+		// The rest of the report is still useful.
+		a.problem("DNS lookups are not recorded and the central blocklist doesn't apply, because the gateway didn't start.")
+		fmt.Fprintln(a.log, err)
+	}
+	return c, policyErr
+}
+
+func (a *agent) isEnforced() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.resolver = r
-}
-
-// stopResolver sends lookups straight to their servers again.
-func (a *agent) stopResolver() {
-	a.mu.Lock()
-	r := a.resolver
-	a.resolver = nil
-	a.mu.Unlock()
-	if r != nil {
-		a.dropped(r)
-		r.Close()
-	}
-}
-
-func (a *agent) dropped(r *resolver.Resolver) {
-	if n := r.Dropped(); n > 0 {
-		a.monitor.Gap("Some DNS lookups got no answer, because the resolver was overloaded.")
-		fmt.Fprintf(a.log, "resolver: %d lookups dropped\n", n)
-	}
-}
-
-// checkResolver turns the resolver off if it stops working, because programs
-// would otherwise get no answers.
-func (a *agent) checkResolver(ctx context.Context) {
-	a.mu.Lock()
-	r := a.resolver
-	a.mu.Unlock()
-	if r == nil {
-		return
-	}
-	tick := time.NewTicker(healthInterval)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-		checkCtx, cancel := context.WithTimeout(ctx, healthTimeout)
-		err := r.Check(checkCtx)
-		cancel()
-		if err != nil && ctx.Err() == nil {
-			a.stopResolver()
-			a.problem(fmt.Sprintf("DNS lookups were no longer recorded from %s.", time.Now().UTC().Format("15:04:05 UTC")))
-			fmt.Fprintln(a.log, "resolver:", err)
-			return
-		}
-	}
+	return a.health.Enforced
 }
 
 // watchDocker follows Docker if it is there. It returns once the containers
 // that exist already are known.
 func (a *agent) watchDocker(ctx context.Context) {
-	if _, err := os.Stat(dockerSocket); errors.Is(err, os.ErrNotExist) {
+	if !a.hasDocker {
 		return
 	}
 	ready, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := newDocker(dockerSocket, a.monitor).watch(ctx, ready); err != nil {
+		if err := newDocker(daemonSocket, a.monitor).watch(ctx, ready); err != nil {
 			a.problem("Reading containers from Docker failed, so some may be shown without a name or with the wrong step.")
 			fmt.Fprintln(a.log, "docker:", err)
 		}
@@ -285,12 +310,12 @@ func (a *agent) watchDocker(ctx context.Context) {
 	}
 }
 
-// problem records something that makes the report incomplete.
+// problem records something that makes the report incomplete, or the rules
+// unreliable.
 func (a *agent) problem(s string) {
-	a.monitor.Gap(s)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.problems = append(a.problems, s)
+	a.health.Problems = append(a.health.Problems, s)
 }
 
 // sendCanary makes a harmless event and waits for it. Events arrive in order,
@@ -349,28 +374,34 @@ func (a *agent) checkHealth(ctx context.Context) {
 			fmt.Fprintln(a.log, "health:", err)
 			return // one report is enough; nothing here repairs itself
 		}
+		if a.events == nil {
+			continue
+		}
+		syncCtx, cancel := context.WithTimeout(ctx, healthTimeout)
+		err = a.events.sync(syncCtx)
+		cancel()
+		if err != nil && !errors.Is(err, errNoGateway) && ctx.Err() == nil {
+			a.problem(fmt.Sprintf("The gateway stopped answering at %s.", time.Now().UTC().Format("15:04:05 UTC")))
+			fmt.Fprintln(a.log, "health:", err)
+			return
+		}
 	}
 }
 
-func (a *agent) health() Health {
+func (a *agent) getHealth() Health {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return Health{
-		Healthy:  len(a.problems) == 0,
-		Started:  a.started,
-		Tetragon: tetragon.Version,
-		Problems: append([]string{}, a.problems...),
-		Policy:   a.policy,
-	}
+	h := a.health
+	h.Problems = append([]string{}, h.Problems...)
+	return h
 }
 
 // report waits for events in flight, then returns everything recorded.
 func (a *agent) report(ctx context.Context) *monitor.Report {
+	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
+	defer cancel()
 	if !a.stopped.Load() {
-		checkCtx, cancel := context.WithTimeout(ctx, reportTimeout)
-		err := a.check(checkCtx)
-		cancel()
-		if err != nil {
+		if err := a.check(ctx); err != nil {
 			a.problem("Monitoring stopped working before the end of the job.")
 			fmt.Fprintln(a.log, "report:", err)
 		}
@@ -381,11 +412,18 @@ func (a *agent) report(ctx context.Context) *monitor.Report {
 	} else if lost > 0 {
 		a.monitor.Gap(fmt.Sprintf("Tetragon lost %d events.", lost))
 	}
-	a.mu.Lock()
-	r := a.resolver
-	a.mu.Unlock()
-	if r != nil {
-		a.dropped(r)
+	if a.events != nil {
+		if err := a.events.sync(ctx); err != nil {
+			a.monitor.Gap("The gateway's last events are missing.")
+			fmt.Fprintln(a.log, "report:", err)
+		}
+	}
+	h := a.getHealth()
+	for _, p := range h.Problems {
+		a.monitor.Gap(p)
+	}
+	if h.Policy != nil {
+		a.monitor.SetPolicy(*h.Policy, a.allows)
 	}
 	return a.monitor.Report(time.Now())
 }
@@ -401,15 +439,22 @@ func (a *agent) serve(ctx context.Context) error {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, a.health())
+		writeJSON(w, a.getHealth())
 	})
-	mux.HandleFunc("GET /report", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, a.report(r.Context()))
-	})
-	mux.HandleFunc("GET /summary", func(w http.ResponseWriter, r *http.Request) {
+	whenReady := func(show func(w http.ResponseWriter, r *monitor.Report)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if a.getHealth().State != StateReady {
+				http.Error(w, "the agent isn't running", http.StatusServiceUnavailable)
+				return
+			}
+			show(w, a.report(r.Context()))
+		}
+	}
+	mux.HandleFunc("GET /report", whenReady(func(w http.ResponseWriter, r *monitor.Report) { writeJSON(w, r) }))
+	mux.HandleFunc("GET /summary", whenReady(func(w http.ResponseWriter, r *monitor.Report) {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		io.WriteString(w, a.report(r.Context()).Markdown())
-	})
+		io.WriteString(w, r.Markdown())
+	}))
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 8 << 10}
 	go func() {
 		<-ctx.Done()

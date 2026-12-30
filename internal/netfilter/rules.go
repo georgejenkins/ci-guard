@@ -1,0 +1,291 @@
+// Package netfilter controls the VM's network with the kernel's firewall.
+package netfilter
+
+import (
+	"encoding/binary"
+	"io"
+	"net/netip"
+
+	"github.com/google/nftables/binaryutil"
+	"github.com/google/nftables/expr"
+	"github.com/mdlayher/netlink"
+	"golang.org/x/sys/unix"
+)
+
+// Rules say what happens to the VM's traffic, and that of its containers.
+type Rules struct {
+	// DNS is the local port that gets every query to port 53.
+	DNS uint16
+	// Proxy is the local port that gets every connection to ports 80 and 443,
+	// or 0 to leave them alone.
+	Proxy uint16
+	// Interface connects to containers that may use the network in enforce
+	// mode, or is empty if there are none. In monitor mode all of them may.
+	Interface string
+	// Enforce drops everything else that would leave the VM. The rules then
+	// stay when this process ends, so the VM has no network until it is back.
+	// Otherwise the kernel removes them, and the VM works as if they had never
+	// been there.
+	Enforce bool
+}
+
+const (
+	tableName = "ci-guard"
+
+	tableOwner   = 2 // NFT_TABLE_F_OWNER: only this process can change the table
+	tablePersist = 4 // NFT_TABLE_F_PERSIST: it stays when this process ends
+
+	// natPriority runs before Docker's own rules, which use -100.
+	natPriority    = -110
+	filterPriority = 0
+
+	accept = 1 // NF_ACCEPT
+	drop   = 0 // NF_DROP
+)
+
+// Apply replaces the rules in one step. Closing the result has the same effect
+// as the end of this process.
+//
+// The nftables package can't set these table flags, so this sends the messages
+// itself.
+func Apply(r Rules) (io.Closer, error) {
+	conn, err := netlink.Dial(unix.NETLINK_NETFILTER, nil)
+	if err != nil {
+		return nil, err
+	}
+	b := &batch{family: unix.NFPROTO_IPV4, table: tableName}
+	if fd, err := unix.Socket(unix.AF_INET6, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0); err == nil {
+		unix.Close(fd)
+		b.family = unix.NFPROTO_INET
+	}
+	r.write(b)
+	if err := b.send(conn); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+func (r *Rules) write(b *batch) {
+	flags := uint32(tableOwner)
+	if r.Enforce {
+		// An earlier process may have left its table. Adding it again takes it
+		// over, so that it can be deleted.
+		flags |= tablePersist
+		b.newTable(flags)
+		b.deleteTable()
+	}
+	b.newTable(flags)
+
+	b.chain("nat-output", "nat", unix.NF_INET_LOCAL_OUT, natPriority, accept)
+	b.chain("nat-prerouting", "nat", unix.NF_INET_PRE_ROUTING, natPriority, accept)
+	b.rule("nat-output", own(), verdict(expr.VerdictReturn))
+	// Packets on the loopback interface have already been through the output
+	// chain.
+	b.rule("nat-prerouting", from("lo"), verdict(expr.VerdictReturn))
+	for _, chain := range []string{"nat-output", "nat-prerouting"} {
+		var source []expr.Any
+		if chain == "nat-prerouting" && r.Enforce {
+			if r.Interface == "" {
+				continue
+			}
+			source = from(r.Interface)
+		}
+		b.rule(chain, source, protocol(unix.IPPROTO_UDP), port(53), redirect(r.DNS))
+		b.rule(chain, source, protocol(unix.IPPROTO_TCP), port(53), redirect(r.DNS))
+		if r.Proxy == 0 {
+			continue
+		}
+		// Programs may talk to services on this VM.
+		b.rule(chain, toLocal(), verdict(expr.VerdictReturn))
+		if r.Enforce {
+			if chain == "nat-output" {
+				r.platform(b, chain, expr.VerdictReturn)
+			}
+		} else {
+			// Only names are blocked in monitor mode, and services on private
+			// networks, such as containers, rarely have one.
+			for _, p := range private {
+				b.rule(chain, to(b.family, p), verdict(expr.VerdictReturn))
+			}
+		}
+		b.rule(chain, source, protocol(unix.IPPROTO_TCP), port(80), redirect(r.Proxy))
+		b.rule(chain, source, protocol(unix.IPPROTO_TCP), port(443), redirect(r.Proxy))
+	}
+	if r.Enforce {
+		r.filter(b)
+	}
+}
+
+// filter closes the VM's network. Whatever the chains above redirected now has
+// a local address.
+func (r *Rules) filter(b *batch) {
+	b.chain("output", "filter", unix.NF_INET_LOCAL_OUT, filterPriority, drop)
+	b.rule("output", own(), verdict(expr.VerdictAccept))
+	b.rule("output", toLocal(), verdict(expr.VerdictAccept))
+	b.rule("output", state(expr.CtStateBitESTABLISHED), verdict(expr.VerdictAccept))
+	if r.Interface != "" {
+		// These are refusals by the rules below.
+		b.rule("output", into(r.Interface), state(expr.CtStateBitRELATED), verdict(expr.VerdictAccept))
+	}
+	r.platform(b, "output", expr.VerdictAccept)
+	addressing(b, "output")
+	reject(b, "output")
+
+	b.chain("forward", "filter", unix.NF_INET_FORWARD, filterPriority, drop)
+	reject(b, "forward")
+
+	// An answer to a connection from outside would count as established.
+	b.chain("input", "filter", unix.NF_INET_LOCAL_IN, filterPriority, drop)
+	b.rule("input", from("lo"), verdict(expr.VerdictAccept))
+	b.rule("input", state(expr.CtStateBitESTABLISHED|expr.CtStateBitRELATED), verdict(expr.VerdictAccept))
+	if r.Interface != "" {
+		b.rule("input", from(r.Interface), redirected(), verdict(expr.VerdictAccept))
+		reject(b, "input", from(r.Interface)...)
+	}
+	addressing(b, "input")
+}
+
+// platform lets root's processes reach the services that the VM's cloud offers
+// at fixed addresses. The cloud may stop a VM that doesn't report to them.
+// Nothing sent there can reach an attacker.
+func (r *Rules) platform(b *batch, chain string, kind expr.VerdictKind) {
+	for _, p := range []string{"169.254.0.0/16", "168.63.129.16/32"} {
+		b.rule(chain, root(), to(b.family, netip.MustParsePrefix(p)), verdict(kind))
+	}
+}
+
+// addressing accepts what the VM needs to keep its own addresses. Programs
+// can't send any of this without root.
+func addressing(b *batch, chain string) {
+	dhcp := func(from, to uint16) {
+		if chain == "input" {
+			from, to = to, from
+		}
+		b.rule(chain, protocol(unix.IPPROTO_UDP), sourcePort(from), port(to), verdict(expr.VerdictAccept))
+	}
+	dhcp(68, 67)
+	if b.family == unix.NFPROTO_IPV4 {
+		return
+	}
+	dhcp(546, 547)
+	// Router and neighbor discovery, and multicast reports.
+	for _, kind := range []byte{133, 134, 135, 136, 143} {
+		b.rule(chain, protocol(unix.IPPROTO_ICMPV6), []expr.Any{
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 0, Len: 1},
+			equal([]byte{kind}),
+		}, verdict(expr.VerdictAccept))
+	}
+}
+
+// reject refuses what is left, or the part of it that match selects, so that
+// programs fail at once and don't wait.
+func reject(b *batch, chain string, match ...expr.Any) {
+	b.rule(chain, match, []expr.Any{
+		&expr.Limit{Type: expr.LimitTypePkts, Rate: 200, Unit: expr.LimitTimeSecond, Burst: 1000},
+		&expr.Log{Key: 1<<unix.NFTA_LOG_GROUP | 1<<unix.NFTA_LOG_SNAPLEN, Group: logGroup, Snaplen: logBytes},
+	})
+	b.rule(chain, match, protocol(unix.IPPROTO_TCP), []expr.Any{&expr.Reject{Type: unix.NFT_REJECT_TCP_RST}})
+	if b.family == unix.NFPROTO_INET {
+		b.rule(chain, match, []expr.Any{&expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_ADMIN_PROHIBITED}})
+	} else {
+		const adminProhibited = 13
+		b.rule(chain, match, []expr.Any{&expr.Reject{Type: unix.NFT_REJECT_ICMP_UNREACH, Code: adminProhibited}})
+	}
+}
+
+// private are networks that aren't on the internet.
+var private = func() (out []netip.Prefix) {
+	for _, s := range []string{
+		"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "168.63.129.16/32", "fc00::/7", "fe80::/10",
+	} {
+		out = append(out, netip.MustParsePrefix(s))
+	}
+	return out
+}()
+
+// The functions below return the parts of a rule. A rule applies if all of its
+// conditions hold.
+
+func equal(data []byte) *expr.Cmp {
+	return &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: data}
+}
+
+func meta(key expr.MetaKey, data []byte) []expr.Any {
+	return []expr.Any{&expr.Meta{Key: key, Register: 1}, equal(data)}
+}
+
+func own() []expr.Any  { return meta(expr.MetaKeyMARK, binaryutil.NativeEndian.PutUint32(Mark)) }
+func root() []expr.Any { return meta(expr.MetaKeySKUID, binaryutil.NativeEndian.PutUint32(0)) }
+
+func from(device string) []expr.Any { return meta(expr.MetaKeyIIFNAME, deviceName(device)) }
+func into(device string) []expr.Any { return meta(expr.MetaKeyOIFNAME, deviceName(device)) }
+
+func deviceName(s string) []byte {
+	name := make([]byte, unix.IFNAMSIZ)
+	copy(name, s)
+	return name
+}
+
+func protocol(number byte) []expr.Any { return meta(expr.MetaKeyL4PROTO, []byte{number}) }
+
+func transport16(offset uint32, value uint16) []expr.Any {
+	return []expr.Any{
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: offset, Len: 2},
+		equal(binary.BigEndian.AppendUint16(nil, value)),
+	}
+}
+
+func sourcePort(p uint16) []expr.Any { return transport16(0, p) }
+func port(p uint16) []expr.Any       { return transport16(2, p) }
+
+func toLocal() []expr.Any {
+	return []expr.Any{
+		&expr.Fib{Register: 1, FlagDADDR: true, ResultADDRTYPE: true},
+		equal(binaryutil.NativeEndian.PutUint32(unix.RTN_LOCAL)),
+	}
+}
+
+// to matches a destination. A rule for IPv6 never applies in an IPv4 table.
+func to(family byte, p netip.Prefix) []expr.Any {
+	version, offset := byte(unix.NFPROTO_IPV4), uint32(16)
+	if p.Addr().Is6() {
+		version, offset = unix.NFPROTO_IPV6, 24
+	}
+	size := p.Addr().BitLen() / 8
+	mask := make([]byte, size)
+	for i := range p.Bits() {
+		mask[i/8] |= 0x80 >> (i % 8)
+	}
+	parts := meta(expr.MetaKeyNFPROTO, []byte{version})
+	return append(parts,
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: offset, Len: uint32(size)},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: uint32(size), Mask: mask, Xor: make([]byte, size)},
+		equal(p.Masked().Addr().AsSlice()),
+	)
+}
+
+func anyBit(key expr.CtKey, bits uint32) []expr.Any {
+	return []expr.Any{
+		&expr.Ct{Key: key, Register: 1},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4, Mask: binaryutil.NativeEndian.PutUint32(bits), Xor: make([]byte, 4)},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: make([]byte, 4)},
+	}
+}
+
+func state(bits uint32) []expr.Any { return anyBit(expr.CtKeySTATE, bits) }
+
+// redirected matches connections whose destination a rule changed.
+func redirected() []expr.Any {
+	const statusDNAT = 1 << 5 // IPS_DST_NAT
+	return anyBit(expr.CtKeySTATUS, statusDNAT)
+}
+
+func redirect(p uint16) []expr.Any {
+	return []expr.Any{
+		&expr.Immediate{Register: 1, Data: binary.BigEndian.AppendUint16(nil, p)},
+		&expr.Redir{RegisterProtoMin: 1},
+	}
+}
+
+func verdict(kind expr.VerdictKind) []expr.Any { return []expr.Any{&expr.Verdict{Kind: kind}} }

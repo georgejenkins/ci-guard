@@ -28,6 +28,8 @@ type question struct {
 type query struct {
 	header    dnsmessage.Header
 	questions []question
+	// options are the program's limits, or nil if it sent none.
+	options *dnsmessage.ResourceHeader
 }
 
 // readQuery returns no questions if the message can't be read.
@@ -45,7 +47,56 @@ func readQuery(msg []byte) query {
 	for _, raw := range list {
 		q.questions = append(q.questions, question{hostname(raw.Name), typeName(raw.Type), raw})
 	}
-	return q
+	if p.SkipAllAnswers() != nil || p.SkipAllAuthorities() != nil {
+		return q
+	}
+	for {
+		h, err := p.AdditionalHeader()
+		if err != nil {
+			return q
+		}
+		if h.Type == dnsmessage.TypeOPT {
+			q.options = &h
+		}
+		if p.SkipAdditional() != nil {
+			return q
+		}
+	}
+}
+
+// plain reports whether this is an ordinary lookup of one name.
+func (q query) plain() bool {
+	return len(q.questions) == 1 && q.header.OpCode == 0 && q.questions[0].raw.Class == dnsmessage.ClassINET
+}
+
+// clean returns the same lookup with nothing else that a program could have
+// put into its message.
+func (q query) clean() []byte {
+	m := dnsmessage.Message{Header: dnsmessage.Header{
+		ID: q.header.ID, RecursionDesired: true, AuthenticData: q.header.AuthenticData, CheckingDisabled: q.header.CheckingDisabled,
+	}}
+	name, err := dnsmessage.NewName(strings.TrimSuffix(q.questions[0].name, ".") + ".")
+	if err != nil {
+		return nil
+	}
+	m.Questions = []dnsmessage.Question{{Name: name, Type: q.questions[0].raw.Type, Class: dnsmessage.ClassINET}}
+	q.addOptions(&m)
+	out, err := m.Pack()
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+func (q query) addOptions(m *dnsmessage.Message) {
+	if q.options == nil {
+		return
+	}
+	h := dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("."), Type: dnsmessage.TypeOPT, Class: q.options.Class}
+	if q.options.DNSSECAllowed() {
+		h.TTL = 1 << 15
+	}
+	m.Additionals = []dnsmessage.Resource{{Header: h, Body: &dnsmessage.OPTResource{}}}
 }
 
 func hostname(n dnsmessage.Name) string {
@@ -84,6 +135,7 @@ func (q query) reply(code dnsmessage.RCode) []byte {
 	for _, question := range q.questions {
 		m.Questions = append(m.Questions, question.raw)
 	}
+	q.addOptions(&m)
 	out, err := m.Pack()
 	if err != nil {
 		return nil

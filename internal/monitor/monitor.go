@@ -106,7 +106,10 @@ type Monitor struct {
 	clients     map[string]*dockerClient // by exec ID
 	lineages    map[int]lineage          // by process ID
 	tails       map[string]Chain         // shared by lineages, by exec ID
+	flows       flows
 	dns         lookups
+	web         requests
+	refused     map[refusedKey]*refused
 	policy      *ReportPolicy
 	allows      func(host string) bool
 	dropped     int
@@ -126,18 +129,25 @@ func New(log *runnerlog.Log, start time.Time, runner []int) *Monitor {
 		clients:     make(map[string]*dockerClient),
 		lineages:    make(map[int]lineage),
 		tails:       make(map[string]Chain),
+		flows:       newFlows(),
 		dns:         newLookups(),
+		web:         newRequests(),
+		refused:     make(map[refusedKey]*refused),
 	}
 }
 
-// Connect records an outbound connection.
-func (m *Monitor) Connect(t time.Time, chain Chain, protocol string, dest netip.AddrPort) {
+// Connect records an outbound connection, or a packet if the protocol has no
+// connections. flow's ports are 0 if the protocol has none.
+func (m *Monitor) Connect(t time.Time, chain Chain, flow Flow) {
 	if len(chain) == 0 {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := connectionKey{chain[0].ExecID, protocol, dest}
+	if flow.Protocol == "tcp" && proxied(flow.Server.Port()) {
+		m.flows.send(flow, send{t, m.repair(chain)})
+	}
+	key := connectionKey{chain[0].ExecID, flow.Protocol, flow.Server}
 	if c := m.connections[key]; c != nil {
 		c.Count++
 		return
@@ -146,7 +156,7 @@ func (m *Monitor) Connect(t time.Time, chain Chain, protocol string, dest netip.
 		m.dropped++
 		return
 	}
-	m.connections[key] = &Connection{First: t, Count: 1, Protocol: protocol, Dest: dest, Chain: m.repair(chain)}
+	m.connections[key] = &Connection{First: t, Count: 1, Protocol: flow.Protocol, Dest: flow.Server, Chain: m.repair(chain)}
 }
 
 // Alert records an alert.

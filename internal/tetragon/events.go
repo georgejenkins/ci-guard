@@ -24,6 +24,13 @@ type Handler struct {
 	Monitor *monitor.Monitor
 	// Self are the agent's and Tetragon's process IDs, which are left out.
 	Self []int
+	// Program is the agent's own program. Its other processes are left out too,
+	// unless the job's user, which has the ID User, started them.
+	Program string
+	User    uint32
+	// Resolver is an address that only leads to the gateway's DNS server, whose
+	// lookups are recorded in another way.
+	Resolver netip.AddrPort
 	// Runner are the process IDs of the GitHub runner.
 	Runner []int
 	// Canary is called when the agent's own test event arrives.
@@ -54,6 +61,9 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 		}
 		return
 	}
+	if p := k.GetProcess(); h.Program != "" && p.GetBinary() == h.Program && p.GetUid().GetValue() != h.User {
+		return
+	}
 	chain := newChain(k)
 	if k.GetFunctionName() == "security_bprm_creds_for_exec" {
 		h.Monitor.Exec(t, chain)
@@ -73,13 +83,16 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 	switch k.GetFunctionName() {
 	case "tcp_connect":
 		if s := arg(args, 0).GetSockArg(); s != nil {
-			h.connect(t, chain, "tcp", s.GetDaddr(), s.GetDport())
+			h.connect(t, chain, "tcp", s.GetSaddr(), s.GetSport(), s.GetDaddr(), s.GetDport())
 		}
 	case "ip_send_skb", "ip6_send_skb":
 		if s := arg(args, 0).GetSkbArg(); s != nil {
-			h.connect(t, chain, protocolName(s.GetProtocol()), s.GetDaddr(), s.GetDport())
+			h.connect(t, chain, protocolName(s.GetProtocol()), s.GetSaddr(), s.GetSport(), s.GetDaddr(), s.GetDport())
 		}
 	case "security_socket_create":
+		if setsDockerRules(k) {
+			return
+		}
 		h.Monitor.Alert(t, chain, policy.AlertRawSocket, socketName(intArg(args, 0)))
 	case "security_ptrace_access_check":
 		target := int(intArg(args, 0))
@@ -102,34 +115,42 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 	}
 }
 
+// setsDockerRules reports whether a process is one that Docker's daemon starts
+// to change the firewall, which it does for each network.
+func setsDockerRules(k *tetragon.ProcessKprobe) bool {
+	p := k.GetParent()
+	return p.GetUid().GetValue() == 0 && path.Base(p.GetBinary()) == "dockerd" && k.GetProcess().GetDocker() == ""
+}
+
 func (h *Handler) dnsSend(t time.Time, chain monitor.Chain, protocol, from string, fromPort uint32, to string, toPort uint32) {
-	client, err1 := netip.ParseAddr(from)
-	server, err2 := netip.ParseAddr(to)
+	client, err1 := address(from, fromPort)
+	server, err2 := address(to, toPort)
 	if err1 != nil || err2 != nil {
 		return
 	}
-	h.Monitor.DNSSend(t, chain, monitor.Flow{
-		Protocol: protocol,
-		Client:   netip.AddrPortFrom(client.Unmap().WithZone(""), uint16(fromPort)),
-		Server:   netip.AddrPortFrom(server.Unmap().WithZone(""), uint16(toPort)),
-	})
+	h.Monitor.DNSSend(t, chain, monitor.Flow{Protocol: protocol, Client: client, Server: server})
 }
 
-func (h *Handler) connect(t time.Time, chain monitor.Chain, protocol, address string, port uint32) {
-	addr, err := netip.ParseAddr(address)
+func (h *Handler) connect(t time.Time, chain monitor.Chain, protocol, from string, fromPort uint32, to string, toPort uint32) {
+	if protocol != "tcp" && protocol != "udp" {
+		fromPort, toPort = 0, 0
+	}
+	server, err := address(to, toPort)
 	if err != nil {
 		return
 	}
-	addr = addr.Unmap().WithZone("")
 	// The kernel filter can't see IPv4 loopback written as an IPv6 address.
 	// Port 0 means "connect to nothing", which programs use to pick a route.
-	if addr.IsLoopback() || (protocol == "udp" && port == 0) {
+	if server.Addr().IsLoopback() || (protocol == "udp" && toPort == 0) || server == h.Resolver {
 		return
 	}
-	if protocol != "tcp" && protocol != "udp" {
-		port = 0
-	}
-	h.Monitor.Connect(t, chain, protocol, netip.AddrPortFrom(addr, uint16(port)))
+	client, _ := address(from, fromPort) // only used to find the program
+	h.Monitor.Connect(t, chain, monitor.Flow{Protocol: protocol, Client: client, Server: server})
+}
+
+func address(ip string, port uint32) (netip.AddrPort, error) {
+	a, err := netip.ParseAddr(ip)
+	return netip.AddrPortFrom(a.Unmap().WithZone(""), uint16(port)), err
 }
 
 // newChain lists a process and its ancestors, nearest first, without arguments.
@@ -175,8 +196,11 @@ func intArg(args []*tetragon.KprobeArgument, i int) int64 {
 
 func protocolName(s string) string {
 	s = strings.ToLower(strings.TrimPrefix(s, "IPPROTO_"))
-	if s == "" {
+	switch s {
+	case "":
 		return "ip"
+	case "icmpv6":
+		return "icmp"
 	}
 	return s
 }

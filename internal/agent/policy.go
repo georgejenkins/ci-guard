@@ -1,0 +1,324 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/georgejenkins/musical-spork/internal/api"
+	"github.com/georgejenkins/musical-spork/internal/github"
+	"github.com/georgejenkins/musical-spork/internal/monitor"
+	"github.com/georgejenkins/musical-spork/internal/netfilter"
+	"github.com/georgejenkins/musical-spork/internal/policy"
+)
+
+// Setup is what the action passes to the agent. The parts that a step could
+// not have chosen come from the action's own release.
+type Setup struct {
+	// Server is the policy server's address, or empty if there is none.
+	Server string `json:"server"`
+	// Token is the job's identity token, or empty if the job can't have one.
+	Token string `json:"token"`
+	// Error says why a token that should be available isn't.
+	Error string `json:"error"`
+	// Standalone means that the repository's own policy applies, capped by
+	// Maximum. There is no policy server then.
+	Standalone bool   `json:"standalone"`
+	Maximum    string `json:"maximum"` // a policy file
+	// Settings is a settings file for jobs that the policy server can't know.
+	Settings string `json:"settings"`
+	// Repository is owner/name, and GitHubToken the job's own token.
+	Repository  string `json:"repository"`
+	GitHubToken string `json:"github_token"`
+	// Installer is the process that waits for the agent. The action doesn't set
+	// it.
+	Installer int `json:"installer"`
+}
+
+// expectsPolicy reports whether the job must have a policy.
+func (s *Setup) expectsPolicy() bool { return s != nil && (s.Server != "" || s.Standalone) }
+
+// setupFile hands the setup from the installer to the service. Only root can
+// read it, and the service deletes it.
+const setupFile = RunDir + "/setup.json"
+
+const (
+	bindLimit   = 60 * time.Second
+	maxResponse = 1 << 20
+)
+
+// jobPolicy is a job's policy and where it came from.
+type jobPolicy struct {
+	// policy is nil if the job has none.
+	policy *policy.Effective
+	report monitor.ReportPolicy
+	// problem says what went wrong although the policy holds, or is empty.
+	problem string
+}
+
+func takeSetup(file string) (*Setup, error) {
+	data, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	if err := os.Remove(file); err != nil {
+		return nil, err
+	}
+	s := new(Setup)
+	return s, json.Unmarshal(data, s)
+}
+
+func writeSetup(s *Setup) error {
+	s.Installer = os.Getpid()
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(setupFile), 0o755); err != nil {
+		return err
+	}
+	os.Remove(setupFile)
+	return os.WriteFile(setupFile, data, 0o600)
+}
+
+// binder finds out which policy applies to the job.
+type binder struct {
+	setup  *Setup
+	client *http.Client // for the policy server
+	github *github.Client
+	limit  time.Duration
+	// key is the private half of the key that the job's policy is bound to.
+	// It is nil if no policy server was used.
+	key ed25519.PrivateKey
+}
+
+func newBinder(s *Setup) *binder {
+	return &binder{
+		setup: s, client: bindClient(), limit: bindLimit,
+		github: &github.Client{API: github.API, HTTP: bindClient(), UserAgent: "ci-guard-agent"},
+	}
+}
+
+var repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// policy returns the job's policy. An error means that the job should have one
+// but it isn't known.
+func (b *binder) policy(ctx context.Context) (*jobPolicy, error) {
+	s := b.setup
+	if !s.expectsPolicy() {
+		return new(jobPolicy), nil
+	}
+	settings := new(policy.Settings)
+	if s.Settings != "" {
+		var problems []policy.Problem
+		if settings, problems = policy.ParseSettings([]byte(s.Settings)); settings == nil {
+			return nil, policy.Invalid("settings.yml in the action's release", problems)
+		}
+	}
+	if !repositoryName.MatchString(s.Repository) {
+		return nil, errors.New("the action didn't say which repository this is")
+	}
+	ctx, cancel := context.WithTimeout(ctx, b.limit)
+	defer cancel()
+	var j *jobPolicy
+	var err error
+	switch {
+	case s.Standalone:
+		j, err = b.standalone(ctx, settings)
+	case s.Error != "":
+		err = errors.New(s.Error)
+	case s.Token == "":
+		j = b.unlisted(settings, "This job can't get an identity token. It needs the id-token: write permission, which GitHub doesn't give to pull requests from forks.")
+	default:
+		j, err = b.server(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	b.adjust(j)
+	return j, b.addStorage(ctx, j)
+}
+
+func (b *binder) unlisted(s *policy.Settings, why string) *jobPolicy {
+	e, when := s.Unlisted(time.Now())
+	e = e.WithRepository(b.setup.Repository)
+	e.Blocklist = s.Blocklist
+	return &jobPolicy{policy: &e, report: monitor.ReportPolicy{Mode: e.Mode, Reason: strings.TrimSpace(why + " " + when)}}
+}
+
+// adjust changes to monitor mode what this version can't enforce yet, and says
+// so. Only a central policy can cause this.
+func (b *binder) adjust(j *jobPolicy) {
+	e := j.policy
+	if e.Mode != policy.ModeEnforce {
+		return
+	}
+	if e.Docker == policy.DockerRestricted || e.Docker == policy.DockerFull {
+		e.Mode, j.report.Mode = policy.ModeMonitor, policy.ModeMonitor
+		j.report.Reason = strings.TrimSpace(j.report.Reason + " The policy says enforce, but this version can't do that yet for jobs that run containers.")
+		return
+	}
+	if e.Sudo {
+		j.report.Advisory = "This policy allows sudo, so any step can switch the rules off."
+	}
+}
+
+// addStorage allows the storage accounts that GitHub keeps logs and artifacts
+// in. Without them, a job in enforce mode couldn't upload any.
+func (b *binder) addStorage(ctx context.Context, j *jobPolicy) error {
+	var hosts []string
+	err := retry(ctx, func() (again bool, err error) {
+		hosts, err = b.github.Storage(ctx, b.setup.GitHubToken)
+		return true, err
+	})
+	switch {
+	case err == nil:
+		j.policy.RunnerHosts = hosts
+	case j.policy.Mode == policy.ModeEnforce:
+		return fmt.Errorf("the names of GitHub's storage accounts can't be read: %w", err)
+	default:
+		j.problem = "The names of GitHub's storage accounts could not be read, so uploads show as outside the policy."
+	}
+	return nil
+}
+
+// retry repeats f until it works, says that another try can't, or time is up.
+func retry(ctx context.Context, f func() (again bool, err error)) error {
+	for wait := time.Second; ; wait = min(2*wait, 10*time.Second) {
+		again, err := f()
+		if err == nil || !again {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait):
+		}
+	}
+}
+
+// standalone reads the repository's own policy, and caps it.
+func (b *binder) standalone(ctx context.Context, settings *policy.Settings) (*jobPolicy, error) {
+	s := b.setup
+	maximum, problems := policy.Parse([]byte(s.Maximum), policy.Maximum)
+	if maximum == nil {
+		return nil, policy.Invalid("maximum-policy.yml in the action's release", problems)
+	}
+	var file []byte
+	var commit string
+	err := retry(ctx, func() (again bool, err error) {
+		// Always from the default branch. Anyone who can push a branch can
+		// choose it as the base of a pull request.
+		file, commit, err = b.github.LocalPolicy(ctx, s.GitHubToken, s.Repository, "")
+		var status *github.StatusError
+		return !errors.As(err, &status) || status.Code >= 500, err
+	})
+	var status *github.StatusError
+	if errors.As(err, &status) && status.Code < 500 {
+		return nil, fmt.Errorf("the repository's own policy can't be read. The job needs the contents: read permission: %w", err)
+	} else if err != nil {
+		return nil, fmt.Errorf("the repository's own policy can't be read: %w", err)
+	}
+	if file == nil {
+		return b.unlisted(settings, "This repository has no "+policy.LocalFile+" on its default branch."), nil
+	}
+	local, problems := policy.Parse(file, policy.Local)
+	if local == nil {
+		return nil, policy.Invalid(fmt.Sprintf("%s at commit %.12s", policy.LocalFile, commit), problems)
+	}
+	central := policy.Resolve(maximum).WithRepository(s.Repository)
+	central.Blocklist = settings.Blocklist
+	e, notApplied := policy.Merge(central, local)
+	return &jobPolicy{policy: &e, report: monitor.ReportPolicy{Name: policy.LocalFile, Version: commit, Mode: e.Mode, NotApplied: notApplied}}, nil
+}
+
+// server asks the policy server for the job's policy.
+func (b *binder) server(ctx context.Context) (*jobPolicy, error) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	key := base64.StdEncoding.EncodeToString(public)
+	var res *api.BindResponse
+	if err := retry(ctx, func() (again bool, err error) {
+		res, again, err = bind(ctx, b.client, b.setup, key)
+		return again, err
+	}); err != nil {
+		return nil, err
+	}
+	b.key = private
+	j := &jobPolicy{policy: &res.Policy, report: monitor.ReportPolicy{
+		Name: res.Name, Version: res.Version, Mode: res.Policy.Mode, Reason: res.Reason, Local: res.Local, NotApplied: res.NotApplied,
+	}}
+	if res.Key != key {
+		// The policy still holds, because the server never changes it.
+		j.problem = "Something else in this job asked the policy server for the policy before the agent did."
+	}
+	return j, nil
+}
+
+// bind makes one request. again reports whether another try could work.
+func bind(ctx context.Context, client *http.Client, id *Setup, key string) (res *api.BindResponse, again bool, err error) {
+	u, err := url.Parse(id.Server)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, false, errors.New("the policy server's address must start with https://")
+	}
+	body, err := json.Marshal(api.BindRequest{Key: key})
+	if err != nil {
+		return nil, false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.JoinPath(api.BindPath).String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+id.Token)
+	req.Header.Set("Content-Type", "application/json")
+	r, err := client.Do(req)
+	if err != nil {
+		return nil, true, fmt.Errorf("the policy server can't be reached: %w", errors.Unwrap(err))
+	}
+	defer r.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxResponse))
+	if err != nil {
+		return nil, true, fmt.Errorf("the policy server's answer was cut off: %w", err)
+	}
+	if r.StatusCode != http.StatusOK {
+		var e api.ErrorResponse
+		if json.Unmarshal(data, &e) != nil || e.Error == "" {
+			// Something in front of the server answered instead.
+			return nil, r.StatusCode >= 500, fmt.Errorf("the policy server returned %s", r.Status)
+		}
+		return nil, e.Retry, fmt.Errorf("the policy server refused: %s", e.Error)
+	}
+	res = new(api.BindResponse)
+	if err := json.Unmarshal(data, res); err != nil || res.Key == "" || res.Policy.Mode == "" {
+		return nil, false, errors.New("the policy server's answer isn't a policy")
+	}
+	return res, false, nil
+}
+
+// bindClient doesn't follow redirects, which would send the token elsewhere,
+// and its own DNS lookups aren't recorded.
+func bindClient() *http.Client {
+	return &http.Client{
+		Transport:     &http.Transport{DialContext: netfilter.Dialer().DialContext, ForceAttemptHTTP2: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}

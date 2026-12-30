@@ -471,3 +471,18 @@ func (p *parser) enumList(n *yaml.Node, what string, allowed []string) *[]string
 	}
 	return &list
 }
+
+// Invalid describes the first few errors in a file.
+func Invalid(name string, problems []Problem) error {
+	const most = 5
+	var list []string
+	for _, p := range problems {
+		if !p.Warning {
+			list = append(list, p.String())
+		}
+	}
+	if more := len(list) - most; more > 0 {
+		list = append(list[:most], fmt.Sprintf("and %d more", more))
+	}
+	return fmt.Errorf("%s isn't valid: %s", name, strings.Join(list, "; "))
+}

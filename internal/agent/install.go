@@ -20,12 +20,13 @@ import (
 	"github.com/georgejenkins/musical-spork/internal/tetragon"
 )
 
-const unit = "ci-guard-agent"
+// agentUnit is the name of the agent's program and of its service.
+const agentUnit = "ci-guard-agent"
 
 // Install sets up the agent and Tetragon on this VM, starts them as a system
 // service, and waits until they are healthy. root is the VM's root folder,
 // which is not "/" when a helper container does this.
-func Install(ctx context.Context, root string, id *Identity) (*Health, error) {
+func Install(ctx context.Context, root string, setup *Setup) (*Health, error) {
 	if root != "/" {
 		if err := errors.Join(syscall.Chroot(root), os.Chdir("/")); err != nil {
 			return nil, fmt.Errorf("entering the VM's files: %w", err)
@@ -36,47 +37,44 @@ func Install(ctx context.Context, root string, id *Identity) (*Health, error) {
 		return nil, err
 	}
 	// The action may be used twice in a job. The first agent stays.
-	if h, err := GetHealth(ctx); err == nil {
+	if h, err := GetHealth(ctx); err == nil && h.State != StateStarting {
 		return h, nil
 	}
-	if err := os.MkdirAll(Dir, 0o755); err != nil {
+	if err := errors.Join(os.MkdirAll(Dir, 0o755), rootOnly(Dir)); err != nil {
 		return nil, err
 	}
-	bin := filepath.Join(Dir, unit)
+	bin := filepath.Join(Dir, agentUnit)
 	if err := copySelf(bin); err != nil {
 		return nil, err
 	}
 	if err := tetragon.Install(ctx, runtime.GOARCH, filepath.Join(Dir, "tetragon")); err != nil {
 		return nil, err
 	}
-	if id != nil {
-		if err := writeIdentity(id); err != nil {
+	if setup != nil {
+		if err := writeSetup(setup); err != nil {
 			return nil, err
 		}
-		defer os.Remove(identityFile)
+		defer os.Remove(setupFile)
 	}
 	// A system service isn't a child of this step, so the runner doesn't kill
 	// it when the step ends.
-	out, err := exec.CommandContext(ctx, "systemd-run", "--unit="+unit, "--collect",
-		"--description=ci-guard agent", "--property=KillMode=mixed",
-		// Runs even if the agent is killed.
-		"--property=ExecStopPost="+bin+" cleanup",
-		bin, "run").CombinedOutput()
+	out, err := exec.CommandContext(ctx, "systemd-run", "--unit="+agentUnit, "--collect",
+		"--description=ci-guard agent", "--property=KillMode=mixed", bin, "run").CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("starting the service: %w: %s", err, bytes.TrimSpace(out))
 	}
 	for {
 		h, err := GetHealth(ctx)
-		if err == nil {
+		if err == nil && h.State != StateStarting {
 			return h, nil
 		}
-		state, _ := exec.CommandContext(ctx, "systemctl", "is-active", unit).Output()
+		state, _ := exec.CommandContext(ctx, "systemctl", "is-active", agentUnit).Output()
 		if s := strings.TrimSpace(string(state)); s != "active" && s != "activating" {
-			return nil, fmt.Errorf("the agent stopped during startup:\n%s", lastLogs())
+			return nil, fmt.Errorf("the agent stopped during startup:\n%s", lastLogs(agentUnit))
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("the agent didn't start in time:\n%s", lastLogs())
+			return nil, fmt.Errorf("the agent didn't start in time:\n%s", lastLogs(agentUnit))
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
@@ -100,6 +98,25 @@ func checkVM() error {
 	return nil
 }
 
+// rootOnly makes sure that only root can change what is at a path. On hosted
+// runners, any step can write to some system folders.
+func rootOnly(path string) error {
+	for ; ; path = filepath.Dir(path) {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if s := info.Sys().(*syscall.Stat_t); s.Uid != 0 || info.Mode().Perm()&0o022 != 0 || !info.IsDir() {
+			return fmt.Errorf("%s can be changed by other users than root", path)
+		}
+		if path == "/" {
+			return nil
+		}
+	}
+}
+
+func gidOf(info os.FileInfo) uint32 { return info.Sys().(*syscall.Stat_t).Gid }
+
 func copySelf(dst string) error {
 	src, err := os.Open("/proc/self/exe")
 	if err != nil {
@@ -122,7 +139,7 @@ func copySelf(dst string) error {
 	return os.Rename(tmp.Name(), dst)
 }
 
-func lastLogs() string {
+func lastLogs(unit string) string {
 	out, err := exec.Command("journalctl", "--unit="+unit, "--no-pager", "--output=cat", "--lines=5").Output()
 	if err != nil {
 		return err.Error()

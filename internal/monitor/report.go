@@ -13,10 +13,10 @@ import (
 
 // Report is what the agent observed, ready to show or store.
 type Report struct {
-	Version  int       `json:"version"`
-	Mode     string    `json:"mode"`
-	Started  time.Time `json:"started"`
-	Finished time.Time `json:"finished"`
+	Version  int         `json:"version"`
+	Mode     policy.Mode `json:"mode"`
+	Started  time.Time   `json:"started"`
+	Finished time.Time   `json:"finished"`
 	// Gaps say what the report may be missing. Empty means that nothing is
 	// known to be missing since Started.
 	Gaps  []string     `json:"gaps"`
@@ -24,6 +24,7 @@ type Report struct {
 	// Policy is null if the job has none.
 	Policy      *ReportPolicy      `json:"policy"`
 	Lookups     []ReportLookup     `json:"lookups"`
+	Requests    []ReportRequest    `json:"requests"`
 	Connections []ReportConnection `json:"connections"`
 	Alerts      []ReportAlert      `json:"alerts"`
 }
@@ -34,8 +35,15 @@ type ReportPolicy struct {
 	Name    string      `json:"name"`
 	Version string      `json:"version,omitempty"`
 	Mode    policy.Mode `json:"mode"`
-	// Reason says why the strict default applies, if it does.
+	// Reason says why the strict default applies, or why the mode isn't what
+	// the policy says.
 	Reason string `json:"reason,omitempty"`
+	// Local is the commit of the repository's own policy, if it has one.
+	Local string `json:"local,omitempty"`
+	// NotApplied lists what the repository's own policy asks for in vain.
+	NotApplied []string `json:"not_applied,omitempty"`
+	// Advisory says why a step can switch the rules off, if it can.
+	Advisory string `json:"advisory,omitempty"`
 }
 
 // ReportLookup is one or more DNS lookups of a name by the same program in the
@@ -51,6 +59,25 @@ type ReportLookup struct {
 	// Allowed is null if the job has no policy, or if the name was looked up
 	// by the GitHub runner or the VM itself.
 	Allowed *bool `json:"allowed"`
+	// Blocked is true if the program was told that the name doesn't exist.
+	Blocked bool `json:"blocked"`
+}
+
+// ReportRequest is one or more requests by the same program in the same step
+// that the gateway's proxy handled.
+type ReportRequest struct {
+	ReportOrigin
+	Host    string `json:"host"` // empty if the program didn't say
+	Address string `json:"address"`
+	Port    uint16 `json:"port"`
+	// Method and Path are empty if the traffic wasn't decrypted.
+	Method  string `json:"method,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Blocked bool   `json:"blocked"`
+	// Reason says why it was blocked, or why an allowed one failed.
+	Reason string    `json:"reason,omitempty"`
+	Count  int       `json:"count"`
+	First  time.Time `json:"first"`
 }
 
 // ReportStep is a workflow step.
@@ -78,10 +105,12 @@ type ReportConnection struct {
 	Protocol string `json:"protocol"`
 	Address  string `json:"address"`
 	Port     uint16 `json:"port,omitempty"`
-	// Hosts are names that the same program or step looked up and that have
-	// this address. A program can still connect for a different name.
+	// Hosts are the names that the program gave when it connected, if the
+	// gateway saw that. Otherwise they are names that the same program or step
+	// looked up and that have this address.
 	Hosts    []string  `json:"hosts"`
 	Internal bool      `json:"internal"`
+	Blocked  bool      `json:"blocked"` // the gateway refused all of them
 	Count    int       `json:"count"`
 	First    time.Time `json:"first"`
 }
@@ -104,16 +133,21 @@ func (m *Monitor) Report(now time.Time) *Report {
 	defer m.mu.Unlock()
 	r := &Report{
 		Version:     1,
-		Mode:        string(policy.ModeMonitor),
+		Mode:        policy.ModeMonitor,
 		Started:     m.start,
 		Finished:    now,
 		Gaps:        slices.Clone(m.gaps),
 		Steps:       []ReportStep{},
 		Policy:      m.policy,
 		Lookups:     []ReportLookup{},
+		Requests:    []ReportRequest{},
 		Connections: []ReportConnection{},
 		Alerts:      []ReportAlert{},
 	}
+	if m.policy != nil {
+		r.Mode = m.policy.Mode
+	}
+	m.flows.sweep(now, true)
 	if m.dropped > 0 {
 		r.Gaps = append(r.Gaps, "The agent's memory limit was reached, so later activity was not recorded.")
 	}
@@ -127,7 +161,6 @@ func (m *Monitor) Report(now time.Time) *Report {
 		r.Steps = append(r.Steps, ReportStep{s.Index, s.Name, s.Start})
 	}
 
-	m.sweep(now, true)
 	names := m.reportLookups(r)
 	for i := range r.Lookups {
 		if l := &r.Lookups[i]; m.allows != nil && l.fromJob() {
@@ -136,10 +169,13 @@ func (m *Monitor) Report(now time.Time) *Report {
 		}
 	}
 
+	ends := m.reportRequests(r)
+
 	type key struct {
 		steps, container, program, protocol string
 		source                              Source
 		dest                                netip.AddrPort
+		blocked                             bool
 	}
 	index := make(map[key]int)
 	conns := make([]*Connection, 0, len(m.connections))
@@ -151,8 +187,14 @@ func (m *Monitor) Report(now time.Time) *Report {
 	})
 	for _, c := range conns {
 		o := m.reportOrigin(c.First, c.Chain)
-		k := key{stepsKey(o.Steps), o.Container, o.Program, c.Protocol, o.Source, c.Dest}
-		hosts := names.find(c.Chain[0].ExecID, originKey(o), c.Dest.Addr())
+		hosts, blocked := names.find(c.Chain[0].ExecID, originKey(o), c.Dest.Addr()), false
+		if e := ends[reachedKey{c.Chain[0].ExecID, c.Dest}]; e != nil && c.Protocol == "tcp" {
+			blocked = e.blocked && !e.allowed
+			if len(e.hosts) > 0 {
+				hosts = e.hosts
+			}
+		}
+		k := key{stepsKey(o.Steps), o.Container, o.Program, c.Protocol, o.Source, c.Dest, blocked}
 		if i, ok := index[k]; ok {
 			r.Connections[i].Count += c.Count
 			for _, h := range hosts {
@@ -170,10 +212,12 @@ func (m *Monitor) Report(now time.Time) *Report {
 			Port:         c.Dest.Port(),
 			Hosts:        append([]string{}, hosts...),
 			Internal:     internal(c.Dest.Addr()),
+			Blocked:      blocked,
 			Count:        c.Count,
 			First:        c.First,
 		})
 	}
+	m.reportRefused(r)
 
 	alerts := make([]*Alert, 0, len(m.alerts))
 	for _, a := range m.alerts {

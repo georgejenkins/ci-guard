@@ -16,20 +16,40 @@ export interface Policy {
 }
 
 export interface Health {
-  healthy: boolean
+  state: 'starting' | 'ready' | 'failed'
+  /** Why the agent failed. */
+  error?: string
+  /** A failure or a problem must fail the job. */
+  enforced: boolean
   started: string
   tetragon: string
   problems: string[]
   policy: Policy | null
+  /** Variables that later steps need, and folders with programs. */
+  env?: Record<string, string>
+  path?: string[]
+}
+
+/** What this release of the action says about policies. */
+export interface Release {
+  /** The policy server's address, or empty if there is none. */
+  server: string
+  /** Repositories' own policies apply, capped by the maximum policy. */
+  standalone: boolean
+  /** The contents of settings.yml and maximum-policy.yml, or empty. */
+  settings: string
+  maximum: string
 }
 
 /** What the agent needs to get this job's policy. */
-export interface Identity {
-  server: string
-  /** Empty if this job can't have a token. */
+export interface Setup extends Release {
+  /** The job's identity token. Empty if this job can't have one. */
   token: string
   /** Why GitHub gave no token, although the job may have one. */
   error: string
+  /** The repository as owner/name, and the job's own token for GitHub. */
+  repository: string
+  github_token: string
 }
 
 export interface Alert {
@@ -41,8 +61,9 @@ export interface Alert {
 
 export interface Report {
   steps: { index: number; name: string }[]
-  connections: unknown[]
-  lookups: unknown[]
+  connections: { blocked?: boolean }[]
+  lookups: { blocked?: boolean }[]
+  requests: { blocked: boolean }[]
   alerts: Alert[]
   gaps: string[]
 }
@@ -54,6 +75,12 @@ export function escapeData(s: string): string {
 
 export function warning(message: string): void {
   process.stdout.write(`::warning title=ci-guard::${escapeData(message)}\n`)
+}
+
+/** Marks this job as failed. */
+export function fail(message: string): void {
+  process.stdout.write(`::error title=ci-guard::${escapeData(message)}\n`)
+  process.exitCode = 1
 }
 
 /** Prints text from the job, which must not be read as a workflow command. */
@@ -71,23 +98,44 @@ export function describePolicy(policy: Policy | null): string {
   return ` Policy: ${policy.name || 'strict default'}, ${policy.mode} mode.${policy.reason ? ` ${policy.reason}` : ''}`
 }
 
-/** Reads the policy server's address, which ships with this action. */
-export async function readServer(dist: string): Promise<string> {
-  const { server } = JSON.parse(await fs.readFile(path.join(dist, '..', 'config.json'), 'utf8')) as { server?: unknown }
+/** Reads the files that say which policies apply. They ship with this action, so a workflow can't choose them. */
+export async function readRelease(dist: string): Promise<Release> {
+  const read = (name: string): Promise<string> => fs.readFile(path.join(dist, '..', name), 'utf8')
+  const optional = (name: string): Promise<string> =>
+    read(name).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === 'ENOENT') return ''
+      throw e
+    })
+  const { server, standalone = false } = JSON.parse(await read('config.json')) as { server?: unknown; standalone?: unknown }
   if (typeof server !== 'string') throw new Error('config.json has no server')
-  return server
+  if (typeof standalone !== 'boolean') throw new Error('standalone in config.json must be true or false')
+  if (server && standalone) throw new Error('config.json has both a server and standalone: true')
+  const maximum = standalone ? await optional('maximum-policy.yml') : ''
+  if (standalone && !maximum) throw new Error('standalone mode needs maximum-policy.yml beside config.json')
+  return { server, standalone, settings: await optional('settings.yml'), maximum }
 }
 
-/** Gets a token that proves to the policy server which job this is. */
-export async function getIdentity(server: string, env = process.env, wait = 1000): Promise<Identity> {
+/** Reports whether every job must have a policy. */
+export function expectsPolicy(release: Release): boolean {
+  return release.server !== '' || release.standalone
+}
+
+/** Collects what the agent needs, with a token that proves to the policy server which job this is. */
+export async function getSetup(release: Release, env = process.env, wait = 1000): Promise<Setup> {
+  const setup: Setup = {
+    ...release,
+    token: '',
+    error: '',
+    repository: env['GITHUB_REPOSITORY'] ?? '',
+    github_token: env['INPUT_GITHUB-TOKEN'] ?? '',
+  }
   const url = env['ACTIONS_ID_TOKEN_REQUEST_URL']
   const secret = env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']
-  if (!url || !secret) return { server, token: '', error: '' }
-  let error = ''
+  if (!release.server || !url || !secret) return setup
   for (let i = 0; i < 4; i++) {
     if (i > 0) await new Promise(resolve => setTimeout(resolve, wait * 2 ** (i - 1)))
     try {
-      const res = await fetch(`${url}&audience=${encodeURIComponent(server)}`, {
+      const res = await fetch(`${url}&audience=${encodeURIComponent(release.server)}`, {
         headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json; api-version=2.0' },
         signal: AbortSignal.timeout(15_000),
       })
@@ -95,12 +143,24 @@ export async function getIdentity(server: string, env = process.env, wait = 1000
       const { value } = (await res.json()) as { value?: unknown }
       if (typeof value !== 'string' || value === '') throw new Error("GitHub's answer has no token")
       process.stdout.write(`::add-mask::${escapeData(value)}\n`)
-      return { server, token: value, error: '' }
+      return { ...setup, token: value, error: '' }
     } catch (e) {
-      error = `GitHub gave no identity token (${errorMessage(e)})`
+      setup.error = `GitHub gave no identity token (${errorMessage(e)})`
     }
   }
-  return { server, token: '', error }
+  return setup
+}
+
+/** Sets variables and folders with programs for later steps. */
+export async function exportVariables(env: Record<string, string>, folders: string[] = []): Promise<void> {
+  const pathFile = process.env['GITHUB_PATH']
+  if (pathFile) await fs.appendFile(pathFile, folders.map(f => f + '\n').join(''))
+  const file = process.env['GITHUB_ENV']
+  if (!file) return
+  for (const [name, value] of Object.entries(env)) {
+    if (/[\r\n=]/.test(name) || /[\r\n]/.test(value)) throw new Error(`the variable ${name} can't be set`)
+    await fs.appendFile(file, `${name}=${value}\n`)
+  }
 }
 
 /** Keeps a value for this action's later hooks. */
@@ -173,15 +233,15 @@ export async function unpackAgent(dist: string, dir: string): Promise<string> {
 }
 
 /** Installs and starts the agent, with the runner's passwordless sudo or Docker. */
-export async function install(dist: string, identity?: Identity): Promise<Health> {
+export async function install(dist: string, setup?: Setup): Promise<Health> {
   const dir = await fs.mkdtemp(path.join(process.env['RUNNER_TEMP'] || os.tmpdir(), 'ci-guard-'))
   try {
     const agent = await unpackAgent(dist, dir)
     let file: string | undefined
-    if (identity) {
+    if (setup) {
       // An argument would be visible to every process.
-      file = path.join(dir, 'identity.json')
-      await fs.writeFile(file, JSON.stringify(identity), { mode: 0o600 })
+      file = path.join(dir, 'setup.json')
+      await fs.writeFile(file, JSON.stringify(setup), { mode: 0o600 })
     }
     return JSON.parse(await ((await inContainer()) ? installOnHost(agent, file) : installWithSudo(agent, file))) as Health
   } finally {
@@ -189,8 +249,8 @@ export async function install(dist: string, identity?: Identity): Promise<Health
   }
 }
 
-function installWithSudo(agent: string, identity?: string): Promise<string> {
-  const args = ['-n', agent, 'install', ...(identity ? ['--identity', identity] : [])]
+function installWithSudo(agent: string, setup?: string): Promise<string> {
+  const args = ['-n', agent, 'install', ...(setup ? ['--setup', setup] : [])]
   return new Promise((resolve, reject) => {
     execFile('sudo', args, { timeout: 180_000 }, (err, stdout, stderr) => {
       if (err) reject(new Error(stderr.trim() || err.message))
@@ -203,6 +263,11 @@ function installWithSudo(agent: string, identity?: string): Promise<string> {
 export async function writeSummary(markdown: string): Promise<void> {
   const file = process.env['GITHUB_STEP_SUMMARY']
   if (file) await fs.appendFile(file, markdown + '\n')
+}
+
+/** Counts what the policy or the blocklist stopped. */
+export function countBlocked(report: Report): number {
+  return [...report.connections, ...report.lookups, ...report.requests].filter(x => x.blocked).length
 }
 
 /** Describes the alerts worth a warning on the run page, one per kind and step. */

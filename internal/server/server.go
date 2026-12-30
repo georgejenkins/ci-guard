@@ -143,26 +143,11 @@ func (s *Server) choose(ctx context.Context, id *Identity, key string) (*Binding
 	}
 	local, problems := policy.Parse(file, policy.Local)
 	if local == nil {
-		return nil, &refusal{http.StatusUnprocessableEntity, invalidLocal(commit, problems), nil}
+		return nil, &refusal{http.StatusUnprocessableEntity, policy.Invalid(fmt.Sprintf("%s at commit %.12s", policy.LocalFile, commit), problems).Error(), nil}
 	}
 	b.Local = commit
 	b.Policy, b.NotApplied = policy.Merge(b.Policy, local)
 	return b, nil
-}
-
-// invalidLocal describes the first few errors in a local policy.
-func invalidLocal(commit string, problems []policy.Problem) string {
-	const most = 5
-	var list []string
-	for _, p := range problems {
-		if !p.Warning {
-			list = append(list, p.String())
-		}
-	}
-	if more := len(list) - most; more > 0 {
-		list = append(list[:most], fmt.Sprintf("and %d more", more))
-	}
-	return fmt.Sprintf("%s at commit %.12s isn't valid: %s", policy.LocalFile, commit, strings.Join(list, "; "))
 }
 
 func (s *Server) fail(w http.ResponseWriter, id *Identity, code int, message string, err error) {

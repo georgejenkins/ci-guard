@@ -21,6 +21,9 @@ type Effective struct {
 	// Blocklist is the platform team's list of hosts that no job may reach,
 	// whatever its policy or mode.
 	Blocklist []string `json:"blocklist,omitempty"`
+	// RunnerHosts are more names that the GitHub runner needs, which GitHub
+	// publishes and changes. They are its storage accounts.
+	RunnerHosts []string `json:"runner_hosts,omitempty"`
 }
 
 // StrictDefault applies to a job that no central policy matches. It allows
@@ -134,7 +137,7 @@ func (e *Effective) Access(host string) Access {
 	switch rules, ok := (&names{e.DNS, e.HTTPS}).at(host); {
 	case e.Blocks(host):
 		return Denied
-	case coversAny(runnerHosts, host):
+	case coversAny(runnerHosts, host) || coversAny(e.RunnerHosts, host):
 		return Open
 	case ok && rules != nil:
 		return Limited

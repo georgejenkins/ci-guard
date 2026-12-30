@@ -16,16 +16,16 @@ import (
 	"github.com/georgejenkins/musical-spork/internal/redact"
 )
 
-// docker reads container names, addresses and start times from the Docker
+// dockerClient reads container names, addresses and start times from the Docker
 // daemon. It never reads container environments or labels, which can hold
 // secrets.
-type docker struct {
+type dockerClient struct {
 	client  *http.Client
 	monitor *monitor.Monitor
 }
 
-func newDocker(socket string, m *monitor.Monitor) *docker {
-	return &docker{
+func newDocker(socket string, m *monitor.Monitor) *dockerClient {
+	return &dockerClient{
 		monitor: m,
 		client: &http.Client{Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -35,7 +35,7 @@ func newDocker(socket string, m *monitor.Monitor) *docker {
 	}
 }
 
-func (d *docker) get(ctx context.Context, path string, query url.Values) (*http.Response, error) {
+func (d *dockerClient) get(ctx context.Context, path string, query url.Values) (*http.Response, error) {
 	u := "http://docker" + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -70,7 +70,7 @@ type dockerEvent struct {
 }
 
 // watch records containers until ctx ends or the connection to Docker breaks.
-func (d *docker) watch(ctx context.Context, ready chan<- struct{}) error {
+func (d *dockerClient) watch(ctx context.Context, ready chan<- struct{}) error {
 	// Subscribe before listing, so that no container falls in between.
 	res, err := d.get(ctx, "/events", url.Values{"filters": {`{"type":["container","network"],"event":["create","start","connect"]}`}})
 	if err != nil {
@@ -117,7 +117,7 @@ func (d *docker) watch(ctx context.Context, ready chan<- struct{}) error {
 }
 
 // list records the containers that exist already, such as service containers.
-func (d *docker) list(ctx context.Context) error {
+func (d *dockerClient) list(ctx context.Context) error {
 	res, err := d.get(ctx, "/containers/json", url.Values{"all": {"1"}})
 	if err != nil {
 		return err
@@ -135,7 +135,7 @@ func (d *docker) list(ctx context.Context) error {
 	return nil
 }
 
-func (d *docker) inspect(ctx context.Context, id string) error {
+func (d *dockerClient) inspect(ctx context.Context, id string) error {
 	res, err := d.get(ctx, "/containers/"+url.PathEscape(id)+"/json", nil)
 	if err != nil {
 		// It may have been removed since it was listed.

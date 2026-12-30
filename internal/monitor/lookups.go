@@ -7,12 +7,6 @@ import (
 	"time"
 )
 
-// Flow identifies a DNS client's socket and the server it asks.
-type Flow struct {
-	Protocol       string // udp or tcp
-	Client, Server netip.AddrPort
-}
-
 // Lookup is a DNS query and its answer.
 type Lookup struct {
 	Time   time.Time
@@ -21,6 +15,8 @@ type Lookup struct {
 	Type   string
 	Result string // such as NOERROR, or empty if no answer came
 	Addrs  []netip.Addr
+	// Blocked is true if the gateway said that the name doesn't exist.
+	Blocked bool
 }
 
 // lookup is one or more lookups of a name by the same process.
@@ -39,49 +35,23 @@ type lookupKey struct {
 	client            netip.Addr
 }
 
-// send is a process sending to a DNS server.
-type send struct {
-	time  time.Time
-	chain Chain
-}
-
 const (
 	maxLookups  = 50000
-	maxSends    = 50000
 	maxLookupIP = 256
-
-	// A query arrives here just after the process sent it, but the kernel's
-	// event about that can arrive later than the query.
-	sendWindow = 2 * time.Second
-	// On a busy VM both can be late. An event further away than this is about
-	// an earlier use of the same port.
-	sendLimit  = 10 * time.Second
-	sendAge    = 2 * time.Minute
-	pendingAge = time.Minute
-	askerAge   = 5 * time.Second
+	askerAge    = 5 * time.Second
 )
 
 // dockerDNS is where containers on their own Docker network send queries.
 var dockerDNS = netip.AddrFrom4([4]byte{127, 0, 0, 11})
 
-// lookups matches DNS queries, which show the name, with kernel events, which
-// show the process.
+// lookups holds DNS queries and who made them.
 type lookups struct {
-	sends   map[Flow][]send
-	pending map[Flow][]Lookup
-	askers  map[string]send // the last query to dockerDNS, by container
-	done    map[lookupKey]*lookup
-	count   int // entries in sends
-	swept   time.Time
+	askers map[string]send // the last query to dockerDNS, by container
+	done   map[lookupKey]*lookup
 }
 
 func newLookups() lookups {
-	return lookups{
-		sends:   make(map[Flow][]send),
-		pending: make(map[Flow][]Lookup),
-		askers:  make(map[string]send),
-		done:    make(map[lookupKey]*lookup),
-	}
+	return lookups{askers: make(map[string]send), done: make(map[lookupKey]*lookup)}
 }
 
 // DNSSend records that a process sent something to port 53.
@@ -96,27 +66,14 @@ func (m *Monitor) DNSSend(t time.Time, chain Chain, flow Flow) {
 		m.dns.askers[containerOf(chain)] = s
 		return
 	}
-	if m.dns.count >= maxSends {
-		m.sweep(t, false)
-	}
-	if m.dns.count < maxSends {
-		m.dns.sends[flow] = append(m.dns.sends[flow], s)
-		m.dns.count++
-	}
-	if len(m.dns.pending[flow]) > 0 {
-		m.match(flow, t, false)
-	}
+	m.flows.send(flow, s)
 }
 
 // Lookup records a DNS query.
 func (m *Monitor) Lookup(l Lookup) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.dns.pending[l.Flow] = append(m.dns.pending[l.Flow], l)
-	m.match(l.Flow, l.Time, false)
-	if l.Time.Sub(m.dns.swept) > pendingAge {
-		m.sweep(l.Time, false)
-	}
+	m.flows.find(l.Flow, l.Time, func(chain Chain) { m.addLookup(l, chain) })
 }
 
 // containerOf returns the start of the ID of the container a process is in.
@@ -128,54 +85,6 @@ func containerOf(chain Chain) string {
 		}
 	}
 	return id
-}
-
-// match finds the process behind each pending lookup of a flow. final gives up
-// on those without one.
-func (m *Monitor) match(flow Flow, now time.Time, final bool) {
-	var left []Lookup
-	for _, l := range m.dns.pending[flow] {
-		var best *send
-		var bestGap time.Duration
-		for i, s := range m.dns.sends[flow] {
-			gap := l.Time.Sub(s.time).Abs()
-			if best == nil || gap < bestGap {
-				best, bestGap = &m.dns.sends[flow][i], gap
-			}
-		}
-		old := final || now.Sub(l.Time) > pendingAge
-		switch {
-		case best != nil && (bestGap <= sendWindow || (old && bestGap <= sendLimit)):
-			m.addLookup(l, best.chain)
-		case old:
-			m.addLookup(l, nil)
-		default:
-			left = append(left, l)
-		}
-	}
-	if len(left) == 0 {
-		delete(m.dns.pending, flow)
-	} else {
-		m.dns.pending[flow] = left
-	}
-}
-
-// sweep forgets what can no longer match.
-func (m *Monitor) sweep(now time.Time, final bool) {
-	m.dns.swept = now
-	for flow := range m.dns.pending {
-		m.match(flow, now, final)
-	}
-	m.dns.count = 0
-	for flow, list := range m.dns.sends {
-		list = slices.DeleteFunc(list, func(s send) bool { return now.Sub(s.time) > sendAge })
-		if len(list) == 0 {
-			delete(m.dns.sends, flow)
-			continue
-		}
-		m.dns.sends[flow] = list
-		m.dns.count += len(list)
-	}
 }
 
 func (m *Monitor) addLookup(l Lookup, chain Chain) {
@@ -299,6 +208,7 @@ func (m *Monitor) reportLookups(r *Report) *hostnames {
 		e := &r.Lookups[i]
 		e.Count += l.count
 		e.Found = e.Found || len(l.addrs) > 0
+		e.Blocked = e.Blocked || l.Blocked
 		if l.Type != "" && !slices.Contains(e.Types, l.Type) {
 			e.Types = append(e.Types, l.Type)
 		}

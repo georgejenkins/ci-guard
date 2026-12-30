@@ -30,32 +30,23 @@ var alertText = map[string]string{
 func (r *Report) Markdown() string {
 	var b strings.Builder
 	b.WriteString("## ci-guard: network activity\n\n")
-	b.WriteString("Monitor only: nothing was blocked.")
 	external := 0
 	for _, c := range r.Connections {
-		if !c.Internal && c.fromJob() {
+		if !c.Internal && !c.Blocked && c.fromJob() {
 			external++
 		}
 	}
-	fmt.Fprintf(&b, " Steps reached %s on the internet and raised %s.\n\n", count(external, "destination"), count(len(r.Alerts), "alert"))
-
-	if p := r.Policy; p != nil {
-		name := "the strict default"
-		if p.Name != "" {
-			name = code(p.Name)
-			if p.Version != "" {
-				name += " at version " + code(shortVersion(p.Version))
-			}
-		}
-		fmt.Fprintf(&b, "Policy: %s, %s mode.", name, text(string(p.Mode)))
-		if p.Reason != "" {
-			b.WriteString(" " + text(p.Reason))
-		}
-		if p.Mode == policy.ModeEnforce {
-			b.WriteString(" This version doesn't block yet.")
-		}
-		b.WriteString("\n\n")
+	blocked := r.blocked()
+	switch {
+	case r.Mode == policy.ModeEnforce:
+		fmt.Fprintf(&b, "Enforce mode: ci-guard blocked %s.", count(len(blocked), "destination"))
+	case len(blocked) > 0:
+		fmt.Fprintf(&b, "Monitor mode: only the central blocklist blocks, and it blocked %s.", count(len(blocked), "destination"))
+	default:
+		b.WriteString("Monitor mode: nothing was blocked.")
 	}
+	fmt.Fprintf(&b, " Steps reached %s on the internet and raised %s.\n\n", count(external, "destination"), count(len(r.Alerts), "alert"))
+	r.policyText(&b)
 
 	if len(r.Gaps) > 0 {
 		b.WriteString("> [!WARNING]\n> **This report is incomplete.**\n")
@@ -81,8 +72,13 @@ func (r *Report) Markdown() string {
 		b.WriteString("\n")
 	}
 
+	r.blockedTables(&b, blocked)
+
 	var jobs, rest []ReportConnection
 	for _, c := range r.Connections {
+		if c.Blocked {
+			continue // in the table above
+		}
 		if c.fromJob() {
 			jobs = append(jobs, c)
 		} else {
@@ -122,15 +118,177 @@ func (r *Report) Markdown() string {
 	b.WriteString("<details><summary>What this report covers</summary>\n\n")
 	fmt.Fprintf(&b, "- Monitoring started at %s. Earlier activity, such as starting service containers, is not included.\n", r.Started.UTC().Format("15:04:05 UTC"))
 	b.WriteString("- Connections to `127.0.0.1` are left out.\n")
-	b.WriteString("- A hostname is one that the same program or step looked up for that address. A program can still connect for a different name.\n")
+	if len(r.Requests) > 0 {
+		b.WriteString("- A hostname is the one that the program gave when it connected. For ports other than 80 and 443, it is one that the same program or step looked up for that address.\n")
+	} else {
+		b.WriteString("- A hostname is one that the same program or step looked up for that address. A program can still connect for a different name.\n")
+	}
 	b.WriteString("- Lookups that a program encrypts, such as DNS over HTTPS, are not recorded.\n")
 	b.WriteString("- A step marked “likely” was matched by time, not by its processes.\n")
-	b.WriteString("- Any step that can use `sudo` or Docker could switch monitoring off, so treat this as visibility, not protection.\n\n</details>\n")
+	if r.Mode == policy.ModeEnforce {
+		b.WriteString("- The rules run inside the VM. They hold as long as no step becomes root.\n\n</details>\n")
+	} else {
+		b.WriteString("- Any step that can use `sudo` or Docker could switch monitoring off, so treat this as visibility, not protection.\n\n</details>\n")
+	}
 
 	if b.Len() > maxSummary {
 		return "## ci-guard: network activity\n\nThe report is too large to show here.\n"
 	}
 	return b.String()
+}
+
+func (r *Report) policyText(b *strings.Builder) {
+	p := r.Policy
+	if p == nil {
+		return
+	}
+	name := "the strict default"
+	if p.Name != "" {
+		name = code(p.Name)
+		if p.Version != "" {
+			name += " at version " + code(shortVersion(p.Version))
+		}
+	}
+	if p.Local != "" {
+		name += ", narrowed by this repository's own policy at version " + code(shortVersion(p.Local))
+	}
+	fmt.Fprintf(b, "Policy: %s, %s mode.", name, text(string(p.Mode)))
+	if p.Reason != "" {
+		b.WriteString(" " + text(p.Reason))
+	}
+	b.WriteString("\n\n")
+	if p.Advisory != "" {
+		fmt.Fprintf(b, "> [!WARNING]\n> %s\n\n", text(p.Advisory))
+	}
+	if len(p.NotApplied) > 0 {
+		b.WriteString("Requested in this repository's own policy, not applied because the central policy doesn't allow it:\n\n")
+		for i, s := range p.NotApplied {
+			if i == 30 {
+				fmt.Fprintf(b, "- and %d more\n", len(p.NotApplied)-i)
+				break
+			}
+			fmt.Fprintf(b, "- %s\n", code(s))
+		}
+		b.WriteString("\n")
+	}
+}
+
+// refusal is a row in the table of what was blocked.
+type refusal struct {
+	ReportOrigin
+	what, reason string // Markdown
+	count        int
+}
+
+// blocked lists what the gateway refused, once for each program and place.
+func (r *Report) blocked() []refusal {
+	var out []refusal
+	index := make(map[string]int)
+	add := func(o ReportOrigin, what, reason string, n int) {
+		o.Args = "" // the attempts can come from several runs
+		k := strings.Join([]string{stepsKey(o.Steps), o.Container, o.Program, string(o.Source), what, reason}, "\x00")
+		if i, ok := index[k]; ok {
+			out[i].count += n
+			return
+		}
+		index[k] = len(out)
+		out = append(out, refusal{o, what, reason, n})
+	}
+	outside := func(blocklist bool) string {
+		if blocklist {
+			return "The central blocklist has this name."
+		}
+		return "The policy doesn't list this name."
+	}
+	for _, l := range r.Lookups {
+		if l.Blocked {
+			name, reason := l.Name, outside(r.Mode != policy.ModeEnforce)
+			if name == "" {
+				name, reason = "unreadable query", "Only names that can be checked are answered."
+			}
+			add(l.ReportOrigin, code(name), reason, l.Count)
+		}
+	}
+	for _, q := range r.Requests {
+		if !q.Blocked {
+			continue
+		}
+		what := code(net.JoinHostPort(q.Address, strconv.Itoa(int(q.Port))))
+		if q.Host != "" {
+			what = code(q.Host)
+		}
+		if q.Method != "" {
+			what += " " + code(q.Method+" "+q.Path)
+		}
+		add(q.ReportOrigin, what, text(sentence(q.Reason)), q.Count)
+	}
+	for _, c := range r.Connections {
+		if c.Blocked && !(c.Protocol == "tcp" && proxied(c.Port)) {
+			reason := "Only DNS and ports 80 and 443 are open."
+			if c.Internal {
+				reason = "The VM's own network is closed."
+			}
+			add(c.ReportOrigin, destination(c), reason, c.Count)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b refusal) int { return slices.Compare(a.Steps, b.Steps) })
+	return out
+}
+
+func sentence(s string) string {
+	if s == "" {
+		return ""
+	}
+	return strings.ToUpper(s[:1]) + s[1:] + "."
+}
+
+// blockedTables lists what was blocked, allowed requests that failed, and in
+// monitor mode the connections that enforce mode would block.
+func (r *Report) blockedTables(b *strings.Builder, blocked []refusal) {
+	table := func(title, note, column string, rows []refusal) {
+		if len(rows) == 0 {
+			return
+		}
+		fmt.Fprintf(b, "### %s\n\n", title)
+		if note != "" {
+			b.WriteString(note + "\n\n")
+		}
+		fmt.Fprintf(b, "| Step | Program | %s | Reason |\n| --- | --- | --- | --- |\n", column)
+		for i, row := range rows {
+			if i == maxRows || b.Len() > maxSummary/3 {
+				fmt.Fprintf(b, "\n%s not shown.\n", count(len(rows)-i, "more row"))
+				break
+			}
+			fmt.Fprintf(b, "| %s | %s | %s%s | %s |\n", r.stepNames(row.ReportOrigin), where(row.ReportOrigin), row.what, times(row.count), row.reason)
+		}
+		b.WriteString("\n")
+	}
+	table("Blocked", "", "Destination", blocked)
+
+	var failed []refusal
+	for _, q := range r.Requests {
+		if !q.Blocked && q.Reason != "" {
+			failed = append(failed, refusal{q.ReportOrigin, code(q.Host), text(sentence(q.Reason)), q.Count})
+		}
+	}
+	table("Allowed, but failed", "", "Host", failed)
+
+	if r.Policy == nil || r.Mode == policy.ModeEnforce {
+		return
+	}
+	var would []refusal
+	for _, c := range r.Connections {
+		if c.Blocked || !c.fromJob() || c.Internal || c.Port == 53 {
+			continue
+		}
+		switch {
+		case c.Protocol != "tcp" || !proxied(c.Port):
+			would = append(would, refusal{c.ReportOrigin, destination(c), "Only DNS and ports 80 and 443 stay open.", c.Count})
+		case len(c.Hosts) == 0:
+			would = append(would, refusal{c.ReportOrigin, destination(c), "No name was looked up for this address.", c.Count})
+		}
+	}
+	table("Connections that enforce mode would block", "", "Destination", would)
 }
 
 // lookupTables lists the names that need attention: those that the policy
@@ -178,7 +336,7 @@ func (r *Report) lookupTables(b *strings.Builder) {
 	}
 
 	table("Names outside the policy", "The policy doesn't list these names. Enforce mode would block them.", func(l ReportLookup) bool {
-		return l.Allowed != nil && !*l.Allowed
+		return r.Mode != policy.ModeEnforce && !l.Blocked && l.Allowed != nil && !*l.Allowed
 	})
 	connected := make(map[string]bool)
 	for _, c := range r.Connections {
@@ -187,7 +345,7 @@ func (r *Report) lookupTables(b *strings.Builder) {
 		}
 	}
 	table("Names looked up without a connection", "A lookup can carry data by itself, so check any that look unusual.", func(l ReportLookup) bool {
-		return !connected[l.Name]
+		return !l.Blocked && !connected[l.Name]
 	})
 }
 
@@ -210,6 +368,9 @@ func shortVersion(s string) string {
 }
 
 func (r *Report) stepNames(o ReportOrigin) string {
+	if o.Source == SourceSystem {
+		return "VM service"
+	}
 	if len(o.Steps) == 0 {
 		return "Unknown"
 	}

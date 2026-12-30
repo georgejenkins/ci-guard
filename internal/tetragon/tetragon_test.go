@@ -24,6 +24,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/georgejenkins/musical-spork/internal/fetch"
 	"github.com/georgejenkins/musical-spork/internal/monitor"
 	"github.com/georgejenkins/musical-spork/internal/runnerlog"
 )
@@ -257,12 +258,15 @@ func TestInstall(t *testing.T) {
 	calls = 0
 	empty := t.TempDir()
 	err := install(context.Background(), srv.Client(), srv.URL+"/x", strings.Repeat("0", 64), empty)
-	if !errors.Is(err, errChecksum) || calls != 1 {
+	if !errors.Is(err, fetch.ErrChecksum) || calls != 1 {
 		t.Errorf("wrong checksum: %v after %d requests", err, calls)
 	}
-	if left, _ := os.ReadDir(empty); len(left) != 0 {
-		t.Errorf("files were written despite the wrong checksum: %v", left)
-	}
+	filepath.WalkDir(empty, func(p string, d os.DirEntry, _ error) error {
+		if !d.IsDir() {
+			t.Errorf("%s was written despite the wrong checksum", p)
+		}
+		return nil
+	})
 }
 
 func TestParseLost(t *testing.T) {

@@ -1,5 +1,9 @@
 name: ci-guard
-description: Reports the network connections and risky actions of every step in a job.
+description: Reports the network connections and risky actions of every step in a job, and applies its policy.
+inputs:
+  github-token:
+    description: The job's own token. The agent uses it to read public lists from GitHub, and this repository's policy in standalone mode.
+    default: ${{ github.token }}
 runs:
   using: node24
   pre: dist/pre.js

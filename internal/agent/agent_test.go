@@ -114,7 +114,7 @@ func TestDockerContainers(t *testing.T) {
 		t.Error(err)
 	}
 	for id := range map[string]bool{existing: true, created: true} {
-		m.Connect(time.Now(), monitor.Chain{{ExecID: id, Binary: "/x", Start: time.Now(), Container: id[:31]}}, "tcp", netip.MustParseAddrPort("198.51.100.1:443"))
+		m.Connect(time.Now(), monitor.Chain{{ExecID: id, Binary: "/x", Start: time.Now(), Container: id[:31]}}, monitor.Flow{Protocol: "tcp", Server: netip.MustParseAddrPort("198.51.100.1:443")})
 	}
 	// Both addresses belong to the container, so lookups from them do too.
 	now := time.Now()

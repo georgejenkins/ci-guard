@@ -1,9 +1,7 @@
-// Package resolver records a VM's DNS lookups. The kernel hands it every query
-// to port 53, from the VM and its containers. It passes each one on to the
-// server that the program chose, so programs keep working as before.
-//
-// The rules that redirect queries belong to this process. If it dies, the
-// kernel removes them and lookups go straight to their servers again.
+// Package resolver records a VM's DNS lookups, and can refuse some. The
+// kernel's rules hand it every query to port 53, from the VM and its
+// containers. It passes each one on to the server that the program chose, so
+// programs keep working as before.
 package resolver
 
 import (
@@ -13,17 +11,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
+
+	"github.com/georgejenkins/musical-spork/internal/netfilter"
 )
 
 // Query is one lookup and its answer.
@@ -36,13 +36,22 @@ type Query struct {
 	Type           string // such as A or AAAA
 	Result         string // such as NOERROR or NXDOMAIN, or empty if none came
 	Addrs          []netip.Addr
+	Blocked        bool // the program was told that the name doesn't exist
+}
+
+// Options say what a resolver does with queries.
+type Options struct {
+	// Log is called once for each query, after its answer.
+	Log func(Query)
+	// Blocked reports whether a name may not be looked up. If it is nil, every
+	// name may.
+	Blocked func(name string) bool
+	// Strict leaves a build no other way to send data. Queries go only to the
+	// VM's own servers, with only a name and a type.
+	Strict bool
 }
 
 const (
-	// mark is set on this process's own queries, so that they aren't
-	// redirected back to it. Setting one needs root.
-	mark = 0x63696764
-
 	maxInFlight = 2000
 	udpTimeout  = 10 * time.Second
 	tcpIdle     = 2 * time.Minute
@@ -51,12 +60,12 @@ const (
 
 // Resolver answers redirected queries.
 type Resolver struct {
-	log      func(Query)
-	tracker  *tracker
+	Options
+	tracker  *netfilter.Tracker
+	servers  []netip.AddrPort // the VM's own
 	udp      []*udpSocket
 	tcp      []net.Listener
 	port     uint16
-	rules    io.Closer
 	inFlight chan struct{}
 	dialer   net.Dialer
 
@@ -69,90 +78,26 @@ type Resolver struct {
 	err     error // the last failure to find where a query was going
 }
 
-// Dialer connects without going through the resolver.
-func Dialer() *net.Dialer {
-	d := &net.Dialer{Timeout: 10 * time.Second, Control: setMark}
-	d.Resolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-		return dialOwn(ctx, 5*time.Second, network, address)
-	}}
-	return d
-}
-
-// dialOwn connects to a DNS server without going through the resolver.
-//
-// The kernel remembers for up to two minutes that a UDP port's queries weren't
-// redirected. A program that got the same port next would bypass the resolver,
-// so this uses ports that programs aren't given.
-func dialOwn(ctx context.Context, timeout time.Duration, network, address string) (net.Conn, error) {
-	d := net.Dialer{Timeout: timeout, Control: setMark}
-	if first, count := ownPorts(); strings.HasPrefix(network, "udp") && count > 0 {
-		for range 20 {
-			d.LocalAddr = &net.UDPAddr{Port: first + rand.IntN(count)}
-			conn, err := d.DialContext(ctx, network, address)
-			if !errors.Is(err, unix.EADDRINUSE) {
-				return conn, err
-			}
-		}
-		d.LocalAddr = nil
-	}
-	return d.DialContext(ctx, network, address)
-}
-
-// ownPorts returns a range of ports that the kernel doesn't give to programs.
-// It avoids low ports, because services use many of them.
-var ownPorts = sync.OnceValues(func() (first, count int) {
-	const lowest, enough = 20000, 1000
-	var low, high int
-	data, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range")
-	if err != nil {
-		return 0, 0
-	}
-	if _, err := fmt.Sscan(string(data), &low, &high); err != nil {
-		return 0, 0
-	}
-	first, count = lowest, low-lowest
-	if above := 65535 - high; above > count {
-		first, count = high+1, above
-	}
-	if count < enough {
-		return 0, 0
-	}
-	return first, count
-})
-
-func setMark(_, _ string, c syscall.RawConn) error {
-	var err error
-	ctlErr := c.Control(func(fd uintptr) {
-		err = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, mark)
-	})
-	return errors.Join(ctlErr, err)
-}
-
-// Start opens the resolver and redirects the VM's queries to it. log is called
-// once for each query, after its answer.
-func Start(log func(Query)) (*Resolver, error) {
+// New opens a resolver on a free port. Queries arrive once the kernel's rules
+// redirect them to Port.
+func New(o Options) (*Resolver, error) {
 	ctx, stop := context.WithCancel(context.Background())
 	r := &Resolver{
-		log:      log,
+		Options:  o,
 		inFlight: make(chan struct{}, maxInFlight),
-		dialer:   net.Dialer{Timeout: udpTimeout, Control: setMark},
+		dialer:   net.Dialer{Timeout: udpTimeout, Control: netfilter.SetMark},
+		servers:  systemServers("/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"),
 		ctx:      ctx,
 		stop:     stop,
 	}
-	if err := r.start(); err != nil {
-		r.Close()
-		return nil, err
-	}
-	return r, nil
-}
-
-func (r *Resolver) start() error {
 	var err error
-	if r.tracker, err = newTracker(); err != nil {
-		return fmt.Errorf("opening the kernel's connection table: %w", err)
+	if r.tracker, err = netfilter.NewTracker(); err != nil {
+		r.Close()
+		return nil, fmt.Errorf("opening the kernel's connection table: %w", err)
 	}
 	if err := r.listen(); err != nil {
-		return err
+		r.Close()
+		return nil, err
 	}
 	for _, s := range r.udp {
 		go r.serveUDP(s)
@@ -160,15 +105,58 @@ func (r *Resolver) start() error {
 	for _, l := range r.tcp {
 		go r.serveTCP(l)
 	}
-	if r.rules, err = redirect(r.port, len(r.udp) == 2); err != nil {
-		return fmt.Errorf("redirecting DNS queries: %w", err)
+	return r, nil
+}
+
+// Port is where the resolver listens, for UDP and TCP.
+func (r *Resolver) Port() uint16 { return r.port }
+
+// systemServers reads the VM's DNS servers.
+func systemServers(files ...string) (out []netip.AddrPort) {
+	for _, name := range files {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			continue
+		}
+		for line := range strings.Lines(string(data)) {
+			f := strings.Fields(line)
+			if len(f) < 2 || f[0] != "nameserver" {
+				continue
+			}
+			if addr, err := netip.ParseAddr(f[1]); err == nil {
+				out = append(out, netip.AddrPortFrom(addr, 53))
+			}
+		}
 	}
-	if err := Forget(); err != nil {
-		return fmt.Errorf("clearing the kernel's connection table: %w", err)
+	return out
+}
+
+// upstream returns the server that gets a query sent to server.
+func (r *Resolver) upstream(server netip.AddrPort) netip.AddrPort {
+	// Only root can have a server on this port of the VM itself.
+	if !r.Strict || server.Addr().IsLoopback() || slices.Contains(r.servers, server) || len(r.servers) == 0 {
+		return server
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, 10*time.Second)
-	defer cancel()
-	return r.Check(ctx)
+	return r.servers[0]
+}
+
+// decide returns the message to pass on, or the answer to give instead.
+func (r *Resolver) decide(msg []byte, q query) (forward, answer []byte, blocked bool) {
+	if r.Strict && !q.plain() {
+		return nil, q.failure(), true
+	}
+	for _, question := range q.questions {
+		if r.Blocked != nil && r.Blocked(question.name) {
+			return nil, q.reply(dnsmessage.RCodeNameError), true
+		}
+	}
+	if answer := q.local(); answer != nil {
+		return nil, answer, false
+	}
+	if r.Strict {
+		return q.clean(), nil, false
+	}
+	return msg, nil, false
 }
 
 // listen opens the same port for UDP and TCP, on IPv4 and IPv6 if it is there.
@@ -213,12 +201,8 @@ func (r *Resolver) closeSockets() {
 	r.udp, r.tcp = nil, nil
 }
 
-// Close removes the redirect and stops.
+// Close stops the resolver. The rules must be gone by then.
 func (r *Resolver) Close() {
-	if r.rules != nil {
-		r.rules.Close()
-		Forget()
-	}
 	r.stop()
 	r.closeSockets()
 	if r.tracker != nil {
@@ -226,12 +210,14 @@ func (r *Resolver) Close() {
 	}
 }
 
-// Dropped returns how many queries were not passed on, because of overload or
-// because the kernel didn't say where they were going.
+// Dropped returns how many queries were not passed on since the last call,
+// because of overload or because the kernel didn't say where they were going.
 func (r *Resolver) Dropped() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.dropped
+	n := r.dropped
+	r.dropped = 0
+	return n
 }
 
 func (r *Resolver) failed(err error) {
@@ -314,7 +300,7 @@ func (r *Resolver) serveUDP(s *udpSocket) {
 
 func (r *Resolver) handleUDP(msg []byte, client, local netip.AddrPort) []byte {
 	now := time.Now()
-	source, server, err := r.tracker.original("udp", client, local)
+	source, server, err := r.tracker.Original("udp", client, local)
 	if err != nil {
 		r.failed(err)
 		return nil
@@ -326,20 +312,20 @@ func (r *Resolver) handleUDP(msg []byte, client, local netip.AddrPort) []byte {
 	if len(q.questions) == 1 && r.isCheck(q.questions[0].name) {
 		return nil
 	}
-	answer := q.local()
-	if answer == nil {
-		if answer, err = r.forwardUDP(msg, server); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+	forward, answer, blocked := r.decide(msg, q)
+	if forward != nil {
+		if answer, err = r.forwardUDP(forward, r.upstream(server)); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 			// The program would have seen an error at once.
 			answer = q.failure()
 		}
 	}
 	reply := readAnswer(answer)
-	r.record(now, "udp", source, server, q, reply)
+	r.record(now, "udp", source, server, q, reply, blocked)
 	return reply.stripped(answer)
 }
 
 func (r *Resolver) forwardUDP(msg []byte, server netip.AddrPort) ([]byte, error) {
-	conn, err := dialOwn(r.ctx, udpTimeout, "udp", server.String())
+	conn, err := netfilter.DialDNS(r.ctx, udpTimeout, "udp", server.String())
 	if err != nil {
 		return nil, err
 	}
@@ -363,14 +349,14 @@ func (r *Resolver) forwardUDP(msg []byte, server netip.AddrPort) ([]byte, error)
 	}
 }
 
-func (r *Resolver) record(t time.Time, protocol string, client, server netip.AddrPort, q query, a answer) {
+func (r *Resolver) record(t time.Time, protocol string, client, server netip.AddrPort, q query, a answer, blocked bool) {
 	if len(q.questions) == 0 {
-		r.log(Query{Time: t, Protocol: protocol, Client: client, Server: server, Result: a.result})
+		r.Log(Query{Time: t, Protocol: protocol, Client: client, Server: server, Result: a.result, Blocked: blocked})
 	}
 	for _, question := range q.questions {
-		r.log(Query{
+		r.Log(Query{
 			Time: t, Protocol: protocol, Client: client, Server: server,
-			Name: question.name, Type: question.typ, Result: a.result, Addrs: a.addrs,
+			Name: question.name, Type: question.typ, Result: a.result, Addrs: a.addrs, Blocked: blocked,
 		})
 	}
 }
@@ -403,7 +389,7 @@ func (r *Resolver) serveTCP(l net.Listener) {
 
 func (r *Resolver) handleTCP(conn net.Conn) {
 	start := time.Now()
-	source, server, err := r.tracker.original("tcp", addrPort(conn.RemoteAddr()), addrPort(conn.LocalAddr()))
+	source, server, err := r.tracker.Original("tcp", addrPort(conn.RemoteAddr()), addrPort(conn.LocalAddr()))
 	if err != nil {
 		r.failed(err)
 		return
@@ -411,7 +397,7 @@ func (r *Resolver) handleTCP(conn net.Conn) {
 	if server.Port() != 53 {
 		return
 	}
-	up, err := r.dialer.DialContext(r.ctx, "tcp", server.String())
+	up, err := r.dialer.DialContext(r.ctx, "tcp", r.upstream(server).String())
 	if err != nil {
 		return
 	}
@@ -424,9 +410,12 @@ func (r *Resolver) handleTCP(conn net.Conn) {
 	n, err := io.ReadFull(conn, head)
 	if err != nil || !looksLikeQuery(head[2:]) {
 		// Something else that uses port 53. Pass it on as it is.
-		r.log(Query{Time: start, Protocol: "tcp", Client: source, Server: server})
+		r.Log(Query{Time: start, Protocol: "tcp", Client: source, Server: server, Blocked: r.Strict})
+		if r.Strict {
+			return
+		}
 		up.Write(head[:n])
-		relay(conn, up)
+		netfilter.Relay(conn, up)
 		return
 	}
 	client := io.MultiReader(bytes.NewReader(head), conn)
@@ -450,7 +439,7 @@ func (r *Resolver) handleTCP(conn net.Conn) {
 			err = writeFrame(conn, reply.stripped(msg))
 			left := len(waiting)
 			mu.Unlock()
-			r.record(start, "tcp", source, server, q, reply)
+			r.record(start, "tcp", source, server, q, reply, false)
 			if err != nil || (left == 0 && done.Load()) {
 				return
 			}
@@ -464,12 +453,16 @@ func (r *Resolver) handleTCP(conn net.Conn) {
 		}
 		q := readQuery(msg)
 		mu.Lock()
-		if answer := q.local(); answer != nil {
-			err = writeFrame(conn, answer)
-			r.record(start, "tcp", source, server, q, readAnswer(answer))
+		if forward, answer, blocked := r.decide(msg, q); forward == nil {
+			r.record(start, "tcp", source, server, q, readAnswer(answer), blocked)
+			if answer == nil {
+				err = errors.New("the query can't be read")
+			} else {
+				err = writeFrame(conn, answer)
+			}
 		} else {
 			waiting[messageID(msg)] = q
-			err = writeFrame(up, msg)
+			err = writeFrame(up, forward)
 		}
 		mu.Unlock()
 		if err != nil {
@@ -487,24 +480,8 @@ func (r *Resolver) handleTCP(conn net.Conn) {
 	}
 	<-answered
 	for _, q := range waiting {
-		r.record(start, "tcp", source, server, q, answer{})
+		r.record(start, "tcp", source, server, q, answer{}, false)
 	}
-}
-
-func relay(a, b net.Conn) {
-	done := make(chan struct{}, 2)
-	pipe := func(dst, src net.Conn) {
-		io.Copy(dst, src)
-		if c, ok := dst.(*net.TCPConn); ok {
-			c.CloseWrite()
-		}
-		done <- struct{}{}
-	}
-	a.SetDeadline(time.Time{})
-	go pipe(a, b)
-	go pipe(b, a)
-	<-done
-	<-done
 }
 
 func readFrame(r io.Reader) ([]byte, error) {

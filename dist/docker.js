@@ -120,10 +120,10 @@ async function run(self, entrypoint, hostConfig, socket, timeout) {
     }
 }
 /** Installs the agent on the VM. This needs full access to the VM, like sudo does. */
-async function installOnHost(agent, identity, socket = exports.dockerSocket) {
+async function installOnHost(agent, setup, socket = exports.dockerSocket) {
     const self = await findSelf(socket);
     const onHost = (file) => path.posix.join('/host', hostPath(self, file));
-    const command = [onHost(agent), 'install', '--root', '/host', ...(identity ? ['--identity', onHost(identity)] : [])];
+    const command = [onHost(agent), 'install', '--root', '/host', ...(setup ? ['--setup', onHost(setup)] : [])];
     const hostConfig = {
         Privileged: true,
         PidMode: 'host',
@@ -139,7 +139,7 @@ async function getFromHost(resource, socket = exports.dockerSocket) {
         CapDrop: ['ALL'],
         Mounts: [
             { Type: 'bind', Source: '/run/ci-guard', Target: '/run/ci-guard', ReadOnly: true },
-            { Type: 'bind', Source: '/opt/ci-guard/ci-guard-agent', Target: '/ci-guard-agent', ReadOnly: true },
+            { Type: 'bind', Source: '/usr/lib/ci-guard/ci-guard-agent', Target: '/ci-guard-agent', ReadOnly: true },
         ],
     };
     return run(await findSelf(socket), ['/ci-guard-agent', 'get', resource], hostConfig, socket, 60_000);

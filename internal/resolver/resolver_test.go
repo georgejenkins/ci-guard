@@ -17,10 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
-	"github.com/mdlayher/netlink"
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
+
+	"github.com/georgejenkins/musical-spork/internal/netfilter"
 )
 
 // inNamespace runs the calling test again in a network of its own, so that it
@@ -53,6 +55,28 @@ func inNamespace(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return false
+}
+
+// start opens a resolver and sends every query to it. stop undoes both, in the
+// order that leaves no query without an answer.
+func start(t *testing.T, o Options) (r *Resolver, stop func()) {
+	t.Helper()
+	r, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := netfilter.Apply(netfilter.Rules{DNS: r.Port()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := netfilter.Forget(); err != nil {
+		t.Fatal(err)
+	}
+	return r, func() {
+		rules.Close()
+		netfilter.Forget()
+		r.Close()
+	}
 }
 
 // serve starts a DNS server that answers every A query with one address, and
@@ -196,11 +220,8 @@ func TestResolver(t *testing.T) {
 		t.Log("this kernel has no IPv6, so it isn't tested")
 	}
 	rec := new(recorder)
-	r, err := Start(rec.log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
+	r, stop := start(t, Options{Log: rec.log})
+	defer stop()
 
 	is := func(a answer, want [4]byte) bool { return len(a.addrs) == 1 && a.addrs[0] == netip.AddrFrom4(want) }
 
@@ -315,7 +336,7 @@ func TestResolver(t *testing.T) {
 	}
 
 	// This process's own lookups aren't recorded.
-	d := Dialer()
+	d := netfilter.Dialer()
 	c, err := d.Dial("udp", "127.0.0.53:53")
 	if err != nil {
 		t.Fatal(err)
@@ -346,11 +367,8 @@ func TestResolverLoad(t *testing.T) {
 	}
 	serve(t, "127.0.0.53:53", [4]byte{192, 0, 2, 1})
 	rec := new(recorder)
-	r, err := Start(rec.log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
+	r, stop := start(t, Options{Log: rec.log})
+	defer stop()
 	var wg sync.WaitGroup
 	for i := range 50 {
 		wg.Go(func() {
@@ -371,20 +389,16 @@ func TestResolverLoad(t *testing.T) {
 // translation is in use. On a runner, Docker's rules see to that.
 func fewPorts(t *testing.T) {
 	t.Helper()
-	conn, err := netlink.Dial(unix.NETLINK_NETFILTER, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { conn.Close() })
-	docker := &batch{family: unix.NFPROTO_IPV4, table: "docker"}
-	docker.newTable()
-	docker.chain("output", unix.NF_INET_LOCAL_OUT)
-	docker.rule("output",
+	// Any address translation will do. This has no effect on its own.
+	conn := &nftables.Conn{}
+	table := conn.AddTable(&nftables.Table{Family: nftables.TableFamilyIPv4, Name: "docker"})
+	chain := conn.AddChain(&nftables.Chain{Name: "output", Table: table, Type: nftables.ChainTypeNAT, Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityNATDest})
+	conn.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: []expr.Any{
 		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.IPPROTO_SCTP}},
 		&expr.Redir{},
-	)
-	if err := docker.send(conn); err != nil {
+	}})
+	if err := conn.Flush(); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile("/proc/sys/net/ipv4/ip_local_port_range", []byte("40000 40063"), 0); err != nil {
@@ -418,15 +432,12 @@ func TestPortsUsedAgain(t *testing.T) {
 	serve(t, "127.0.0.53:53", [4]byte{192, 0, 2, 1})
 	eachPort(t, "before")
 	rec := new(recorder)
-	r, err := Start(rec.log)
-	if err != nil {
-		t.Fatal(err)
-	}
+	r, stop := start(t, Options{Log: rec.log})
 	for i, name := range eachPort(t, "during") {
 		rec.wait(t, name)
 		// The agent's own lookups must not leave traces either.
 		if i < 100 {
-			conn, err := Dialer().Resolver.Dial(t.Context(), "udp", "127.0.0.53:53")
+			conn, err := netfilter.Dialer().Resolver.Dial(t.Context(), "udp", "127.0.0.53:53")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -444,7 +455,7 @@ func TestPortsUsedAgain(t *testing.T) {
 		}
 		cancel()
 	}
-	r.Close()
+	stop()
 	eachPort(t, "after")
 	if n := len(rec.all()); n != 400 {
 		t.Errorf("recorded %d queries", n)
@@ -454,9 +465,7 @@ func TestPortsUsedAgain(t *testing.T) {
 // If the agent is killed, lookups must work without it.
 func TestResolverKilled(t *testing.T) {
 	if os.Getenv("CI_GUARD_TEST_VICTIM") != "" {
-		if _, err := Start(func(q Query) { fmt.Println("recorded", q.Name) }); err != nil {
-			t.Fatal(err)
-		}
+		start(t, Options{Log: func(q Query) { fmt.Println("recorded", q.Name) }})
 		fmt.Println("ready")
 		time.Sleep(time.Minute)
 		return
@@ -487,8 +496,123 @@ func TestResolverKilled(t *testing.T) {
 	victim.Process.Kill()
 	victim.Wait()
 	// The service manager runs this after the agent, however that ended.
-	if err := Forget(); err != nil {
+	if err := netfilter.Forget(); err != nil {
 		t.Fatal(err)
 	}
 	eachPort(t, "after")
+}
+
+func TestBlockedNames(t *testing.T) {
+	if !inNamespace(t) {
+		return
+	}
+	one := [4]byte{192, 0, 2, 1}
+	serve(t, "127.0.0.53:53", one)
+	serve(t, "127.0.0.54:53", one)
+	var seen sync.Map // each message that reached a server
+	for i, address := range []string{"198.51.100.1:53", "198.51.100.2:53"} {
+		addAddress(t, fmt.Sprintf("lo:%d", i+1), strings.TrimSuffix(address, ":53"))
+		pc, err := net.ListenPacket("udp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { pc.Close() })
+		go func() {
+			buf := make([]byte, 4096)
+			for {
+				n, from, err := pc.ReadFrom(buf)
+				if err != nil {
+					return
+				}
+				msg := slices.Clone(buf[:n])
+				seen.Store(address, msg)
+				msg[2] |= 0x80
+				pc.WriteTo(msg, from)
+			}
+		}()
+	}
+	rec := new(recorder)
+	r, stop := start(t, Options{Log: rec.log, Strict: true, Blocked: func(name string) bool { return !strings.HasSuffix(name, "allowed.example") }})
+	defer stop()
+	r.servers = []netip.AddrPort{netip.MustParseAddrPort("198.51.100.1:53")}
+
+	conn := dial(t, "udp", "127.0.0.53:53")
+	if a := exchange(t, conn, ask(t, 1, "www.allowed.example.", dnsmessage.TypeA)); len(a.addrs) != 1 {
+		t.Errorf("allowed name: %+v", a)
+	}
+	for i, typ := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeTXT, typeHTTPS} {
+		name := fmt.Sprintf("secret%d.evil.example", i)
+		if a := exchange(t, conn, ask(t, 2, name+".", typ)); a.result != "NXDOMAIN" || len(a.addrs) != 0 {
+			t.Errorf("%s: %+v", name, a)
+		}
+		if q := rec.wait(t, name); !q.Blocked {
+			t.Errorf("recorded %+v", q)
+		}
+	}
+	tcp := dial(t, "tcp", "127.0.0.53:53")
+	tcp.SetDeadline(time.Now().Add(5 * time.Second))
+	writeFrame(tcp, ask(t, 3, "tcp.evil.example.", dnsmessage.TypeA))
+	if msg, err := readFrame(tcp); err != nil || readAnswer(msg).result != "NXDOMAIN" {
+		t.Errorf("over TCP: %v", err)
+	}
+	if q := rec.wait(t, "tcp.evil.example"); !q.Blocked || q.Protocol != "tcp" {
+		t.Errorf("recorded %+v", q)
+	}
+
+	// A build can choose neither the server nor anything but the name and type.
+	var m dnsmessage.Message
+	if err := m.Unpack(ask(t, 4, "WwW.allowed.example.", dnsmessage.TypeTXT)); err != nil {
+		t.Fatal(err)
+	}
+	secret := []byte("ghp_plantedSecret")
+	opt := dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("."), Type: dnsmessage.TypeOPT, Class: 1232}
+	m.Additionals = []dnsmessage.Resource{
+		{Header: opt, Body: &dnsmessage.OPTResource{Options: []dnsmessage.Option{{Code: 65001, Data: secret}}}},
+		{Header: header("x.example.", dnsmessage.TypeTXT), Body: &dnsmessage.TXTResource{TXT: []string{string(secret)}}},
+	}
+	msg := append(pack(t, m), secret...)
+	exchange(t, dial(t, "udp", "198.51.100.2:53"), msg)
+	if _, ok := seen.Load("198.51.100.2:53"); ok {
+		t.Error("a query reached a server that isn't the VM's")
+	}
+	got, ok := seen.Load("198.51.100.1:53")
+	if !ok || bytes.Contains(got.([]byte), secret) || bytes.Contains(got.([]byte), []byte("WwW")) || len(got.([]byte)) != headerSize+21+4+11 {
+		t.Errorf("the VM's server got %q", got)
+	}
+
+	// Something else than a lookup goes nowhere.
+	seen.Clear()
+	m.Questions = append(m.Questions, m.Questions[0])
+	other := dial(t, "udp", "198.51.100.1:53")
+	if a := exchange(t, other, pack(t, m)); a.result != "SERVFAIL" {
+		t.Errorf("two questions: %+v", a)
+	}
+	other.Write(append([]byte{0, 0, 0x28, 0, 0, 1}, secret...))
+	raw := dial(t, "tcp", "198.51.100.1:53")
+	raw.SetDeadline(time.Now().Add(5 * time.Second))
+	io.WriteString(raw, "SSH-2.0-"+string(secret))
+	if _, err := io.ReadAll(raw); err != nil && !errors.Is(err, unix.ECONNRESET) {
+		t.Errorf("another protocol: %v", err)
+	}
+	seen.Range(func(address, msg any) bool {
+		t.Errorf("%s got %q", address, msg)
+		return true
+	})
+}
+
+// addAddress gives the loopback device another address, under a label.
+func addAddress(t *testing.T, label, address string) {
+	t.Helper()
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	ifr, err := unix.NewIfreq(label)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(ifr.SetInet4Addr(net.ParseIP(address).To4()), unix.IoctlIfreq(fd, unix.SIOCSIFADDR, ifr)); err != nil {
+		t.Fatal(err)
+	}
 }

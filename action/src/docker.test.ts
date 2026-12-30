@@ -72,9 +72,9 @@ test('helper containers are created with the right access and removed', async t 
     server.close()
   })
 
-  assert.equal(await installOnHost('/__w/_temp/x/agent', '/__w/_temp/x/identity.json', socket), 'result')
+  assert.equal(await installOnHost('/__w/_temp/x/agent', '/__w/_temp/x/setup.json', socket), 'result')
   const onHost = '/host/home/runner/work/_temp/x'
-  assert.deepEqual(bodies[0]?.Entrypoint, [`${onHost}/agent`, 'install', '--root', '/host', '--identity', `${onHost}/identity.json`])
+  assert.deepEqual(bodies[0]?.Entrypoint, [`${onHost}/agent`, 'install', '--root', '/host', '--setup', `${onHost}/setup.json`])
   assert.equal(bodies[0]?.Image, 'sha256:1')
   assert.equal(calls.at(-1), 'DELETE /containers/h1?force=1&v=1')
 

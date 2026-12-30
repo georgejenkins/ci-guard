@@ -71,7 +71,9 @@ func TestLookups(t *testing.T) {
 	// Nobody was seen sending this one.
 	m.Lookup(lookup1(32, flow("127.0.0.1:4009", stub), "nobody.example"))
 
-	tcp := func(chain Chain, dest string) { m.Connect(sec(12), chain, "tcp", netip.MustParseAddrPort(dest)) }
+	tcp := func(chain Chain, dest string) {
+		m.Connect(sec(12), chain, Flow{Protocol: "tcp", Server: netip.MustParseAddrPort(dest)})
+	}
 	tcp(curl, "192.0.2.1:443")
 	tcp(node, "192.0.2.3:443")
 	tcp(node, "192.0.2.1:443") // another step looked this one up
@@ -153,8 +155,8 @@ func TestLookupLimits(t *testing.T) {
 	for i := range maxSends + 10 {
 		m.DNSSend(sec(10), chain, Flow{"udp", netip.AddrPortFrom(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), 1), netip.MustParseAddrPort(stub)})
 	}
-	if len(m.dns.sends) > maxSends {
-		t.Errorf("%d sends are kept", len(m.dns.sends))
+	if len(m.flows.sends) > maxSends {
+		t.Errorf("%d sends are kept", len(m.flows.sends))
 	}
 	// Old ones make room for new ones.
 	f := flow("127.0.0.1:9", stub)
@@ -162,8 +164,8 @@ func TestLookupLimits(t *testing.T) {
 	m.Lookup(lookup1(200, f, "late.example"))
 	r := m.Report(sec(201))
 	expect(t, lines(r), "late.example step [1] bash")
-	if len(m.dns.sends) != 1 || len(m.dns.pending) != 0 {
-		t.Errorf("%d sends and %d queries are left", len(m.dns.sends), len(m.dns.pending))
+	if len(m.flows.sends) != 1 || len(m.flows.pending) != 0 {
+		t.Errorf("%d sends and %d queries are left", len(m.flows.sends), len(m.flows.pending))
 	}
 }
 
@@ -178,11 +180,11 @@ func TestPolicyInReport(t *testing.T) {
 	f := flow("10.0.0.4:4001", stub)
 	m.DNSSend(sec(11), Chain{worker, systemd}, f)
 	m.Lookup(lookup1(11, f, "runner.example"))
-	m.Connect(sec(11), curl, "tcp", netip.MustParseAddrPort("192.0.2.1:443"))
+	m.Connect(sec(11), curl, Flow{Protocol: "tcp", Server: netip.MustParseAddrPort("192.0.2.1:443")})
 	e := policy.StrictDefault()
 	e.DNS = []string{"registry.npmjs.org"}
 	e = e.WithRepository("example-org/api")
-	m.SetPolicy(ReportPolicy{Name: "build.yml", Version: strings.Repeat("ab", 20), Mode: policy.ModeEnforce}, e.AllowsHost)
+	m.SetPolicy(ReportPolicy{Name: "build.yml", Version: strings.Repeat("ab", 20), Mode: policy.ModeMonitor}, e.AllowsHost)
 
 	r := m.Report(sec(40))
 	allowed := make(map[string]string)
@@ -199,7 +201,7 @@ func TestPolicyInReport(t *testing.T) {
 	}
 	md := r.Markdown()
 	for _, want := range []string{
-		"Policy: <code>build&#46;yml</code> at version <code>abababababab</code>, enforce mode. This version doesn't block yet.",
+		"Policy: <code>build&#46;yml</code> at version <code>abababababab</code>, monitor mode.",
 		"<code>registry&#46;npmjs&#46;org</code> <code>192&#46;0&#46;2&#46;1&#58;443</code>",
 		"### Names outside the policy",
 		"### Names looked up without a connection",

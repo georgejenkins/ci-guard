@@ -186,11 +186,11 @@ func step(n int, pid int, binary string) Chain {
 func TestReportGroupsConnections(t *testing.T) {
 	m := newJob(t)
 	for pid := 110; pid < 113; pid++ {
-		m.Connect(sec(11), step(1, pid, "/usr/bin/curl"), "tcp", dest("198.51.100.1:443"))
+		m.Connect(sec(11), step(1, pid, "/usr/bin/curl"), Flow{Protocol: "tcp", Server: dest("198.51.100.1:443")})
 	}
-	m.Connect(sec(12), step(1, 110, "/usr/bin/curl"), "tcp", dest("198.51.100.1:443"))
-	m.Connect(sec(21), step(2, 210, "/usr/bin/curl"), "tcp", dest("198.51.100.1:443"))
-	m.Connect(sec(22), step(2, 210, "/usr/bin/curl"), "udp", dest("10.0.0.4:53"))
+	m.Connect(sec(12), step(1, 110, "/usr/bin/curl"), Flow{Protocol: "tcp", Server: dest("198.51.100.1:443")})
+	m.Connect(sec(21), step(2, 210, "/usr/bin/curl"), Flow{Protocol: "tcp", Server: dest("198.51.100.1:443")})
+	m.Connect(sec(22), step(2, 210, "/usr/bin/curl"), Flow{Protocol: "udp", Server: dest("10.0.0.4:53")})
 	r := m.Report(sec(60))
 	if len(r.Connections) != 3 {
 		t.Fatalf("got %d connections: %+v", len(r.Connections), r.Connections)
@@ -232,7 +232,7 @@ func TestLimitsAreReported(t *testing.T) {
 	m := newJob(t)
 	c := step(1, 110, "/usr/bin/nmap")
 	for i := range maxConnections + 5 {
-		m.Connect(sec(11), c, "tcp", netip.AddrPortFrom(netip.AddrFrom4([4]byte{198, 51, byte(i >> 16), byte(i >> 8)}), uint16(i&0xff)+1))
+		m.Connect(sec(11), c, Flow{Protocol: "tcp", Server: netip.AddrPortFrom(netip.AddrFrom4([4]byte{198, 51, byte(i >> 16), byte(i >> 8)}), uint16(i&0xff)+1)})
 	}
 	r := m.Report(sec(60))
 	if len(r.Connections) != maxConnections || len(r.Gaps) != 1 {
@@ -260,7 +260,7 @@ func TestMarkdownIsEscaped(t *testing.T) {
 	m := New(l, sec(0), []int{50})
 	p := proc(100, "/tmp/"+evil, 10)
 	p.Args = evil
-	m.Connect(sec(11), Chain{p, worker}, evil, dest("198.51.100.1:443"))
+	m.Connect(sec(11), Chain{p, worker}, Flow{Protocol: evil, Server: dest("198.51.100.1:443")})
 	m.Alert(sec(11), Chain{p, worker}, policy.AlertCredentials, evil)
 	m.Gap(evil)
 	s := m.Report(sec(60)).Markdown()

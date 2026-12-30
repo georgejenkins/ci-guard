@@ -11,9 +11,10 @@ import {
   describePolicy,
   escapeData,
   get,
-  getIdentity,
+  exportVariables,
+  getSetup,
   info,
-  readServer,
+  readRelease,
   unpackAgent,
   unsupported,
   warning,
@@ -104,6 +105,7 @@ test('only high-confidence alerts become warnings, once each', () => {
     ],
     connections: [],
     lookups: [],
+    requests: [],
     gaps: [],
     alerts: [a, a, { ...a, steps: [] }, { ...a, name: 'raw-socket', high: false }],
   }
@@ -121,37 +123,61 @@ test('an identity token is requested for the policy server only', async t => {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
   const { port } = server.address() as { port: number }
-  const env = { ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${port}/token?v=2`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret' }
-  const policyServer = 'https://policy.example.com'
+  const env = { ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${port}/token?v=2`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret', GITHUB_REPOSITORY: 'example-org/api', 'INPUT_GITHUB-TOKEN': 'job' }
+  const release = { server: 'https://policy.example.com', standalone: false, settings: 'version: 1', maximum: '' }
   let out = ''
   // The test runner writes its results, as bytes, to the same place.
   const write = process.stdout.write.bind(process.stdout)
   const mock = t.mock.method(process.stdout, 'write', (s: string | Uint8Array) => (typeof s === 'string' ? ((out += s), true) : write(s)))
 
-  const good = await getIdentity(policyServer, env, 1)
+  const good = await getSetup(release, env, 1)
   const printed = out
   status = []
-  const failed = await getIdentity(policyServer, env, 1)
-  const none = await getIdentity(policyServer, {}, 1)
+  const failed = await getSetup(release, env, 1)
+  const none = await getSetup(release, {}, 1)
+  const standalone = await getSetup({ ...release, server: '', standalone: true }, env, 1)
   mock.mock.restore()
 
-  assert.deepEqual(good, { server: policyServer, token: 'the-token', error: '' })
+  assert.deepEqual(good, { ...release, token: 'the-token', error: '', repository: 'example-org/api', github_token: 'job' })
   assert.equal(requests[0], '/token?v=2&audience=https%3A%2F%2Fpolicy.example.com Bearer secret')
   assert.equal(printed, '::add-mask::the-token\n')
   assert.equal(failed.token, '')
   assert.match(failed.error, /status 500/)
   assert.equal(requests.length, 6)
   // Pull requests from forks can't have a token. That isn't an error.
-  assert.deepEqual(none, { server: policyServer, token: '', error: '' })
+  assert.deepEqual(none, { ...release, token: '', error: '', repository: '', github_token: '' })
+  assert.equal(standalone.token + standalone.error, '')
 })
 
-test('the policy server comes from the release', async t => {
+test('the policy server and standalone mode come from the release', async t => {
   const dir = await tempDir(t)
-  const config = path.join(dir, 'config.json')
-  await fs.writeFile(config, '{"server": "https://policy.example.com"}')
-  assert.equal(await readServer(path.join(dir, 'dist')), 'https://policy.example.com')
-  await fs.writeFile(config, '{}')
-  await assert.rejects(readServer(path.join(dir, 'dist')), /no server/)
+  const write = (name: string, text: string): Promise<void> => fs.writeFile(path.join(dir, name), text)
+  const release = (): ReturnType<typeof readRelease> => readRelease(path.join(dir, 'dist'))
+  await write('config.json', '{"server": "https://policy.example.com"}')
+  assert.deepEqual(await release(), { server: 'https://policy.example.com', standalone: false, settings: '', maximum: '' })
+  await write('settings.yml', 'version: 1')
+  await write('config.json', '{"server": "", "standalone": true}')
+  await assert.rejects(release(), /needs maximum-policy.yml/)
+  await write('maximum-policy.yml', 'version: 1')
+  assert.deepEqual(await release(), { server: '', standalone: true, settings: 'version: 1', maximum: 'version: 1' })
+  for (const [config, error] of [
+    ['{}', /no server/],
+    ['{"server": "", "standalone": "yes"}', /true or false/],
+    ['{"server": "https://policy.example.com", "standalone": true}', /both/],
+  ] as const) {
+    await write('config.json', config)
+    await assert.rejects(release(), error)
+  }
+})
+
+test('variables are set one per line', async t => {
+  const file = path.join(await tempDir(t), 'env')
+  await fs.writeFile(file, '')
+  process.env['GITHUB_ENV'] = file
+  t.after(() => delete process.env['GITHUB_ENV'])
+  await exportVariables({ A: '/x', B: 'y=z' })
+  assert.equal(await fs.readFile(file, 'utf8'), 'A=/x\nB=y=z\n')
+  await assert.rejects(exportVariables({ A: 'x\nB=y' }), /can't be set/)
 })
 
 test('the policy is described', () => {

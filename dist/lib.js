@@ -36,11 +36,14 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.agentSocket = void 0;
 exports.escapeData = escapeData;
 exports.warning = warning;
+exports.fail = fail;
 exports.info = info;
 exports.errorMessage = errorMessage;
 exports.describePolicy = describePolicy;
-exports.readServer = readServer;
-exports.getIdentity = getIdentity;
+exports.readRelease = readRelease;
+exports.expectsPolicy = expectsPolicy;
+exports.getSetup = getSetup;
+exports.exportVariables = exportVariables;
 exports.saveState = saveState;
 exports.getState = getState;
 exports.read = read;
@@ -50,6 +53,7 @@ exports.inContainer = inContainer;
 exports.unpackAgent = unpackAgent;
 exports.install = install;
 exports.writeSummary = writeSummary;
+exports.countBlocked = countBlocked;
 exports.alertWarnings = alertWarnings;
 const node_child_process_1 = require("node:child_process");
 const node_crypto_1 = require("node:crypto");
@@ -67,6 +71,11 @@ function escapeData(s) {
 function warning(message) {
     process.stdout.write(`::warning title=ci-guard::${escapeData(message)}\n`);
 }
+/** Marks this job as failed. */
+function fail(message) {
+    process.stdout.write(`::error title=ci-guard::${escapeData(message)}\n`);
+    process.exitCode = 1;
+}
 /** Prints text from the job, which must not be read as a workflow command. */
 function info(message) {
     process.stdout.write(message.replace(/[\r\n]+/g, ' ').replace(/^\s*(::|##\[)/, ' $1').replace(/::/g, ': :') + '\n');
@@ -80,25 +89,48 @@ function describePolicy(policy) {
         return '';
     return ` Policy: ${policy.name || 'strict default'}, ${policy.mode} mode.${policy.reason ? ` ${policy.reason}` : ''}`;
 }
-/** Reads the policy server's address, which ships with this action. */
-async function readServer(dist) {
-    const { server } = JSON.parse(await fs.readFile(path.join(dist, '..', 'config.json'), 'utf8'));
+/** Reads the files that say which policies apply. They ship with this action, so a workflow can't choose them. */
+async function readRelease(dist) {
+    const read = (name) => fs.readFile(path.join(dist, '..', name), 'utf8');
+    const optional = (name) => read(name).catch((e) => {
+        if (e.code === 'ENOENT')
+            return '';
+        throw e;
+    });
+    const { server, standalone = false } = JSON.parse(await read('config.json'));
     if (typeof server !== 'string')
         throw new Error('config.json has no server');
-    return server;
+    if (typeof standalone !== 'boolean')
+        throw new Error('standalone in config.json must be true or false');
+    if (server && standalone)
+        throw new Error('config.json has both a server and standalone: true');
+    const maximum = standalone ? await optional('maximum-policy.yml') : '';
+    if (standalone && !maximum)
+        throw new Error('standalone mode needs maximum-policy.yml beside config.json');
+    return { server, standalone, settings: await optional('settings.yml'), maximum };
 }
-/** Gets a token that proves to the policy server which job this is. */
-async function getIdentity(server, env = process.env, wait = 1000) {
+/** Reports whether every job must have a policy. */
+function expectsPolicy(release) {
+    return release.server !== '' || release.standalone;
+}
+/** Collects what the agent needs, with a token that proves to the policy server which job this is. */
+async function getSetup(release, env = process.env, wait = 1000) {
+    const setup = {
+        ...release,
+        token: '',
+        error: '',
+        repository: env['GITHUB_REPOSITORY'] ?? '',
+        github_token: env['INPUT_GITHUB-TOKEN'] ?? '',
+    };
     const url = env['ACTIONS_ID_TOKEN_REQUEST_URL'];
     const secret = env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'];
-    if (!url || !secret)
-        return { server, token: '', error: '' };
-    let error = '';
+    if (!release.server || !url || !secret)
+        return setup;
     for (let i = 0; i < 4; i++) {
         if (i > 0)
             await new Promise(resolve => setTimeout(resolve, wait * 2 ** (i - 1)));
         try {
-            const res = await fetch(`${url}&audience=${encodeURIComponent(server)}`, {
+            const res = await fetch(`${url}&audience=${encodeURIComponent(release.server)}`, {
                 headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json; api-version=2.0' },
                 signal: AbortSignal.timeout(15_000),
             });
@@ -108,13 +140,27 @@ async function getIdentity(server, env = process.env, wait = 1000) {
             if (typeof value !== 'string' || value === '')
                 throw new Error("GitHub's answer has no token");
             process.stdout.write(`::add-mask::${escapeData(value)}\n`);
-            return { server, token: value, error: '' };
+            return { ...setup, token: value, error: '' };
         }
         catch (e) {
-            error = `GitHub gave no identity token (${errorMessage(e)})`;
+            setup.error = `GitHub gave no identity token (${errorMessage(e)})`;
         }
     }
-    return { server, token: '', error };
+    return setup;
+}
+/** Sets variables and folders with programs for later steps. */
+async function exportVariables(env, folders = []) {
+    const pathFile = process.env['GITHUB_PATH'];
+    if (pathFile)
+        await fs.appendFile(pathFile, folders.map(f => f + '\n').join(''));
+    const file = process.env['GITHUB_ENV'];
+    if (!file)
+        return;
+    for (const [name, value] of Object.entries(env)) {
+        if (/[\r\n=]/.test(name) || /[\r\n]/.test(value))
+            throw new Error(`the variable ${name} can't be set`);
+        await fs.appendFile(file, `${name}=${value}\n`);
+    }
 }
 /** Keeps a value for this action's later hooks. */
 async function saveState(name, value) {
@@ -182,15 +228,15 @@ async function unpackAgent(dist, dir) {
     return file;
 }
 /** Installs and starts the agent, with the runner's passwordless sudo or Docker. */
-async function install(dist, identity) {
+async function install(dist, setup) {
     const dir = await fs.mkdtemp(path.join(process.env['RUNNER_TEMP'] || os.tmpdir(), 'ci-guard-'));
     try {
         const agent = await unpackAgent(dist, dir);
         let file;
-        if (identity) {
+        if (setup) {
             // An argument would be visible to every process.
-            file = path.join(dir, 'identity.json');
-            await fs.writeFile(file, JSON.stringify(identity), { mode: 0o600 });
+            file = path.join(dir, 'setup.json');
+            await fs.writeFile(file, JSON.stringify(setup), { mode: 0o600 });
         }
         return JSON.parse(await ((await inContainer()) ? (0, docker_ts_1.installOnHost)(agent, file) : installWithSudo(agent, file)));
     }
@@ -198,8 +244,8 @@ async function install(dist, identity) {
         await fs.rm(dir, { recursive: true, force: true });
     }
 }
-function installWithSudo(agent, identity) {
-    const args = ['-n', agent, 'install', ...(identity ? ['--identity', identity] : [])];
+function installWithSudo(agent, setup) {
+    const args = ['-n', agent, 'install', ...(setup ? ['--setup', setup] : [])];
     return new Promise((resolve, reject) => {
         (0, node_child_process_1.execFile)('sudo', args, { timeout: 180_000 }, (err, stdout, stderr) => {
             if (err)
@@ -214,6 +260,10 @@ async function writeSummary(markdown) {
     const file = process.env['GITHUB_STEP_SUMMARY'];
     if (file)
         await fs.appendFile(file, markdown + '\n');
+}
+/** Counts what the policy or the blocklist stopped. */
+function countBlocked(report) {
+    return [...report.connections, ...report.lookups, ...report.requests].filter(x => x.blocked).length;
 }
 /** Describes the alerts worth a warning on the run page, one per kind and step. */
 function alertWarnings(report) {
