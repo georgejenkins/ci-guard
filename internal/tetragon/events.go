@@ -1,0 +1,175 @@
+package tetragon
+
+import (
+	"fmt"
+	"net/netip"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/cilium/tetragon/api/v1/tetragon"
+
+	"github.com/georgejenkins/musical-spork/internal/monitor"
+	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/musical-spork/internal/redact"
+)
+
+// CanaryProtocol is an IP protocol number reserved for experiments. The agent
+// opens a raw socket with it to check that events still arrive.
+const CanaryProtocol = 253
+
+// Handler sends Tetragon events to a monitor.
+type Handler struct {
+	Monitor *monitor.Monitor
+	// Self are the agent's and Tetragon's process IDs, which are left out.
+	Self []int
+	// Runner are the process IDs of the GitHub runner.
+	Runner []int
+	// Canary is called when the agent's own test event arrives.
+	Canary func()
+}
+
+// Handle records one event.
+func (h *Handler) Handle(res *tetragon.GetEventsResponse) {
+	t := time.Now()
+	if ts := res.GetTime(); ts != nil {
+		t = ts.AsTime()
+	}
+	switch ev := res.GetEvent().(type) {
+	case *tetragon.GetEventsResponse_ProcessExit:
+		h.Monitor.Exit(t, ev.ProcessExit.GetProcess().GetExecId())
+	case *tetragon.GetEventsResponse_ProcessKprobe:
+		h.kprobe(t, ev.ProcessKprobe)
+	}
+}
+
+func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
+	pid := int(k.GetProcess().GetPid().GetValue())
+	args := k.GetArgs()
+	if slices.Contains(h.Self, pid) {
+		if k.GetFunctionName() == "security_socket_create" && intArg(args, 2) == CanaryProtocol && h.Canary != nil {
+			h.Canary()
+		}
+		return
+	}
+	chain := newChain(k)
+
+	switch k.GetFunctionName() {
+	case "tcp_connect":
+		if s := arg(args, 0).GetSockArg(); s != nil {
+			h.connect(t, chain, "tcp", s.GetDaddr(), s.GetDport())
+		}
+	case "ip_send_skb", "ip6_send_skb":
+		if s := arg(args, 0).GetSkbArg(); s != nil {
+			h.connect(t, chain, protocolName(s.GetProtocol()), s.GetDaddr(), s.GetDport())
+		}
+	case "security_socket_create":
+		h.Monitor.Alert(t, chain, policy.AlertRawSocket, socketName(intArg(args, 0)))
+	case "security_ptrace_access_check":
+		target := int(intArg(args, 0))
+		switch {
+		case slices.Contains(h.Runner, target):
+			h.Monitor.Alert(t, chain, policy.AlertRunnerMemory, fmt.Sprintf("process %d", target))
+		case target != pid:
+			h.Monitor.Alert(t, chain, policy.AlertProcessMemory, fmt.Sprintf("process %d", target))
+		}
+	case "security_bpf":
+		h.Monitor.Alert(t, chain, policy.AlertEBPF, "")
+	case "security_kernel_read_file":
+		h.Monitor.Alert(t, chain, policy.AlertKernelModule, redact.Text(arg(args, 0).GetFileArg().GetPath()))
+	case "security_kernel_load_data":
+		h.Monitor.Alert(t, chain, policy.AlertKernelModule, "")
+	case "security_file_open":
+		h.Monitor.Alert(t, chain, policy.AlertCredentials, redact.Text(arg(args, 0).GetFileArg().GetPath()))
+	case "security_socket_connect":
+		h.Monitor.DockerClient(t, chain)
+	}
+}
+
+func (h *Handler) connect(t time.Time, chain monitor.Chain, protocol, address string, port uint32) {
+	addr, err := netip.ParseAddr(address)
+	if err != nil {
+		return
+	}
+	addr = addr.Unmap().WithZone("")
+	// The kernel filter can't see IPv4 loopback written as an IPv6 address.
+	// Port 0 means "connect to nothing", which programs use to pick a route.
+	if addr.IsLoopback() || (protocol == "udp" && port == 0) {
+		return
+	}
+	if protocol != "tcp" && protocol != "udp" {
+		port = 0
+	}
+	h.Monitor.Connect(t, chain, protocol, netip.AddrPortFrom(addr, uint16(port)))
+}
+
+// newChain lists a process and its ancestors, nearest first.
+func newChain(k *tetragon.ProcessKprobe) monitor.Chain {
+	procs := []*tetragon.Process{k.GetProcess()}
+	if p := k.GetParent(); p != nil {
+		procs = append(procs, p)
+	}
+	procs = append(procs, k.GetAncestors()...)
+	chain := make(monitor.Chain, 0, len(procs))
+	for i, p := range procs {
+		c := monitor.Process{
+			ExecID:    p.GetExecId(),
+			PID:       int(p.GetPid().GetValue()),
+			Binary:    p.GetBinary(),
+			Start:     p.GetStartTime().AsTime(),
+			Container: p.GetDocker(),
+		}
+		if i == 0 {
+			// Redact before anything is kept.
+			c.Args = redact.Args(p.GetBinary(), p.GetArguments())
+		}
+		chain = append(chain, c)
+	}
+	return chain
+}
+
+func arg(args []*tetragon.KprobeArgument, i int) *tetragon.KprobeArgument {
+	if i < len(args) {
+		return args[i]
+	}
+	return nil
+}
+
+func intArg(args []*tetragon.KprobeArgument, i int) int64 {
+	switch a := arg(args, i).GetArg().(type) {
+	case *tetragon.KprobeArgument_IntArg:
+		return int64(a.IntArg)
+	case *tetragon.KprobeArgument_UintArg:
+		return int64(a.UintArg)
+	case *tetragon.KprobeArgument_SizeArg:
+		return int64(a.SizeArg)
+	case *tetragon.KprobeArgument_LongArg:
+		return a.LongArg
+	}
+	return -1
+}
+
+func protocolName(s string) string {
+	s = strings.ToLower(strings.TrimPrefix(s, "IPPROTO_"))
+	if s == "" {
+		return "ip"
+	}
+	return s
+}
+
+func socketName(family int64) string {
+	if family == 17 {
+		return "packet socket"
+	}
+	return "raw IP socket"
+}
+
+// IsRunner reports whether a program is part of the GitHub runner.
+func IsRunner(exe string) bool {
+	switch path.Base(exe) {
+	case "Runner.Worker", "Runner.Listener":
+		return true
+	}
+	return false
+}

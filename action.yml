@@ -1,0 +1,8 @@
+name: ci-guard
+description: Reports the network connections and risky actions of every step in a job.
+runs:
+  using: node24
+  pre: dist/pre.js
+  main: dist/main.js
+  post: dist/post.js
+  post-if: always()

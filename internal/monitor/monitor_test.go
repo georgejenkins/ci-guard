@@ -1,0 +1,223 @@
+package monitor
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/musical-spork/internal/runnerlog"
+)
+
+// The job used by these tests:
+//
+//	second 0   setup; the service container "web" is created at second 1
+//	second 10  step 1 "Install"  runs process 100
+//	second 20  step 2 "Test"     runs process 200
+//	second 30  step 3 "Deploy"   runs process 300
+var base = time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+
+func sec(s float64) time.Time { return base.Add(time.Duration(s * float64(time.Second))) }
+
+func newJob(t *testing.T) *Monitor {
+	t.Helper()
+	l := runnerlog.New()
+	line := func(s int, source, msg string) {
+		l.Line(fmt.Sprintf("[%s INFO %s] %s", sec(float64(s)).Format("2006-01-02 15:04:05Z"), source, msg), time.Time{})
+	}
+	line(0, "JobRunner", "start")
+	for i, name := range []string{"Install", "Test", "Deploy"} {
+		line(10*(i+1), "StepsRunner", "Processing step: DisplayName='"+name+"'")
+		line(10*(i+1), "ProcessInvokerWrapper", fmt.Sprintf("Process started with process id %d, waiting for process exit.", 100*(i+1)))
+	}
+	return New(l, sec(5))
+}
+
+func proc(pid int, binary string, start float64) Process {
+	return Process{ExecID: fmt.Sprint(pid), PID: pid, Binary: binary, Start: sec(start)}
+}
+
+func in(container string, p Process) Process {
+	p.Container = container
+	return p
+}
+
+var (
+	worker     = proc(50, "/home/runner/bin/Runner.Worker", -60)
+	dockerd    = proc(60, "/usr/bin/dockerd", -90)
+	containerd = proc(61, "/usr/bin/containerd", -90)
+	shim       = proc(62, "/usr/bin/containerd-shim-runc-v2", 0)
+	systemd    = proc(1, "/usr/lib/systemd/systemd", -99)
+)
+
+const (
+	webID   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	appID   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	unknown = "ccccccccccccccccccccccccccccccc"
+)
+
+func TestOrigin(t *testing.T) {
+	m := newJob(t)
+	m.AddContainer(Container{ID: webID, Name: "web", Image: "nginx", Created: sec(1), Started: sec(2)})
+	m.AddContainer(Container{ID: appID, Name: "app", Image: "app", Created: sec(12), Started: sec(18)})
+	// Step 1 ran "docker run" from second 11 to 40, so it overlaps step 2.
+	m.DockerClient(sec(11), Chain{proc(101, "/usr/bin/docker", 11), proc(100, "/usr/bin/bash", 10), worker, systemd})
+	m.Exit(sec(40), "101")
+	// Step 3 ran "docker exec" at second 33.
+	m.DockerClient(sec(33), Chain{proc(301, "/usr/bin/docker", 33), proc(300, "/usr/bin/bash", 30), worker, systemd})
+	m.Exit(sec(36), "301")
+
+	tests := []struct {
+		name   string
+		time   float64
+		chain  Chain
+		source Source
+		steps  []int
+		method Method
+		image  string
+	}{
+		{"child of a step", 11, Chain{proc(105, "/usr/bin/curl", 11), proc(100, "/usr/bin/bash", 10), worker, systemd},
+			SourceStep, []int{1}, MethodProcess, ""},
+		{"the step's own process", 21, Chain{proc(200, "/usr/bin/node", 20), worker, systemd},
+			SourceStep, []int{2}, MethodProcess, ""},
+		{"left running by an earlier step", 35, Chain{proc(106, "/usr/bin/nc", 11), proc(100, "/usr/bin/bash", 10), worker, systemd},
+			SourceStep, []int{1}, MethodProcess, ""},
+		{"started by the runner but not in its log", 26, Chain{proc(999, "/usr/bin/tar", 25), worker, systemd},
+			SourceStep, []int{2}, MethodTime, ""},
+		{"process ID reused much later", 500, Chain{proc(100, "/usr/bin/x", 500), systemd},
+			SourceSystem, nil, "", ""},
+		{"the runner", 26, Chain{worker, systemd}, SourceRunner, nil, "", ""},
+		{"a VM service", 26, Chain{proc(70, "/usr/sbin/chronyd", -90), systemd}, SourceSystem, nil, "", ""},
+
+		{"container command", 35, Chain{in(appID[:31], proc(500, "/app", 18)), shim, systemd},
+			SourceContainer, []int{1}, MethodClient, "app"},
+		{"service container", 25, Chain{in(webID[:31], proc(501, "/usr/sbin/nginx", 2)), shim, systemd},
+			SourceContainer, []int{0}, MethodTime, "nginx"},
+		{"docker exec in a service container", 34, Chain{in(webID[:31], proc(502, "/usr/bin/curl", 34)), in(webID[:31], proc(503, "/bin/sh", 33.5)), shim, systemd},
+			SourceContainer, []int{1, 3}, MethodClient, "nginx"},
+		{"container without a known name", 41, Chain{in(unknown, proc(504, "/x", 41)), shim, systemd},
+			SourceContainer, []int{3}, MethodTime, ""},
+		{"podman container under a step", 22, Chain{in(unknown, proc(505, "/x", 22)), proc(200, "/usr/bin/podman", 20), worker, systemd},
+			SourceContainer, []int{2}, MethodProcess, ""},
+
+		{"image pull", 12, Chain{dockerd, systemd}, SourceDocker, []int{1}, MethodClient, ""},
+		{"image build step", 13, Chain{proc(506, "/bin/wget", 13), proc(507, "/bin/sh", 13), proc(508, "/usr/bin/runc", 13), dockerd, systemd},
+			SourceDocker, []int{1}, MethodClient, ""},
+		{"daemon with no client", 41, Chain{containerd, systemd}, SourceDocker, []int{3}, MethodTime, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := m.origin(sec(tt.time), tt.chain)
+			image := ""
+			if o.Container != nil {
+				image = o.Container.Image
+			}
+			if o.Source != tt.source || !slices.Equal(o.Steps, tt.steps) || o.Method != tt.method || image != tt.image {
+				t.Errorf("got %s %v %s %q, want %s %v %s %q", o.Source, o.Steps, o.Method, image, tt.source, tt.steps, tt.method, tt.image)
+			}
+		})
+	}
+}
+
+func dest(s string) netip.AddrPort { return netip.MustParseAddrPort(s) }
+
+func step(n int, pid int, binary string) Chain {
+	return Chain{proc(pid, binary, float64(10*n)), proc(100*n, "/usr/bin/bash", float64(10*n)), worker, systemd}
+}
+
+func TestReportGroupsConnections(t *testing.T) {
+	m := newJob(t)
+	for pid := 110; pid < 113; pid++ {
+		m.Connect(sec(11), step(1, pid, "/usr/bin/curl"), "tcp", dest("198.51.100.1:443"))
+	}
+	m.Connect(sec(12), step(1, 110, "/usr/bin/curl"), "tcp", dest("198.51.100.1:443"))
+	m.Connect(sec(21), step(2, 210, "/usr/bin/curl"), "tcp", dest("198.51.100.1:443"))
+	m.Connect(sec(22), step(2, 210, "/usr/bin/curl"), "udp", dest("10.0.0.4:53"))
+	r := m.Report(sec(60))
+	if len(r.Connections) != 3 {
+		t.Fatalf("got %d connections: %+v", len(r.Connections), r.Connections)
+	}
+	if c := r.Connections[0]; c.Count != 4 || !slices.Equal(c.Steps, []int{1}) || c.Internal {
+		t.Errorf("first connection: %+v", c)
+	}
+	if c := r.Connections[2]; !c.Internal || c.Protocol != "udp" {
+		t.Errorf("last connection: %+v", c)
+	}
+	if len(r.Gaps) != 0 {
+		t.Errorf("unexpected gaps %v", r.Gaps)
+	}
+	if _, err := json.Marshal(r); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestReportAlerts(t *testing.T) {
+	m := newJob(t)
+	system := Chain{proc(70, "/usr/sbin/tool", -90), systemd}
+	m.Alert(sec(11), step(1, 110, "/usr/bin/head"), policy.AlertRunnerMemory, "process 50")
+	m.Alert(sec(12), system, policy.AlertRunnerMemory, "process 50")
+	m.Alert(sec(13), system, policy.AlertEBPF, "")
+	m.Alert(sec(14), Chain{proc(71, "/usr/bin/runc", 14), shim, systemd}, policy.AlertEBPF, "")
+	m.Alert(sec(21), step(2, 210, "/usr/bin/cat"), policy.AlertCredentials, "/home/runner/.aws/credentials")
+	r := m.Report(sec(60))
+	var got []string
+	for _, a := range r.Alerts {
+		got = append(got, fmt.Sprintf("%s %s %v", a.Name, a.Source, a.High))
+	}
+	want := []string{"runner-memory-access step true", "runner-memory-access system true", "credential-access step false"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestLimitsAreReported(t *testing.T) {
+	m := newJob(t)
+	c := step(1, 110, "/usr/bin/nmap")
+	for i := range maxConnections + 5 {
+		m.Connect(sec(11), c, "tcp", netip.AddrPortFrom(netip.AddrFrom4([4]byte{198, 51, byte(i >> 16), byte(i >> 8)}), uint16(i&0xff)+1))
+	}
+	r := m.Report(sec(60))
+	if len(r.Connections) != maxConnections || len(r.Gaps) != 1 {
+		t.Errorf("%d connections, gaps %v", len(r.Connections), r.Gaps)
+	}
+	if s := r.Markdown(); len(s) > 1<<20 || !strings.Contains(s, "more connections not shown") || !strings.Contains(s, "incomplete") {
+		t.Errorf("summary is %d bytes", len(s))
+	}
+}
+
+func TestMissingRunnerLogIsReported(t *testing.T) {
+	r := New(runnerlog.New(), sec(0)).Report(sec(1))
+	if len(r.Gaps) != 1 || !strings.Contains(r.Gaps[0], "runner's log") {
+		t.Errorf("gaps %v", r.Gaps)
+	}
+}
+
+// A step chooses its own names, paths and arguments, so none of them may add
+// links, HTML, mentions or table cells to the summary.
+func TestMarkdownIsEscaped(t *testing.T) {
+	const evil = "a|b\n| x | [l](https://evil.example) <img src=x> ![i](u) `c` @octocat **b** &lt; </code>"
+	l := runnerlog.New()
+	l.Line("[2026-01-02 10:00:10Z INFO StepsRunner] Processing step: DisplayName='"+strings.ReplaceAll(evil, "\n", " ")+"'", time.Time{})
+	l.Line("[2026-01-02 10:00:10Z INFO ProcessInvokerWrapper] Process started with process id 100, waiting for process exit.", time.Time{})
+	m := New(l, sec(0))
+	p := proc(100, "/tmp/"+evil, 10)
+	p.Args = evil
+	m.Connect(sec(11), Chain{p, worker}, evil, dest("198.51.100.1:443"))
+	m.Alert(sec(11), Chain{p, worker}, policy.AlertCredentials, evil)
+	m.Gap(evil)
+	s := m.Report(sec(60)).Markdown()
+	for _, bad := range []string{"<img", "](", "`c`", "@octocat", "**b**", "&lt;", "https://", "a|b"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("summary contains %q", bad)
+		}
+	}
+	for _, line := range strings.Split(s, "\n") {
+		if strings.HasPrefix(line, "| ") && !slices.Contains([]int{4, 5}, strings.Count(line, "|")) {
+			t.Errorf("wrong number of cells: %s", line)
+		}
+	}
+}

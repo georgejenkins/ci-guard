@@ -1,0 +1,69 @@
+# Runs the action on real hosted runners and checks what it reports.
+name: e2e
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  report:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    services:
+      web:
+        image: public.ecr.aws/docker/library/nginx:alpine
+    steps:
+      - uses: georgejenkins/musical-spork@claude/github-actions-egress-control-65keke
+      - uses: actions/checkout@v4
+      - name: Direct connection
+        run: curl -sS -o /dev/null https://example.com
+      - name: Leave a process running
+        run: |
+          nohup bash -c 'sleep 6; exec curl -sS -o /dev/null https://example.org' > /dev/null 2>&1 &
+      - name: UDP without connect
+        run: |
+          python3 - <<'PY'
+          import socket
+          s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+          for n in range(20):
+              s.sendto(b"x" * n, ("192.0.2.7", 9999))
+          PY
+      - name: Raw socket
+        run: sudo python3 -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_RAW, 1)"
+      - name: Container
+        run: docker run --rm public.ecr.aws/docker/library/alpine:3 wget -qO /dev/null http://example.net
+      - name: Image build
+        run: |
+          printf 'FROM public.ecr.aws/docker/library/alpine:3\nRUN wget -qO /dev/null http://example.com:80/\n' | docker build --no-cache -t e2e -
+      - name: Exec in a service container
+        run: docker exec "${{ job.services.web.id }}" wget -qO /dev/null http://example.com
+      - name: Runner memory
+        run: sudo head -c 1 "/proc/$(pgrep -x Runner.Worker)/mem" || true
+      - name: Credential file
+        run: |
+          mkdir -p ~/.aws
+          echo fake > ~/.aws/credentials
+          cat ~/.aws/credentials
+      - name: Planted secrets
+        run: node e2e/plant.mjs
+      - name: Check the report
+        run: node e2e/check.mjs
+
+  # Monitoring problems must never fail a job in this version.
+  agent-stopped:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: georgejenkins/musical-spork@claude/github-actions-egress-control-65keke
+      - run: sudo systemctl kill --signal=KILL ci-guard-agent
+  container-job:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    container: public.ecr.aws/docker/library/node:24-slim
+    steps:
+      - uses: georgejenkins/musical-spork@claude/github-actions-egress-control-65keke
+      - run: node -e "fetch('https://example.com').then(r => console.log(r.status))"

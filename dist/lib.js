@@ -1,0 +1,162 @@
+"use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.agentSocket = void 0;
+exports.escapeData = escapeData;
+exports.warning = warning;
+exports.info = info;
+exports.errorMessage = errorMessage;
+exports.saveState = saveState;
+exports.getState = getState;
+exports.get = get;
+exports.unsupported = unsupported;
+exports.unpackAgent = unpackAgent;
+exports.install = install;
+exports.writeSummary = writeSummary;
+exports.alertWarnings = alertWarnings;
+const node_child_process_1 = require("node:child_process");
+const node_crypto_1 = require("node:crypto");
+const fs = __importStar(require("node:fs/promises"));
+const http = __importStar(require("node:http"));
+const os = __importStar(require("node:os"));
+const path = __importStar(require("node:path"));
+const node_zlib_1 = require("node:zlib");
+exports.agentSocket = '/run/ci-guard/agent.sock';
+/** Escapes text so that it can't end a workflow command or start another. */
+function escapeData(s) {
+    return s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+}
+function warning(message) {
+    process.stdout.write(`::warning title=ci-guard::${escapeData(message)}\n`);
+}
+/** Prints text from the job, which must not be read as a workflow command. */
+function info(message) {
+    process.stdout.write(message.replace(/[\r\n]+/g, ' ').replace(/^\s*(::|##\[)/, ' $1').replace(/::/g, ': :') + '\n');
+}
+function errorMessage(e) {
+    return e instanceof Error ? e.message : String(e);
+}
+/** Keeps a value for this action's later hooks. */
+async function saveState(name, value) {
+    const file = process.env['GITHUB_STATE'];
+    if (file)
+        await fs.appendFile(file, `${name}=${value}\n`);
+}
+function getState(name) {
+    return process.env[`STATE_${name}`] ?? '';
+}
+/** Reads one resource from the agent. */
+function get(resource, socketPath = exports.agentSocket, timeout = 30_000) {
+    return new Promise((resolve, reject) => {
+        const req = http.get({ socketPath, path: resource, timeout }, res => {
+            const chunks = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('error', reject);
+            res.on('end', () => {
+                const body = Buffer.concat(chunks).toString('utf8');
+                if (res.statusCode === 200)
+                    resolve(body);
+                else
+                    reject(new Error(`the agent returned status ${res.statusCode}`));
+            });
+        });
+        req.on('timeout', () => req.destroy(new Error('the agent did not answer in time')));
+        req.on('error', reject);
+    });
+}
+/** Returns why this runner can't be monitored, or undefined if it can. */
+async function unsupported(platform, arch, root = '/') {
+    if (platform !== 'linux')
+        return 'only Linux runners are supported';
+    if (arch !== 'x64')
+        return `${arch} runners aren't supported yet`;
+    if (await exists(path.join(root, '.dockerenv')))
+        return "jobs that use container: aren't supported yet";
+    if (!(await exists(path.join(root, 'run/systemd/system')))) {
+        return "runners without systemd, such as ubuntu-slim, aren't supported";
+    }
+    return undefined;
+}
+async function exists(file) {
+    return fs.access(file).then(() => true, () => false);
+}
+/** Unpacks the agent that ships with this action, after checking its SHA-256. */
+async function unpackAgent(dist, dir) {
+    const data = (0, node_zlib_1.gunzipSync)(await fs.readFile(path.join(dist, 'ci-guard-agent-linux-amd64.gz')));
+    const want = (await fs.readFile(path.join(dist, 'ci-guard-agent-linux-amd64.sha256'), 'utf8')).trim();
+    const got = (0, node_crypto_1.createHash)('sha256').update(data).digest('hex');
+    if (got !== want)
+        throw new Error(`the agent's SHA-256 is ${got}, not ${want}`);
+    const file = path.join(dir, 'ci-guard-agent');
+    await fs.writeFile(file, data, { mode: 0o755 });
+    return file;
+}
+/** Installs and starts the agent, which needs the runner's passwordless sudo. */
+async function install(dist) {
+    const dir = await fs.mkdtemp(path.join(process.env['RUNNER_TEMP'] || os.tmpdir(), 'ci-guard-'));
+    try {
+        const agent = await unpackAgent(dist, dir);
+        const out = await new Promise((resolve, reject) => {
+            (0, node_child_process_1.execFile)('sudo', ['-n', agent, 'install'], { timeout: 150_000 }, (err, stdout, stderr) => {
+                if (err)
+                    reject(new Error(stderr.trim() || err.message));
+                else
+                    resolve(stdout);
+            });
+        });
+        return JSON.parse(out);
+    }
+    finally {
+        await fs.rm(dir, { recursive: true, force: true });
+    }
+}
+/** Adds to this job's summary page. */
+async function writeSummary(markdown) {
+    const file = process.env['GITHUB_STEP_SUMMARY'];
+    if (file)
+        await fs.appendFile(file, markdown + '\n');
+}
+/** Describes the alerts worth a warning on the run page, one per kind and step. */
+function alertWarnings(report) {
+    const lines = new Set();
+    for (const a of report.alerts) {
+        if (!a.high)
+            continue;
+        const steps = a.steps.map(i => report.steps[i]?.name ?? 'unknown').join(' or ');
+        lines.add(`${a.name} by ${path.basename(a.program)}${steps ? ` in step ${steps}` : ''}`);
+    }
+    // GitHub shows at most ten warnings from a step.
+    return [...lines].slice(0, 9);
+}

@@ -1,0 +1,35 @@
+name: ci
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go test ./internal/policy -run '^$' -fuzz FuzzParse -fuzztime 20s -fuzzminimizetime 1x
+      - run: go test ./internal/redact -run '^$' -fuzz FuzzArgs -fuzztime 20s -fuzzminimizetime 1x
+  action:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+        working-directory: action
+      - run: npm test
+        working-directory: action
+      - run: scripts/build-dist.sh --check

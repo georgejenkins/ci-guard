@@ -1,0 +1,341 @@
+// Package monitor collects what a job's processes do and works out which
+// workflow step each action belongs to.
+package monitor
+
+import (
+	"net/netip"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/georgejenkins/musical-spork/internal/runnerlog"
+)
+
+// Process is one process, with its arguments already redacted.
+type Process struct {
+	ExecID string
+	PID    int
+	Binary string
+	Args   string
+	Start  time.Time
+	// Container is the start of a Docker container ID, or empty.
+	Container string
+}
+
+// Chain is a process followed by its parent, grandparent and so on.
+type Chain []Process
+
+// Connection is one or more outbound connections from a process to the same
+// place.
+type Connection struct {
+	First    time.Time
+	Count    int
+	Protocol string
+	Dest     netip.AddrPort // the port is 0 if the protocol has none
+	Chain    Chain
+}
+
+// Alert is something a build step rarely needs to do.
+type Alert struct {
+	Time   time.Time
+	Count  int
+	Name   string
+	Detail string
+	Chain  Chain
+}
+
+// Container is a Docker container.
+type Container struct {
+	ID      string
+	Name    string
+	Image   string
+	Created time.Time
+	Started time.Time
+}
+
+// dockerClient is a process that connected to the Docker daemon.
+type dockerClient struct {
+	chain    Chain
+	from, to time.Time // to is zero while it runs
+}
+
+const (
+	maxConnections = 50000
+	maxAlerts      = 5000
+	maxClients     = 20000
+	maxContainers  = 5000
+)
+
+type connectionKey struct {
+	execID   string
+	protocol string
+	dest     netip.AddrPort
+}
+
+type alertKey struct{ execID, name, detail string }
+
+// Monitor holds a job's activity. It is safe for concurrent use.
+type Monitor struct {
+	log   *runnerlog.Log
+	start time.Time
+
+	mu          sync.Mutex
+	connections map[connectionKey]*Connection
+	alerts      map[alertKey]*Alert
+	containers  map[string]*Container
+	clients     map[string]*dockerClient // by exec ID
+	dropped     int
+	gaps        []string
+}
+
+// New returns a Monitor whose coverage begins at start.
+func New(log *runnerlog.Log, start time.Time) *Monitor {
+	return &Monitor{
+		log:         log,
+		start:       start,
+		connections: make(map[connectionKey]*Connection),
+		alerts:      make(map[alertKey]*Alert),
+		containers:  make(map[string]*Container),
+		clients:     make(map[string]*dockerClient),
+	}
+}
+
+// Connect records an outbound connection.
+func (m *Monitor) Connect(t time.Time, chain Chain, protocol string, dest netip.AddrPort) {
+	if len(chain) == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := connectionKey{chain[0].ExecID, protocol, dest}
+	if c := m.connections[key]; c != nil {
+		c.Count++
+		return
+	}
+	if len(m.connections) >= maxConnections {
+		m.dropped++
+		return
+	}
+	m.connections[key] = &Connection{First: t, Count: 1, Protocol: protocol, Dest: dest, Chain: chain}
+}
+
+// Alert records an alert.
+func (m *Monitor) Alert(t time.Time, chain Chain, name, detail string) {
+	if len(chain) == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := alertKey{chain[0].ExecID, name, detail}
+	if a := m.alerts[key]; a != nil {
+		a.Count++
+		return
+	}
+	if len(m.alerts) >= maxAlerts {
+		m.dropped++
+		return
+	}
+	m.alerts[key] = &Alert{Time: t, Count: 1, Name: name, Detail: detail, Chain: chain}
+}
+
+// DockerClient records that a process connected to the Docker daemon.
+func (m *Monitor) DockerClient(t time.Time, chain Chain) {
+	if len(chain) == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.clients[chain[0].ExecID] == nil && len(m.clients) < maxClients {
+		m.clients[chain[0].ExecID] = &dockerClient{chain: chain, from: t}
+	}
+}
+
+// Exit records that a process ended.
+func (m *Monitor) Exit(t time.Time, execID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c := m.clients[execID]; c != nil && c.to.IsZero() {
+		c.to = t
+	}
+}
+
+// AddContainer records or updates a container. Zero fields leave what is
+// already known unchanged.
+func (m *Monitor) AddContainer(c Container) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old := m.containers[c.ID]
+	if old == nil {
+		if len(m.containers) < maxContainers {
+			m.containers[c.ID] = &c
+		}
+		return
+	}
+	if c.Name != "" {
+		old.Name = c.Name
+	}
+	if c.Image != "" {
+		old.Image = c.Image
+	}
+	if !c.Created.IsZero() {
+		old.Created = c.Created
+	}
+	// Keep the first start: a restart begins no new step.
+	if old.Started.IsZero() {
+		old.Started = c.Started
+	}
+}
+
+// Gap records a reason why the report may be incomplete.
+func (m *Monitor) Gap(reason string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !slices.Contains(m.gaps, reason) {
+		m.gaps = append(m.gaps, reason)
+	}
+}
+
+// Source says what kind of process did something.
+type Source string
+
+const (
+	SourceStep      Source = "step"      // a step's own process
+	SourceContainer Source = "container" // a process in a Docker container
+	SourceDocker    Source = "docker"    // the Docker daemon: image pulls and builds
+	SourceRunner    Source = "runner"    // the GitHub runner itself
+	SourceSystem    Source = "system"    // anything else on the VM
+)
+
+// Method says how a step was worked out, from most to least certain.
+type Method string
+
+const (
+	MethodProcess Method = "process" // it descends from the step's process
+	MethodClient  Method = "client"  // the step was talking to Docker at the time
+	MethodTime    Method = "time"    // the step was running at the time
+)
+
+// Origin is where an action came from.
+type Origin struct {
+	Source Source
+	// Steps has several entries if any one of them could be responsible.
+	Steps     []int
+	Method    Method
+	Container *Container
+}
+
+// containerStartSlack allows for the time between Docker reporting that a
+// container started and its first process running.
+const containerStartSlack = 2 * time.Second
+
+// origin works out where an action at time t came from. m.mu must be held.
+func (m *Monitor) origin(t time.Time, chain Chain) Origin {
+	o := Origin{Source: SourceSystem}
+
+	// The last process in the chain that runs in a container is the first one
+	// that was started in it.
+	inside := -1
+	for i, p := range chain {
+		if p.Container != "" {
+			inside = i
+		}
+	}
+	if inside >= 0 {
+		o.Source = SourceContainer
+		o.Container = m.container(chain[inside].Container)
+	}
+
+	if steps, method, ok := m.stepOf(chain); ok {
+		if o.Source == SourceSystem {
+			o.Source = SourceStep
+		}
+		o.Steps, o.Method = steps, method
+		return o
+	}
+
+	if inside >= 0 {
+		// A container's own command belongs to whoever created the container.
+		// Anything else in it was started later, by docker exec.
+		at := chain[inside].Start
+		if c := o.Container; c != nil && !c.Created.IsZero() && !at.After(c.Started.Add(containerStartSlack)) {
+			at = c.Created
+		}
+		o.Steps, o.Method = m.dockerSteps(at)
+		return o
+	}
+
+	if i := slices.IndexFunc(chain, isDaemon); i >= 0 {
+		o.Source = SourceDocker
+		// A build step runs under the daemon but outside any container. Use
+		// the time it started, because it may outlast the action itself.
+		for i > 0 && isDaemon(chain[i-1]) {
+			i--
+		}
+		if i > 0 {
+			t = chain[i-1].Start
+		}
+		o.Steps, o.Method = m.dockerSteps(t)
+		return o
+	}
+
+	if isRunner(chain[0]) {
+		o.Source = SourceRunner
+	}
+	return o
+}
+
+// stepOf finds the step that a process descends from.
+func (m *Monitor) stepOf(chain Chain) ([]int, Method, bool) {
+	for i, p := range chain {
+		if logged, ok := m.log.Process(p.PID, p.Start); ok && len(logged.Steps) > 0 {
+			return logged.Steps, MethodProcess, true
+		}
+		if i+1 < len(chain) && path.Base(chain[i+1].Binary) == "Runner.Worker" {
+			// Started by the runner, but missing from its log.
+			steps := m.log.At(p.Start)
+			return steps, MethodTime, len(steps) > 0
+		}
+	}
+	return nil, "", false
+}
+
+// dockerSteps finds the steps that were using Docker at a time.
+func (m *Monitor) dockerSteps(t time.Time) ([]int, Method) {
+	var steps []int
+	for _, c := range m.clients {
+		if c.from.After(t) || (!c.to.IsZero() && c.to.Before(t)) {
+			continue
+		}
+		s, _, _ := m.stepOf(c.chain)
+		steps = append(steps, s...)
+	}
+	if len(steps) > 0 {
+		slices.Sort(steps)
+		return slices.Compact(steps), MethodClient
+	}
+	return m.log.At(t), MethodTime
+}
+
+func (m *Monitor) container(prefix string) *Container {
+	for id, c := range m.containers {
+		if strings.HasPrefix(id, prefix) {
+			return c
+		}
+	}
+	return nil
+}
+
+func isDaemon(p Process) bool {
+	switch b := path.Base(p.Binary); b {
+	case "dockerd", "containerd", "runc", "buildkitd", "buildkit-runc", "docker-proxy", "docker-init":
+		return true
+	default:
+		return strings.HasPrefix(b, "containerd-shim")
+	}
+}
+
+func isRunner(p Process) bool {
+	return strings.HasPrefix(path.Base(p.Binary), "Runner.")
+}
