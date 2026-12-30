@@ -1,0 +1,7 @@
+# Settings for every job. This file sits beside the central policies.
+version: 1
+# No job can reach these hosts, whatever its policy says, in monitor mode too.
+blocklist: ["*.ngrok.io", "*.ngrok-free.app", webhook.site]
+# Jobs that no central policy matches use the strict default. Until this date
+# it only monitors. Without a date it never blocks.
+enforce_unlisted_from: 2027-06-01

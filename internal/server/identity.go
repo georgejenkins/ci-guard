@@ -36,6 +36,9 @@ type Identity struct {
 	JobWorkflowRef    string `json:"job_workflow_ref"`
 	EventName         string `json:"event_name"`
 	RunnerEnvironment string `json:"runner_environment"`
+	// BaseRef is the branch that a pull request would change. It is empty for
+	// other events.
+	BaseRef string `json:"base_ref"`
 }
 
 func (id *Identity) job() policy.Job {
@@ -92,6 +95,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Identity, error) 
 		JobWorkflowRef    string `json:"job_workflow_ref"`
 		EventName         string `json:"event_name"`
 		RunnerEnvironment string `json:"runner_environment"`
+		BaseRef           string `json:"base_ref"`
 		CheckRunID        idText `json:"check_run_id"`
 		RunID             idText `json:"run_id"`
 		RunAttempt        idText `json:"run_attempt"`
@@ -126,6 +130,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Identity, error) 
 		JobWorkflowRef:    c.JobWorkflowRef,
 		EventName:         c.EventName,
 		RunnerEnvironment: c.RunnerEnvironment,
+		BaseRef:           c.BaseRef,
 	}, nil
 }
 

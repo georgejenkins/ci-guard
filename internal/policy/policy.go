@@ -4,6 +4,9 @@
 // A local file can't contain match, and can only tighten the central policy.
 package policy
 
+// LocalFile is where a repository keeps its own policy.
+const LocalFile = ".github/ci-policy.yml"
+
 // Kind says where a policy file comes from, which decides what it may contain.
 type Kind int
 
@@ -12,13 +15,13 @@ const (
 	Local Kind = iota
 	// Central is a policy written by the platform team.
 	Central
+	// Maximum caps every repository's own policy where there is no policy
+	// server. It covers every job, so it has no match.
+	Maximum
 )
 
 func (k Kind) String() string {
-	if k == Central {
-		return "central"
-	}
-	return "local"
+	return [...]string{"local", "central", "maximum"}[k]
 }
 
 // Mode says whether a policy blocks or only reports.

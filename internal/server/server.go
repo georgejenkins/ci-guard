@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -90,7 +91,11 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		b = s.choose(id, req.Key)
+		var problem *refusal
+		if b, problem = s.choose(ctx, id, req.Key); problem != nil {
+			s.fail(w, id, problem.code, problem.message, problem.err)
+			return
+		}
 		if b, created, err = s.Store.Create(b); err != nil {
 			s.fail(w, id, http.StatusInternalServerError, "the job's policy can't be saved", err)
 			return
@@ -100,23 +105,64 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 	log := s.Log.With(jobAttrs(id)...)
 	switch {
 	case created:
-		log.Info("policy bound", "policy", b.Name, "version", b.Version, "mode", b.Policy.Mode)
+		log.Info("policy bound", "policy", b.Name, "version", b.Version, "mode", b.Policy.Mode, "local", b.Local)
 	case b.Key == req.Key:
 		log.Info("policy sent again")
 	default:
 		log.Warn("a second key asked for a job's policy; the first one keeps it")
 	}
-	writeJSON(w, http.StatusOK, api.BindResponse{Key: b.Key, Name: b.Name, Version: b.Version, Policy: b.Policy, Time: b.Time})
+	writeJSON(w, http.StatusOK, b.BindResponse)
 }
 
-// choose picks the policy for a job that has none yet.
-func (s *Server) choose(id *Identity, key string) *Binding {
-	set := s.Policies.Current()
-	b := &Binding{Identity: *id, Key: key, Version: set.Version, Policy: policy.StrictDefault(), Time: time.Now().UTC()}
-	if c := set.Find(id.job()); c != nil {
-		b.Name, b.Policy = c.Name, c.Policy
+// refusal says why a job gets no policy.
+type refusal struct {
+	code    int
+	message string
+	err     error
+}
+
+// choose makes the policy for a job that has none yet.
+func (s *Server) choose(ctx context.Context, id *Identity, key string) (*Binding, *refusal) {
+	set, now := s.Policies.Current(), time.Now().UTC()
+	b := &Binding{Identity: *id, BindResponse: api.BindResponse{Key: key, Version: set.Version, Time: now}}
+	c, e, reason := set.For(id.job(), id.Repository, now)
+	if c != nil {
+		b.Name = c.Name
 	}
-	return b
+	b.Policy, b.Reason = e, reason
+	if s.GitHub == nil {
+		return b, nil
+	}
+	file, commit, err := s.GitHub.LocalPolicy(ctx, id.Repository, id.BaseRef)
+	if errors.Is(err, errNoAccess) {
+		return nil, &refusal{http.StatusForbidden, err.Error(), nil}
+	} else if err != nil {
+		return nil, &refusal{http.StatusServiceUnavailable, "the repository's own policy can't be read", err}
+	} else if file == nil {
+		return b, nil
+	}
+	local, problems := policy.Parse(file, policy.Local)
+	if local == nil {
+		return nil, &refusal{http.StatusUnprocessableEntity, invalidLocal(commit, problems), nil}
+	}
+	b.Local = commit
+	b.Policy, b.NotApplied = policy.Merge(b.Policy, local)
+	return b, nil
+}
+
+// invalidLocal describes the first few errors in a local policy.
+func invalidLocal(commit string, problems []policy.Problem) string {
+	const most = 5
+	var list []string
+	for _, p := range problems {
+		if !p.Warning {
+			list = append(list, p.String())
+		}
+	}
+	if more := len(list) - most; more > 0 {
+		list = append(list[:most], fmt.Sprintf("and %d more", more))
+	}
+	return fmt.Sprintf("%s at commit %.12s isn't valid: %s", policy.LocalFile, commit, strings.Join(list, "; "))
 }
 
 func (s *Server) fail(w http.ResponseWriter, id *Identity, code int, message string, err error) {

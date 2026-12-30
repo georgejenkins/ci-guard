@@ -121,6 +121,7 @@ func TestResolve(t *testing.T) {
 	if r := back.HTTPS[0]; r.Methods == nil || len(*r.Methods) != 0 || r.Paths != nil {
 		t.Errorf("https rule became %+v", r)
 	}
+	e = e.WithRepository("example-org/api")
 	for host, want := range map[string]bool{
 		"a.example.com": true, "A.Example.com.": true, "b.example.com": true, "c.example.com": false, "example.com": false,
 		"github.com": true, "pipelines.actions.githubusercontent.com": true, "raw.githubusercontent.com": false, "evil.blob.core.windows.net": false,

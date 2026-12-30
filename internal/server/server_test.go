@@ -127,7 +127,7 @@ func TestVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &Identity{"5001", "9001", "2", "example-org/api", "456789", ownerID, mainRef, mainRef, "push", "github-hosted"}
+	want := &Identity{"5001", "9001", "2", "example-org/api", "456789", ownerID, mainRef, mainRef, "push", "github-hosted", ""}
 	if !reflect.DeepEqual(id, want) {
 		t.Errorf("got %+v", id)
 	}
@@ -237,6 +237,7 @@ type fakeGitHub struct {
 	job       map[string]any // nil means not found
 	commit    string
 	files     map[string]string
+	local     map[string]string // the repository's own policy, by branch
 	requests  []string
 	grants    []string
 }
@@ -322,6 +323,20 @@ func newFakeGitHub(t *testing.T) (*fakeGitHub, *GitHub) {
 		}
 		io.WriteString(w, f.files[r.PathValue("name")])
 	}))
+	local := func(w http.ResponseWriter, r *http.Request) {
+		file, ok := f.local[strings.TrimPrefix(r.URL.Query().Get("ref"), "commit-of-")]
+		if r.Header.Get("Authorization") != "Bearer contents:api" {
+			http.Error(w, "", http.StatusForbidden)
+		} else if branch := r.PathValue("branch"); branch != "" {
+			io.WriteString(w, "commit-of-"+branch)
+		} else if ok {
+			io.WriteString(w, file)
+		} else {
+			http.NotFound(w, r)
+		}
+	}
+	mux.HandleFunc("GET /repos/example-org/api/commits/{branch...}", local)
+	mux.HandleFunc("GET /repos/example-org/api/contents/.github/ci-policy.yml", local)
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -409,14 +424,16 @@ func TestBind(t *testing.T) {
 	if code != 200 || got.Name != "build.yml" || got.Version != "c1" || got.Key != key || got.Policy.Mode != policy.ModeMonitor {
 		t.Fatalf("got %d %+v", code, got)
 	}
-	if want := []string{`{"permissions":{"contents":"read"},"repositories":["policies"]}`, `{"permissions":{"actions":"read"},"repositories":["api"]}`}; !reflect.DeepEqual(f.gh.grants, want) {
+	if want := []string{`{"permissions":{"contents":"read"},"repositories":["policies"]}`, `{"permissions":{"actions":"read"},"repositories":["api"]}`, `{"permissions":{"contents":"read"},"repositories":["api"]}`}; !reflect.DeepEqual(f.gh.grants, want) {
 		t.Errorf("asked for tokens with %q", f.gh.grants)
 	}
 
 	// No match means the strict default.
 	f.gh.job["id"] = 5002
 	code, got, _ = f.bind(t, f.is.token(map[string]any{"check_run_id": "5002", "workflow_ref": strings.Replace(mainRef, "main", "other", 1)}), key)
-	if code != 200 || got.Name != "" || !reflect.DeepEqual(got.Policy, policy.StrictDefault()) {
+	want := policy.StrictDefault().WithRepository("example-org/api")
+	want.Mode = policy.ModeMonitor
+	if code != 200 || got.Name != "" || !reflect.DeepEqual(got.Policy, want) || !strings.Contains(got.Reason, "monitor mode") {
 		t.Errorf("no match: got %d %+v", code, got)
 	}
 	// The display name and sub play no part.
@@ -424,6 +441,68 @@ func TestBind(t *testing.T) {
 	code, got, _ = f.bind(t, f.is.token(map[string]any{"check_run_id": "5003", "repository_id": "1", "workflow": "build"}), key)
 	if code != 200 || got.Name != "" {
 		t.Errorf("same names in another repository: got %d %+v", code, got)
+	}
+}
+
+func TestLocalPolicy(t *testing.T) {
+	f := newFixture(t)
+	job := 6000
+	bind := func(change map[string]any) (int, *api.BindResponse, *api.ErrorResponse) {
+		t.Helper()
+		job++
+		f.gh.job["id"] = job
+		change = maps.Clone(change)
+		change["check_run_id"] = job
+		return f.bind(t, f.is.token(change), agentKey(t))
+	}
+	push := map[string]any{}
+	pull := map[string]any{"event_name": "pull_request", "base_ref": "release/1", "head_ref": "evil", "workflow_ref": strings.Replace(mainRef, "heads/main", "pull/7/merge", 1)}
+	f.gh.local = map[string]string{
+		"HEAD":            "version: 1\nmode: enforce\ndns: [registry.npmjs.org, evil.example]\n",
+		"heads/release/1": "version: 1\nkill_on: [raw-socket]\n",
+		"heads/evil":      "version: 1\nmode: monitor\n",
+	}
+	code, got, _ := bind(push)
+	if code != 200 || got.Policy.Mode != policy.ModeEnforce || got.Local != "commit-of-HEAD" || !got.Policy.AllowsHost("registry.npmjs.org") || got.Policy.AllowsHost("evil.example") {
+		t.Errorf("got %d %+v", code, got)
+	}
+	if len(got.NotApplied) != 1 || !strings.Contains(got.NotApplied[0], "evil.example") {
+		t.Errorf("not applied: %q", got.NotApplied)
+	}
+	// A pull request's own version of the file plays no part.
+	code, got, _ = bind(pull)
+	if code != 200 || got.Local != "commit-of-heads/release/1" || got.Policy.Mode != policy.ModeEnforce || len(got.Policy.KillOn) != 1 {
+		t.Errorf("pull request: got %d %+v", code, got)
+	}
+	f.gh.local["HEAD"] = "version: 1\nmod: enforce\nmatch: {}\n"
+	code, _, bad := bind(push)
+	if code != 422 || bad.Retry || !strings.Contains(bad.Error, "2:1: error: unknown field") || !strings.Contains(bad.Error, "match is only allowed") {
+		t.Errorf("invalid file: got %d %+v", code, bad)
+	}
+	delete(f.gh.local, "HEAD")
+	if code, got, _ = bind(push); code != 200 || got.Local != "" || got.Policy.Mode != policy.ModeMonitor {
+		t.Errorf("no file: got %d %+v", code, got)
+	}
+}
+
+func TestSettings(t *testing.T) {
+	f := newFixture(t)
+	other := map[string]any{"workflow_ref": strings.Replace(mainRef, "main", "other", 1)}
+	for i, tt := range []struct {
+		date string
+		mode policy.Mode
+	}{{"2020-01-01", policy.ModeEnforce}, {"2999-12-31", policy.ModeMonitor}} {
+		f.gh.commit = "s" + tt.date
+		f.gh.files["settings.yml"] = "version: 1\nblocklist: [evil.example]\nenforce_unlisted_from: " + tt.date + "\n"
+		if err := f.server.Policies.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		f.gh.job["id"] = 7000 + i
+		other["check_run_id"] = 7000 + i
+		code, got, _ := f.bind(t, f.is.token(other), agentKey(t))
+		if code != 200 || got.Policy.Mode != tt.mode || !reflect.DeepEqual(got.Policy.Blocklist, []string{"evil.example"}) {
+			t.Errorf("from %s: got %d %+v", tt.date, code, got)
+		}
 	}
 }
 

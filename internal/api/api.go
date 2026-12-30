@@ -23,10 +23,18 @@ type BindResponse struct {
 	// request, something else in the job asked first.
 	Key string `json:"key"`
 	// Name is the central policy's file, or empty for the strict default.
-	Name    string           `json:"name"`
-	Version string           `json:"version"`
-	Policy  policy.Effective `json:"policy"`
-	Time    time.Time        `json:"time"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	// Reason says why the strict default applies, and in which mode.
+	Reason string `json:"reason,omitempty"`
+	// Local is the commit that the repository's own policy is from, or empty
+	// if it has none.
+	Local string `json:"local,omitempty"`
+	// NotApplied lists what the repository's own policy asks for but the
+	// central one doesn't allow.
+	NotApplied []string         `json:"not_applied,omitempty"`
+	Policy     policy.Effective `json:"policy"`
+	Time       time.Time        `json:"time"`
 }
 
 // ErrorResponse says why a request failed.

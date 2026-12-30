@@ -229,6 +229,32 @@ func (g *GitHub) ConfirmJob(ctx context.Context, id *Identity) error {
 	return nil
 }
 
+// LocalPolicy returns a repository's own policy file and the commit it is from.
+// The file is nil if there is none. base is a branch, or empty for the default
+// branch.
+func (g *GitHub) LocalPolicy(ctx context.Context, repository, base string) (file []byte, commit string, err error) {
+	// This also makes sure that the App can see the repository. GitHub's answer
+	// for one that it can't see is the same as for a missing file.
+	token, err := g.token(ctx, repository, "contents")
+	if err != nil {
+		return nil, "", err
+	}
+	ref := "HEAD"
+	if base != "" {
+		ref = "heads/" + base
+	}
+	data, err := g.call(ctx, http.MethodGet, "/repos/"+repository+"/commits/"+escapePath(ref), token, "application/vnd.github.sha", nil)
+	if err != nil {
+		return nil, "", err
+	}
+	commit = strings.TrimSpace(string(data))
+	file, err = g.call(ctx, http.MethodGet, "/repos/"+repository+"/contents/"+policy.LocalFile+"?ref="+url.QueryEscape(commit), token, "application/vnd.github.raw+json", nil)
+	if isStatus(err, http.StatusNotFound) {
+		return nil, commit, nil
+	}
+	return file, commit, err
+}
+
 // Repo reads central policies from a folder in a GitHub repository, on its
 // default branch.
 type Repo struct {

@@ -35,15 +35,15 @@ type Source interface {
 
 // Central is one central policy.
 type Central struct {
-	Name   string
-	Match  *policy.Match
-	Policy policy.Effective
+	Name string
+	File *policy.Policy
 }
 
 // Set holds every central policy at one version. No job matches two of them.
 type Set struct {
 	Version  string
 	Policies []Central
+	Settings policy.Settings
 }
 
 // ParseSet reads a set of policy files. It refuses all of them if any is
@@ -51,22 +51,33 @@ type Set struct {
 func ParseSet(files *Files) (*Set, error) {
 	set := &Set{Version: files.Version}
 	var errs []error
-	for _, name := range slices.Sorted(maps.Keys(files.Data)) {
-		p, problems := policy.Parse([]byte(files.Data[name]), policy.Central)
+	check := func(name string, problems []policy.Problem) {
 		for _, pr := range problems {
 			if !pr.Warning {
 				errs = append(errs, fmt.Errorf("%s:%s", name, pr))
 			}
 		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(files.Data)) {
+		if name == policy.SettingsFile {
+			s, problems := policy.ParseSettings([]byte(files.Data[name]))
+			check(name, problems)
+			if s != nil {
+				set.Settings = *s
+			}
+			continue
+		}
+		p, problems := policy.Parse([]byte(files.Data[name]), policy.Central)
+		check(name, problems)
 		if p == nil {
 			continue
 		}
 		for _, o := range set.Policies {
-			if o.Match.Overlaps(p.Match) {
+			if o.File.Match.Overlaps(p.Match) {
 				errs = append(errs, fmt.Errorf("%s and %s could both match the same job", o.Name, name))
 			}
 		}
-		set.Policies = append(set.Policies, Central{Name: name, Match: p.Match, Policy: policy.Resolve(p)})
+		set.Policies = append(set.Policies, Central{Name: name, File: p})
 	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
@@ -80,11 +91,25 @@ func ParseSet(files *Files) (*Set, error) {
 // Find returns the policy for a job, or nil if none matches.
 func (s *Set) Find(j policy.Job) *Central {
 	for i := range s.Policies {
-		if s.Policies[i].Match.Matches(j) {
+		if s.Policies[i].File.Match.Matches(j) {
 			return &s.Policies[i]
 		}
 	}
 	return nil
+}
+
+// For returns the central policy for a job in repository, which is owner/name.
+// c is nil and reason is set if the strict default applies.
+func (s *Set) For(j policy.Job, repository string, now time.Time) (c *Central, e policy.Effective, reason string) {
+	if c = s.Find(j); c != nil {
+		e = policy.Resolve(c.File)
+	} else {
+		e, reason = s.Settings.Unlisted(now)
+		reason = strings.TrimSpace("No central policy matches this job. " + reason)
+	}
+	e = e.WithRepository(repository)
+	e.Blocklist = s.Settings.Blocklist
+	return c, e, reason
 }
 
 // Policies keeps the last good set of central policies.

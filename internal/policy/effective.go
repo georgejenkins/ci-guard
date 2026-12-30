@@ -1,11 +1,16 @@
 package policy
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // Effective is the policy that applies to a job, with every field decided.
 type Effective struct {
-	Mode          Mode         `json:"mode"`
-	DNS           []string     `json:"dns"`
+	Mode Mode     `json:"mode"`
+	DNS  []string `json:"dns"`
+	// HTTPS can list a host several times. A request is then allowed if any of
+	// those entries allows it.
 	HTTPS         []HTTPSRule  `json:"https"`
 	Tetragon      []string     `json:"tetragon"`
 	Sudo          bool         `json:"sudo"`
@@ -13,6 +18,9 @@ type Effective struct {
 	BuildProxy    bool         `json:"build_proxy"`
 	KillOn        []string     `json:"kill_on"`
 	TLSVisibility bool         `json:"tls_visibility"`
+	// Blocklist is the platform team's list of hosts that no job may reach,
+	// whatever its policy or mode.
+	Blocklist []string `json:"blocklist,omitempty"`
 }
 
 // StrictDefault applies to a job that no central policy matches. It allows
@@ -74,9 +82,124 @@ var RequiredHosts = []string{
 	"release-assets.githubusercontent.com",
 }
 
+// limitedHosts are the required hosts where anyone with an account can store
+// data. A policy that doesn't list them allows reading, and writing only to the
+// job's own repository.
+var limitedHosts = []string{"github.com", "api.github.com"}
+
+// runnerHosts are the other required hosts. The runner itself talks to them, so
+// a policy can't limit them and they are never decrypted.
+var runnerHosts = slices.DeleteFunc(slices.Clone(RequiredHosts), func(h string) bool {
+	return slices.Contains(limitedHosts, h)
+})
+
+// WithRepository adds the limits for GitHub's own hosts, except where the policy
+// has its own under https. Listing one under dns doesn't lift them. repository
+// is owner/name, or empty if not known.
+func (e Effective) WithRepository(repository string) Effective {
+	read := []string{"GET", "HEAD"}
+	own := map[string][]string{
+		"github.com":     {"/" + repository + "/*", "/" + repository + ".git/*"},
+		"api.github.com": {"/repos/" + repository + "/*"},
+	}
+	listed := &names{https: e.HTTPS}
+	e.HTTPS = slices.Clone(e.HTTPS)
+	for _, host := range limitedHosts {
+		if _, ok := listed.at(host); ok {
+			continue
+		}
+		e.HTTPS = append(e.HTTPS, HTTPSRule{Host: host, Methods: &read})
+		if repository != "" {
+			paths := own[host]
+			e.HTTPS = append(e.HTTPS, HTTPSRule{Host: host, Paths: &paths})
+		}
+	}
+	return e
+}
+
+// Access is what a policy allows for one host.
+type Access int
+
+const (
+	// Denied hosts can't be looked up or reached.
+	Denied Access = iota
+	// Limited hosts allow only some requests, so their traffic is decrypted.
+	Limited
+	// Open hosts allow any request. Their traffic isn't decrypted.
+	Open
+)
+
+// Access returns what the policy allows for a host.
+func (e *Effective) Access(host string) Access {
+	switch rules, ok := (&names{e.DNS, e.HTTPS}).at(host); {
+	case e.Blocks(host):
+		return Denied
+	case coversAny(runnerHosts, host):
+		return Open
+	case ok && rules != nil:
+		return Limited
+	case ok:
+		return Open
+	}
+	return Denied
+}
+
+// Blocks reports whether the central blocklist has a host.
+func (e *Effective) Blocks(host string) bool { return coversAny(e.Blocklist, host) }
+
 // AllowsHost reports whether the policy lets a job look up and reach a host.
-func (e Effective) AllowsHost(host string) bool {
-	matches := func(pattern string) bool { return HostMatches(pattern, host) }
-	return slices.ContainsFunc(RequiredHosts, matches) || slices.ContainsFunc(e.DNS, matches) ||
-		slices.ContainsFunc(e.HTTPS, func(r HTTPSRule) bool { return matches(r.Host) })
+func (e *Effective) AllowsHost(host string) bool { return e.Access(host) != Denied }
+
+// AllowsRequest reports whether the policy allows a request. path must come
+// from CleanPath.
+func (e *Effective) AllowsRequest(host, method, path string) bool {
+	switch e.Access(host) {
+	case Denied:
+		return false
+	case Open:
+		return true
+	}
+	// git fetches with POST, but that only reads.
+	if method == "POST" && HostMatches("github.com", host) && strings.HasSuffix(path, "/git-upload-pack") {
+		method = "GET"
+	}
+	rules, _ := (&names{e.DNS, e.HTTPS}).at(host)
+	return slices.ContainsFunc(rules, func(r HTTPSRule) bool {
+		return (r.Methods == nil || slices.Contains(*r.Methods, method)) &&
+			(r.Paths == nil || slices.ContainsFunc(*r.Paths, func(p string) bool { return PathMatches(p, path) }))
+	})
+}
+
+// names are the hosts that one policy allows.
+type names struct {
+	dns   []string
+	https []HTTPSRule
+}
+
+// at returns what is allowed for a hostname, or for every name that a pattern
+// covers. ok is false if nothing is. The rules are nil if any request is
+// allowed. Otherwise they are those of the narrowest entry under https, which
+// applies even if the host is under dns too.
+func (n *names) at(host string) (rules []HTTPSRule, ok bool) {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	best := ""
+	for _, r := range n.https {
+		if hostCovers(r.Host, host) && (best == "" || hostCovers(best, r.Host)) {
+			best = r.Host
+		}
+	}
+	if best == "" {
+		return nil, coversAny(n.dns, host)
+	}
+	for _, r := range n.https {
+		if r.Host == best {
+			rules = append(rules, r)
+		}
+	}
+	return rules, true
+}
+
+func coversAny(patterns []string, host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return slices.ContainsFunc(patterns, func(p string) bool { return hostCovers(p, host) })
 }

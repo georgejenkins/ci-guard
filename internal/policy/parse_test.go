@@ -153,7 +153,7 @@ func TestReportsEveryProblem(t *testing.T) {
 }
 
 func TestExamples(t *testing.T) {
-	for dir, kind := range map[string]Kind{"central": Central, "local": Local} {
+	for dir, kind := range map[string]Kind{"central": Central, "local": Local, "standalone": Maximum} {
 		files, err := filepath.Glob(filepath.Join("../../examples", dir, "*.yml"))
 		if err != nil || len(files) == 0 {
 			t.Fatalf("no examples in %s (%v)", dir, err)
@@ -163,7 +163,11 @@ func TestExamples(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, problems := Parse(data, kind); len(problems) != 0 {
+			_, problems := Parse(data, kind)
+			if filepath.Base(f) == SettingsFile {
+				_, problems = ParseSettings(data)
+			}
+			if len(problems) != 0 {
 				t.Errorf("%s: %v", f, problems)
 			}
 		}
@@ -178,7 +182,8 @@ func FuzzParse(f *testing.F) {
 		// Fail rather than hang if an input takes far too long.
 		timer := time.AfterFunc(2*time.Second, func() { panic(fmt.Sprintf("slow input: %q", data)) })
 		defer timer.Stop()
-		for _, kind := range []Kind{Local, Central} {
+		ParseSettings(data)
+		for _, kind := range []Kind{Local, Central, Maximum} {
 			pol, problems := Parse(data, kind)
 			if HasErrors(problems) != (pol == nil) {
 				t.Errorf("policy and errors disagree: %v %v", pol, problems)

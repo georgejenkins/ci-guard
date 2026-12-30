@@ -9,19 +9,14 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/musical-spork/internal/api"
 )
 
 // Binding ties a policy to one attempt of one job. It never changes.
 type Binding struct {
 	Identity Identity `json:"identity"`
-	// Key is the public key that the agent on the job's VM made.
-	Key string `json:"key"`
-	// Name is the central policy's file, or empty for the strict default.
-	Name    string           `json:"name"`
-	Version string           `json:"version"`
-	Policy  policy.Effective `json:"policy"`
-	Time    time.Time        `json:"time"`
+	// BindResponse is what the agent on the job's VM gets.
+	api.BindResponse
 }
 
 // Store keeps bindings on disk, so that a restart can't loosen a policy.

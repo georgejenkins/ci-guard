@@ -34,6 +34,8 @@ func TestRun(t *testing.T) {
 		{"one of two invalid", []string{"validate", good, bad}, 1, "good.yml: valid"},
 		{"central", []string{"validate", "--central", central}, 0, "valid central policy"},
 		{"central file checked as local", []string{"validate", central}, 1, "match is only allowed"},
+		{"maximum", []string{"validate", "--maximum", good}, 0, "valid maximum policy"},
+		{"settings", []string{"validate", "--central", "../../examples/central/settings.yml"}, 0, "settings.yml: valid settings"},
 		{"missing file", []string{"validate", filepath.Join(dir, "none.yml")}, 2, "no such file"},
 		{"unknown command", []string{"apply"}, 2, "unknown command"},
 		{"no command", nil, 2, "Usage"},
@@ -46,6 +48,55 @@ func TestRun(t *testing.T) {
 			}
 			if !strings.Contains(out.String(), tt.want) {
 				t.Errorf("got %q, want it to contain %q", out.String(), tt.want)
+			}
+		})
+	}
+}
+
+func TestExplain(t *testing.T) {
+	const examples = "../../examples/"
+	ref := func(s string) []string {
+		return []string{"explain", "--policies", examples + "central", "--repository", "example-org/api", "--repository-id", "456789",
+			"--workflow-ref", "example-org/api/.github/workflows/build.yml@refs/" + s}
+	}
+	bad := filepath.Join(t.TempDir(), "bad.yml")
+	if err := os.WriteFile(bad, []byte("version: 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		args []string
+		code int
+		want []string // each is part of one line, with spaces between columns
+	}{
+		{"local file", append(ref("heads/main"), "--local", examples+"local/ci-policy.yml"), 0, []string{
+			"Central policy: build.yml", "mode enforce ../../examples/local/ci-policy.yml (build.yml says monitor)",
+			"api.github.com GET on /repos/example-org/api/* build.yml, narrowed by", "registry.npmjs.org any request build.yml",
+			"github.com GET, HEAD on any path; any method on /example-org/api/*, /example-org/api.git/* limits for GitHub's own hosts",
+			"*.actions.githubusercontent.com any request needed by GitHub's runner", "webhook.site",
+		}},
+		{"pull request", append(ref("pull/3/merge"), "--event", "pull_request"), 0, []string{"Central policy: pull-request.yml", "docker none pull-request.yml", "Repository's own policy: none"}},
+		{"no match", ref("heads/other"), 0, []string{"No central policy matches this job.", "docker build strict default"}},
+		{"standalone", []string{"explain", "--maximum", examples + "standalone/maximum-policy.yml", "--repository", "example-org/api", "--local", examples + "local/ci-policy.yml"}, 0, []string{
+			"api.github.com GET on /repos/example-org/api/* limits for GitHub's own hosts, narrowed by", "mode enforce",
+		}},
+		{"invalid local file", append(ref("heads/main"), "--local", bad), 1, []string{"bad.yml:1:10: error: version must be 1"}},
+		{"missing local file", append(ref("heads/main"), "--local", bad+"x"), 2, []string{"no such file"}},
+		{"no policies", []string{"explain", "--repository", "a/b"}, 2, []string{"needs --repository and either"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			if code := run(tt.args, &out, &out); code != tt.code {
+				t.Errorf("exit code %d, want %d", code, tt.code)
+			}
+			var lines []string
+			for _, l := range strings.Split(out.String(), "\n") {
+				lines = append(lines, strings.Join(strings.Fields(l), " "))
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(strings.Join(lines, "\n"), want) {
+					t.Errorf("%q is missing from:\n%s", want, out.String())
+				}
 			}
 		})
 	}

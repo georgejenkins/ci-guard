@@ -1,0 +1,136 @@
+package policy
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+)
+
+// Line is one part of an effective policy and where it came from.
+type Line struct{ What, Value, From string }
+
+// Layers are the policies that an effective policy was made from.
+type Layers struct {
+	// Central is nil if the strict default applies. Local is nil if the
+	// repository has no policy.
+	Central, Local         *Policy
+	CentralName, LocalName string
+	// Base is the central policy with every field decided, and Merged what
+	// is left of it after Local.
+	Base, Merged Effective
+}
+
+const (
+	fromDefault = "strict default"
+	fromLimits  = "limits for GitHub's own hosts"
+	fromRunner  = "needed by GitHub's runner"
+)
+
+// Explain lists an effective policy: first its settings, then its hosts.
+func (l *Layers) Explain() (settings, hosts []Line) {
+	c, b, m := l.Central, &l.Base, &l.Merged
+	if c == nil {
+		c = new(Policy)
+	}
+	var sudo *bool
+	var docker *DockerAccess
+	if c.Privileges != nil {
+		sudo, docker = c.Privileges.Sudo, c.Privileges.Docker
+	}
+	add := func(what string, base, merged any, set bool) {
+		from := fromDefault
+		if set {
+			from = l.CentralName
+		}
+		if !reflect.DeepEqual(base, merged) {
+			from = fmt.Sprintf("%s (%s says %s)", l.LocalName, from, text(base))
+		}
+		settings = append(settings, Line{what, text(merged), from})
+	}
+	add("mode", b.Mode, m.Mode, c.Mode != nil)
+	add("sudo", b.Sudo, m.Sudo, sudo != nil)
+	add("docker", b.Docker, m.Docker, docker != nil)
+	add("build_proxy", b.BuildProxy, m.BuildProxy, c.BuildProxy != nil)
+	add("tetragon", b.Tetragon, m.Tetragon, c.Tetragon != nil)
+	add("kill_on", b.KillOn, m.KillOn, c.KillOn != nil)
+	add("tls_visibility", b.TLSVisibility, m.TLSVisibility, c.TLSVisibility != nil)
+
+	base, merged := &names{b.DNS, b.HTTPS}, &names{m.DNS, m.HTTPS}
+	listed := new(names)
+	if l.Central != nil {
+		listed = &names{Resolve(l.Central).DNS, Resolve(l.Central).HTTPS}
+	}
+	done := make(map[string]bool)
+	for _, host := range merged.patterns() {
+		if done[host] || coversAny(runnerHosts, host) {
+			continue
+		}
+		done[host] = true
+		rules, _ := merged.at(host)
+		was, _ := base.at(host)
+		from := l.CentralName
+		if _, ok := listed.at(host); !ok || (slices.Contains(limitedHosts, host) && !coversAny(httpsHosts(listed.https), host)) {
+			from = fromLimits
+		}
+		if !slices.Contains(base.patterns(), host) || !reflect.DeepEqual(rules, was) {
+			from += ", narrowed by " + l.LocalName
+		}
+		value := "any request"
+		if rules != nil {
+			var each []string
+			for _, r := range rules {
+				each = append(each, describe(r))
+			}
+			value = strings.Join(each, "; ")
+		}
+		if m.Blocks(host) {
+			value, from = "nothing", "the central blocklist"
+		}
+		hosts = append(hosts, Line{host, value, from})
+	}
+	for _, host := range runnerHosts {
+		hosts = append(hosts, Line{host, "any request", fromRunner})
+	}
+	return settings, hosts
+}
+
+func httpsHosts(rules []HTTPSRule) (out []string) {
+	for _, r := range rules {
+		out = append(out, r.Host)
+	}
+	return out
+}
+
+func describe(r HTTPSRule) string {
+	methods, paths := "any method", "any path"
+	if r.Methods != nil {
+		if len(*r.Methods) == 0 {
+			return "nothing"
+		}
+		methods = strings.Join(*r.Methods, ", ")
+	}
+	if r.Paths != nil {
+		if len(*r.Paths) == 0 {
+			return "nothing"
+		}
+		paths = strings.Join(*r.Paths, ", ")
+	}
+	return methods + " on " + paths
+}
+
+func text(v any) string {
+	switch v := v.(type) {
+	case []string:
+		if len(v) == 0 {
+			return "none"
+		}
+		return strings.Join(v, ", ")
+	case bool:
+		if !v {
+			return "off"
+		}
+		return "on"
+	}
+	return fmt.Sprint(v)
+}

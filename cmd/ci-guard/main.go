@@ -7,15 +7,32 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/georgejenkins/musical-spork/internal/policy"
 )
 
-const usage = `Usage: ci-guard validate [--central] [file ...]
+const usage = `Usage: ci-guard validate [--central | --maximum] [file ...]
+       ci-guard explain --policies DIR --repository OWNER/REPO --repository-id ID
+                        --workflow-ref REF [--event NAME] [--local FILE]
+       ci-guard explain --maximum FILE --repository OWNER/REPO [--local FILE]
 
-Checks policy files. Without a file it checks .github/ci-policy.yml.
+validate checks policy files. Without a file it checks .github/ci-policy.yml.
 
-  --central   the files are central policies, which need a match section
+  --central          the files are central policies, which need a match section,
+                     or the ` + policy.SettingsFile + ` beside them
+  --maximum          the files are maximum policies for use without a server
+
+explain prints the policy that a job would get, and where each part came from.
+
+  --policies DIR     the folder with the central policies
+  --maximum FILE     the maximum policy, for use without a server
+  --repository       the job's repository, and its numeric ID with
+  --repository-id
+  --workflow-ref     such as OWNER/REPO/.github/workflows/build.yml@refs/heads/main
+  --job-workflow-ref the reusable workflow, if the job is in one
+  --event            what started the workflow; default push
+  --local FILE       the repository's own policy; default .github/ci-policy.yml
 `
 
 func main() {
@@ -32,6 +49,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "validate":
 		return validate(args[1:], stdout, stderr)
+	case "explain":
+		return explain(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -45,6 +64,7 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, usage) }
 	central := fs.Bool("central", false, "")
+	maximum := fs.Bool("maximum", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -56,8 +76,14 @@ func validate(args []string, stdout, stderr io.Writer) int {
 		files = []string{".github/ci-policy.yml"}
 	}
 	kind := policy.Local
-	if *central {
+	switch {
+	case *central && *maximum:
+		fmt.Fprintf(stderr, "ci-guard: use --central or --maximum, not both\n")
+		return 2
+	case *central:
 		kind = policy.Central
+	case *maximum:
+		kind = policy.Maximum
 	}
 
 	code := 0
@@ -68,18 +94,19 @@ func validate(args []string, stdout, stderr io.Writer) int {
 			code = 2
 			continue
 		}
-		_, problems := policy.Parse(data, kind)
-		for _, p := range problems {
-			sep := ":"
-			if p.Line == 0 {
-				sep = ": "
-			}
-			fmt.Fprintf(stdout, "%s%s%s\n", name, sep, p)
+		var problems []policy.Problem
+		what := kind.String() + " policy"
+		if *central && filepath.Base(name) == policy.SettingsFile {
+			_, problems = policy.ParseSettings(data)
+			what = "settings"
+		} else {
+			_, problems = policy.Parse(data, kind)
 		}
+		printProblems(stdout, name, problems)
 		if policy.HasErrors(problems) {
 			code = max(code, 1)
 		} else {
-			fmt.Fprintf(stdout, "%s: valid %s policy\n", name, kind)
+			fmt.Fprintf(stdout, "%s: valid %s\n", name, what)
 		}
 	}
 	return code

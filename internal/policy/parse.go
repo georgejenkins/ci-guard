@@ -43,7 +43,16 @@ func HasErrors(problems []Problem) bool {
 // in file order. The policy is nil if any of them is an error.
 func Parse(data []byte, kind Kind) (*Policy, []Problem) {
 	p := &parser{kind: kind}
-	pol := p.document(data)
+	var pol *Policy
+	if root := p.document(data); root != nil {
+		pol = p.policy(root)
+	}
+	return checked(p, pol)
+}
+
+// checked returns v and p's problems in file order. v is nil if any of them is
+// an error.
+func checked[T any](p *parser, v *T) (*T, []Problem) {
 	slices.SortStableFunc(p.problems, func(a, b Problem) int {
 		if a.Line != b.Line {
 			return a.Line - b.Line
@@ -53,7 +62,7 @@ func Parse(data []byte, kind Kind) (*Policy, []Problem) {
 	if HasErrors(p.problems) {
 		return nil, p.problems
 	}
-	return pol, p.problems
+	return v, p.problems
 }
 
 type parser struct {
@@ -77,7 +86,8 @@ func (p *parser) add(n *yaml.Node, warning bool, format string, args ...any) {
 	p.problems = append(p.problems, pr)
 }
 
-func (p *parser) document(data []byte) *Policy {
+// document returns the file's top node, or nil after reporting a problem.
+func (p *parser) document(data []byte) *yaml.Node {
 	if len(data) > MaxFileSize {
 		p.errorf(nil, "file is larger than %d KiB", MaxFileSize>>10)
 		return nil
@@ -100,7 +110,7 @@ func (p *parser) document(data []byte) *Policy {
 		p.errorf(nil, "file is empty; it needs at least version: 1")
 		return nil
 	}
-	return p.policy(doc.Content[0])
+	return doc.Content[0]
 }
 
 func (p *parser) policy(root *yaml.Node) *Policy {
@@ -111,24 +121,20 @@ func (p *parser) policy(root *yaml.Node) *Policy {
 		return pol
 	}
 
-	if n := fields["version"]; n == nil {
-		p.errorf(root, "version is missing; add version: 1")
-	} else if n.Kind != yaml.ScalarNode || n.Tag != "!!int" || n.Value != "1" {
-		p.errorf(n, "version must be 1")
-	} else {
+	if p.version(root, fields["version"]) {
 		pol.Version = 1
 	}
 
 	switch n := fields["match"]; {
 	case n == nil && p.kind == Central:
 		p.errorf(root, "match is missing; a central policy must say which jobs it covers")
-	case n != nil && p.kind == Local:
+	case n != nil && p.kind != Central:
 		p.errorf(n, "match is only allowed in a central policy")
 	case n != nil:
 		pol.Match = p.match(n)
 	}
 
-	if n := fields["mode"]; n == nil && p.kind == Central {
+	if n := fields["mode"]; n == nil && p.kind != Local {
 		p.warnf(root, "mode is missing, so this policy uses enforce")
 	} else if n != nil {
 		if s, ok := p.enum(n, "mode", string(ModeMonitor), string(ModeEnforce)); ok {
@@ -171,6 +177,17 @@ func (p *parser) policy(root *yaml.Node) *Policy {
 		}
 	}
 	return pol
+}
+
+func (p *parser) version(root, n *yaml.Node) bool {
+	if n == nil {
+		p.errorf(root, "version is missing; add version: 1")
+	} else if n.Kind != yaml.ScalarNode || n.Tag != "!!int" || n.Value != "1" {
+		p.errorf(n, "version must be 1")
+	} else {
+		return true
+	}
+	return false
 }
 
 var eventName = regexp.MustCompile(`^[a-z][a-z_]*$`)
@@ -258,6 +275,9 @@ func (p *parser) dns(n *yaml.Node, httpsHosts []string) *[]string {
 		}
 		if slices.Index(hosts, h) < i {
 			p.warnf(items[i], "%s is listed twice", h)
+		}
+		if slices.Contains(limitedHosts, h) && !coversAny(httpsHosts, h) {
+			p.warnf(items[i], "%s can always be read, and this line adds nothing; to allow more requests, list it under https", h)
 		}
 		for _, hh := range httpsHosts {
 			if hostCovers(hh, h) {

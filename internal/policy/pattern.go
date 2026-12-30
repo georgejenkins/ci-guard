@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -114,6 +115,45 @@ func PathMatches(pattern, path string) bool {
 	}
 	return pattern == path
 }
+
+// pathCovers reports whether every path that pattern b matches is matched by a.
+func pathCovers(a, b string) bool {
+	if a == b {
+		return true
+	}
+	prefix, ok := strings.CutSuffix(a, "*")
+	return ok && strings.HasPrefix(strings.TrimSuffix(b, "*"), prefix)
+}
+
+// CleanPath decodes the path of a request once, as rules are written. It
+// refuses paths that a server could read in another way than this package does.
+func CleanPath(escaped string) (string, error) {
+	path, err := url.PathUnescape(escaped)
+	switch {
+	case err != nil:
+		return "", errors.New("the path isn't valid")
+	case !strings.HasPrefix(path, "/"):
+		return "", errors.New("the path doesn't start with /")
+	case strings.Contains(path, `\`):
+		return "", errors.New(`the path contains \`)
+	case escapeSequence.MatchString(path):
+		return "", errors.New("the path is encoded twice")
+	}
+	for _, r := range path {
+		if r < ' ' || r == 0x7f {
+			return "", errors.New("the path contains control characters")
+		}
+	}
+	for _, seg := range strings.Split(path, "/") {
+		// Some servers ignore what follows a semicolon.
+		if name, _, _ := strings.Cut(seg, ";"); name == "." || name == ".." {
+			return "", errors.New("the path contains . or .. segments")
+		}
+	}
+	return path, nil
+}
+
+var escapeSequence = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 
 var workflowRef = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+/\.github/workflows/[^@*/]+\.ya?ml@(.+)$`)
 
