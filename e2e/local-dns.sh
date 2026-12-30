@@ -23,9 +23,12 @@ def answer(query, client):
     listen.sendto(reply, client)
 while True: threading.Thread(target=answer, args=listen.recvfrom(4096), daemon=True).start()
 P
-sudo install -m 644 /dev/stdin /etc/resolv.conf <<< "nameserver 127.0.0.100
+list="nameserver 127.0.0.100
 nameserver 127.0.0.53
 $(grep -v '^#' /run/systemd/resolve/resolv.conf)"
+sudo rm /etc/resolv.conf # a link
+sudo tee /etc/resolv.conf <<< "$list" > /dev/null
+sudo chmod 644 /etc/resolv.conf
 sleep 1
 cat "$RUNNER_TEMP/local-dns.log" /etc/resolv.conf
 getent ahostsv4 api.github.com | tee "$RUNNER_TEMP/api"
