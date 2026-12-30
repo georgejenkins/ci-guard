@@ -75,7 +75,7 @@ func (p *Protection) policies() ([]tracingPolicy, error) {
 	}
 	values := map[string]string{
 		"MODE": "monitor", "RUNNER": p.Runner, "RUNNER_ROOT": p.RunnerRoot,
-		"RUNNER_PIDS": numbers(p.RunnerPIDs), "GUARD_PIDS": numbers(p.Guard),
+		"RUNNER_PIDS": numbers(p.RunnerPIDs, "%d"), "RUNNER_IDS": numbers(p.RunnerPIDs, `"%d"`), "GUARD_IDS": numbers(p.Guard, `"%d"`),
 	}
 	mode := tetragon.TracingPolicyMode_TP_MODE_MONITOR
 	if p.Secrets {
@@ -108,10 +108,10 @@ func read(name, file string, mode tetragon.TracingPolicyMode, values map[string]
 	return tracingPolicy{name, text, mode}, err
 }
 
-func numbers(list []int) string {
+func numbers(list []int, format string) string {
 	var out []string
 	for _, n := range list {
-		out = append(out, strconv.Itoa(n))
+		out = append(out, fmt.Sprintf(format, n))
 	}
 	return strings.Join(out, ", ")
 }

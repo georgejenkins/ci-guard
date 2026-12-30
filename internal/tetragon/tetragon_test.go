@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -181,12 +182,12 @@ type spec struct {
 		Kprobes []struct {
 			Call      string
 			Selectors []struct {
-				MatchPIDs []struct{ Values []int } `yaml:"matchPIDs"`
+				MatchPIDs []struct{ Values []int }
 				MatchArgs []struct {
 					Operator string
 					Values   []string
-				} `yaml:"matchArgs"`
-				MatchActions []struct{ Action string } `yaml:"matchActions"`
+				}
+				MatchActions []struct{ Action string }
 			}
 		}
 	}
@@ -194,7 +195,16 @@ type spec struct {
 
 func parse(t *testing.T, p tracingPolicy) (doc spec) {
 	t.Helper()
-	if err := yaml.Unmarshal([]byte(p.yaml), &doc); err != nil {
+	// Tetragon goes through JSON too, which doesn't take a number for a string.
+	var raw any
+	if err := yaml.Unmarshal([]byte(p.yaml), &raw); err != nil {
+		t.Fatalf("%s: %v", p.name, err)
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatalf("%s: %v", p.name, err)
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("%s: %v", p.name, err)
 	}
 	if doc.Metadata.Name != p.name || len(doc.Spec.Kprobes) == 0 {
@@ -246,7 +256,7 @@ func TestPolicies(t *testing.T) {
 	if blocks != 6 {
 		t.Errorf("%d hooks can block and report", blocks)
 	}
-	if !strings.Contains(list[0].yaml, `"/home/runner/actions runner/.credentials"`) || !strings.Contains(list[0].yaml, "values: [40, 50, 10, 11, 60]") {
+	if !strings.Contains(list[0].yaml, `"/home/runner/actions runner/.credentials"`) || !strings.Contains(list[0].yaml, `values: ["40", "50", "10", "11", "60"]`) {
 		t.Errorf("the runner's path or the processes are missing:\n%s", list[0].yaml)
 	}
 
