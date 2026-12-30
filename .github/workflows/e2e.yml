@@ -210,10 +210,10 @@ jobs:
           sed -e "s|\$REPOSITORY_ID|$REPOSITORY_ID|; s|\$WORKFLOW_REF|$WORKFLOW_REF|; s|\$DOCKER|restricted|" \
             e2e/enforce/policy.yml | tee "$RUNNER_TEMP/policies/enforce.yml"
           chmod -R a+rwX "$RUNNER_TEMP"
-          docker run --rm --privileged --pid host alpine:3 nsenter -t 1 -m -u -i -n -- \
-            systemd-run --unit=policy-server --uid=runner --service-type=oneshot --remain-after-exit \
+          in_vm() { docker run --rm --privileged --pid host alpine:3 nsenter -t 1 -m -u -i -n -- "$@"; }
+          in_vm systemd-run --unit=policy-server --uid=runner --service-type=oneshot --remain-after-exit \
             --working-directory="$VM_WORKSPACE" --setenv=RUNNER_TEMP="$VM_TEMP" --setenv=OWNER_ID="$OWNER_ID" \
-            bash e2e/server.sh policies
+            bash e2e/server.sh policies || { in_vm journalctl --no-pager -u policy-server; exit 1; }
       - name: Set up
         id: start
         run: |

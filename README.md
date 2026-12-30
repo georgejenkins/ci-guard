@@ -94,6 +94,19 @@ Programs with their own certificate list, such as Java's, don't trust the proxy,
 
 `methods: [GET]` doesn't include `HEAD`, which `docker pull` and others use.
 
+A registry usually serves an image's layers from other hosts, which the policy has to list too. Docker Hub picks one by where the runner is, and a `# syntax=` line in a Dockerfile needs it as well:
+
+```yaml
+dns:
+  - registry-1.docker.io
+  - auth.docker.io
+  - production.cloudfront.docker.com
+  - production.cloudflare.docker.com
+  - docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
+```
+
+The job summary lists the names that were blocked.
+
 ### Containers
 
 A central policy with `privileges: { docker: restricted }` lets a job run containers, including `docker compose`, service containers and jobs with `container:`. They get the same names, hosts and paths as steps. They can also reach each other and the VM.
