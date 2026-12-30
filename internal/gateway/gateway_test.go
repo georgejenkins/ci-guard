@@ -568,6 +568,18 @@ func TestContainers(t *testing.T) {
 		t.Errorf("VM to container: %s", got)
 	}
 
+	// A DNS server on this VM is no way around the resolver.
+	server, err := net.ListenPacket("udp", "10.20.0.1:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	c.do(t, "dial udp 10.20.0.1:53 %s", secret)
+	server.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if n, _, _ := server.ReadFrom(make([]byte, 100)); n > 0 {
+		t.Error("a query reached the VM's own DNS server")
+	}
+
 	// A container can't stand in for a server that the gateway asks.
 	marked := net.Dialer{Timeout: time.Second, Control: netfilter.SetMark}
 	if conn, err := marked.Dial("tcp", "10.20.0.2:80"); err == nil {

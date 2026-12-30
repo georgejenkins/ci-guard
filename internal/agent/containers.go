@@ -247,7 +247,10 @@ func trustRegistries(ctx context.Context, p *policy.Effective, canRestart bool) 
 }
 
 // share is a file or folder of the VM that a running container gets.
-type share struct{ source, target string }
+type share struct {
+	source, target string
+	replace        bool // there is a mount already
+}
 
 // shareWith replaces Docker's own socket in containers that the runner started
 // with it, as it does for a job's container. It also gives them what the steps
@@ -257,12 +260,12 @@ func shareWith(list []runningContainer, builds bool) error {
 		if len(c.sockets) == 0 {
 			continue
 		}
-		shares := []share{{certificatesDir, docker.CertificatesDir}, {Socket, Socket}}
+		shares := []share{{source: certificatesDir, target: docker.CertificatesDir}, {source: Socket, target: Socket}}
 		if builds {
-			shares = append(shares, share{builderSocket, builderSocket}, share{builderConfig, builderConfig})
+			shares = append(shares, share{source: builderSocket, target: builderSocket}, share{source: builderConfig, target: builderConfig})
 		}
 		for _, s := range c.sockets {
-			shares = append(shares, share{dockerSocket, s})
+			shares = append(shares, share{source: dockerSocket, target: s, replace: true})
 		}
 		if err := mountInto(c.pid, shares); err != nil {
 			return fmt.Errorf("replacing Docker's socket in the container %s: %w", c.name, err)
@@ -297,6 +300,12 @@ func mountInto(pid int, shares []share) error {
 				return err
 			}
 			for i, s := range shares {
+				// Nothing can be mounted on a file that is deleted by now.
+				if s.replace {
+					if err := unix.Unmount(s.target, unix.MNT_DETACH); err != nil {
+						return fmt.Errorf("removing %s: %w", s.target, err)
+					}
+				}
 				if err := makeTarget(trees[i], s.target); err != nil {
 					return err
 				}

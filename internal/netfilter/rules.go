@@ -95,13 +95,16 @@ func (r *Rules) write(b *batch) {
 	// Packets on the loopback interface have already been through the output
 	// chain.
 	b.rule("nat-prerouting", from("lo"), verdict(expr.VerdictReturn))
+	// These come before all others, which let some connections through.
 	for _, c := range r.sources() {
-		chain, source := c.chain, c.match
-		b.rule(chain, source, protocol(unix.IPPROTO_UDP), port(53), redirect(r.DNS))
-		b.rule(chain, source, protocol(unix.IPPROTO_TCP), port(53), redirect(r.DNS))
+		b.rule(c.chain, c.match, protocol(unix.IPPROTO_UDP), port(53), redirect(r.DNS))
+		b.rule(c.chain, c.match, protocol(unix.IPPROTO_TCP), port(53), redirect(r.DNS))
+	}
+	for _, c := range r.sources() {
 		if r.Proxy == 0 {
-			continue
+			break
 		}
+		chain, source := c.chain, c.match
 		// Programs may talk to services on this VM.
 		b.rule(chain, toLocal(), verdict(expr.VerdictReturn))
 		if r.Enforce && chain == "nat-output" {

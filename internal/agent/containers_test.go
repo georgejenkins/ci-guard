@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/georgejenkins/musical-spork/internal/policy"
 )
@@ -24,19 +25,28 @@ func TestMountInto(t *testing.T) {
 		}
 	}
 	// This stands for a container. It has mounts of its own.
-	cmd := exec.Command("sleep", "60")
+	cmd := exec.Command("sh", "-c", `echo real > "$0/socket"; : > "$0/mounted"; mount --bind "$0/socket" "$0/mounted" && rm "$0/socket" && exec sleep 60`, dir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS, Unshareflags: syscall.CLONE_NEWNS}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer cmd.Wait()
 	defer cmd.Process.Kill()
-	err := mountInto(cmd.Process.Pid, []share{{path("new"), path("old")}, {path("folder"), path("a/folder")}, {path("new"), path("a/b/file")}})
+	for i := 0; i < 100; i++ {
+		if name, _ := os.ReadFile("/proc/" + strconv.Itoa(cmd.Process.Pid) + "/comm"); string(name) == "sleep\n" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	err := mountInto(cmd.Process.Pid, []share{
+		{source: path("new"), target: path("old")}, {source: path("folder"), target: path("a/folder")}, {source: path("new"), target: path("a/b/file")},
+		{source: path("new"), target: path("mounted"), replace: true},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	inside := "/proc/" + strconv.Itoa(cmd.Process.Pid) + "/root"
-	for name, want := range map[string]string{"old": "new", "a/folder/x": "x", "a/b/file": "new"} {
+	for name, want := range map[string]string{"old": "new", "a/folder/x": "x", "a/b/file": "new", "mounted": "new"} {
 		if data, err := os.ReadFile(inside + path(name)); string(data) != want {
 			t.Errorf("%s inside: %q, %v", name, data, err)
 		}
@@ -45,7 +55,7 @@ func TestMountInto(t *testing.T) {
 	if data, _ := os.ReadFile(path("old")); string(data) != "old" {
 		t.Errorf("old: %q", data)
 	}
-	if err := mountInto(cmd.Process.Pid, []share{{path("missing"), path("old")}}); err == nil {
+	if err := mountInto(cmd.Process.Pid, []share{{source: path("missing"), target: path("old")}}); err == nil {
 		t.Error("a missing source is no error")
 	}
 }
