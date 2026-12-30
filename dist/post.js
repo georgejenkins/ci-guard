@@ -7,9 +7,9 @@ async function post() {
         return;
     }
     try {
-        const report = JSON.parse(await (0, lib_ts_1.get)('/report'));
-        await (0, lib_ts_1.writeSummary)(await (0, lib_ts_1.get)('/summary'));
-        (0, lib_ts_1.info)(`Recorded ${report.connections.length} connections and ${report.alerts.length} alerts. See the job summary.`);
+        const report = JSON.parse(await (0, lib_ts_1.read)('/report'));
+        await (0, lib_ts_1.writeSummary)(await (0, lib_ts_1.read)('/summary'));
+        (0, lib_ts_1.info)(`Connections: ${report.connections.length}. Alerts: ${report.alerts.length}. See the job summary.`);
         for (const line of (0, lib_ts_1.alertWarnings)(report))
             (0, lib_ts_1.warning)(line);
         if (report.gaps.length > 0)

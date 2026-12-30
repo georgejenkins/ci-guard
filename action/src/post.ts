@@ -1,4 +1,4 @@
-import { alertWarnings, errorMessage, get, getState, info, warning, writeSummary, type Report } from './lib.ts'
+import { alertWarnings, errorMessage, getState, info, read, warning, writeSummary, type Report } from './lib.ts'
 
 async function post(): Promise<void> {
   if (getState('started') !== 'true') {
@@ -6,9 +6,9 @@ async function post(): Promise<void> {
     return
   }
   try {
-    const report = JSON.parse(await get('/report')) as Report
-    await writeSummary(await get('/summary'))
-    info(`Recorded ${report.connections.length} connections and ${report.alerts.length} alerts. See the job summary.`)
+    const report = JSON.parse(await read('/report')) as Report
+    await writeSummary(await read('/summary'))
+    info(`Connections: ${report.connections.length}. Alerts: ${report.alerts.length}. See the job summary.`)
     for (const line of alertWarnings(report)) warning(line)
     if (report.gaps.length > 0) warning(`The report is incomplete: ${report.gaps.join(' ')}`)
   } catch (e) {

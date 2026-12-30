@@ -44,8 +44,10 @@ func Start(ctx context.Context, dir, runDir string, log io.Writer) (*Tetragon, e
 		"--server-address", "unix://"+socket,
 		"--config-dir", empty,
 		"--tracing-policy-dir", empty,
-		"--enable-ancestors", "base,kprobe",
+		"--enable-ancestors", "base", "--enable-ancestors", "kprobe",
+		"--rb-size-total", "16M", // the default loses events in busy builds
 		"--metrics-server", metricsAddress,
+		"--health-server-address", "", // would listen on every interface
 		"--export-filename", "", // no events on disk
 	)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
@@ -144,7 +146,7 @@ func (t *Tetragon) CheckPolicies(ctx context.Context) error {
 			err = errors.Join(err, fmt.Errorf("policy %s is %s: %s", p.GetName(), p.GetState(), p.GetError()))
 		}
 	}
-	for _, name := range []string{connectionsPolicy, secretsPolicy, dockerPolicy} {
+	for _, name := range []string{connectionsPolicy, secretsPolicy, attributionPolicy} {
 		if !enabled[name] {
 			err = errors.Join(err, fmt.Errorf("policy %s is not enabled", name))
 		}

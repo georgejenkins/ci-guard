@@ -34,7 +34,7 @@ func newJob(t *testing.T) *Monitor {
 		line(10*(i+1), "StepsRunner", "Processing step: DisplayName='"+name+"'")
 		line(10*(i+1), "ProcessInvokerWrapper", fmt.Sprintf("Process started with process id %d, waiting for process exit.", 100*(i+1)))
 	}
-	return New(l, sec(5))
+	return New(l, sec(5), []int{50})
 }
 
 func proc(pid int, binary string, start float64) Process {
@@ -66,10 +66,10 @@ func TestOrigin(t *testing.T) {
 	m.AddContainer(Container{ID: appID, Name: "app", Image: "app", Created: sec(12), Started: sec(18)})
 	// Step 1 ran "docker run" from second 11 to 40, so it overlaps step 2.
 	m.DockerClient(sec(11), Chain{proc(101, "/usr/bin/docker", 11), proc(100, "/usr/bin/bash", 10), worker, systemd})
-	m.Exit(sec(40), "101")
+	m.Exit(sec(40), 101, "101")
 	// Step 3 ran "docker exec" at second 33.
 	m.DockerClient(sec(33), Chain{proc(301, "/usr/bin/docker", 33), proc(300, "/usr/bin/bash", 30), worker, systemd})
-	m.Exit(sec(36), "301")
+	m.Exit(sec(36), 301, "301")
 
 	tests := []struct {
 		name   string
@@ -120,6 +120,60 @@ func TestOrigin(t *testing.T) {
 				t.Errorf("got %s %v %s %q, want %s %v %s %q", o.Source, o.Steps, o.Method, image, tt.source, tt.steps, tt.method, tt.image)
 			}
 		})
+	}
+}
+
+// A process whose parent exits is given PID 1 as its parent, and reports only
+// that once it runs a program.
+func TestDetachedProcesses(t *testing.T) {
+	m := newJob(t)
+	bash := proc(100, "/usr/bin/bash", 10)
+	clone := func(pid int, start float64) Process {
+		p := proc(pid, "/usr/bin/bash", start)
+		p.ExecID += "-clone"
+		return p
+	}
+	// Step 1 runs bash, which forks 110 and exits. 110 then runs curl.
+	m.Exec(sec(10), Chain{clone(100, 10), worker, systemd})
+	m.Exec(sec(12), Chain{clone(110, 11), bash, worker, systemd})
+	m.Exit(sec(11.5), 100, "100")
+	curl := proc(110, "/usr/bin/curl", 12)
+	// curl forks 111 and exits, and 111 runs a program after that.
+	m.Exec(sec(14), Chain{clone(111, 13), curl, systemd})
+	m.Exit(sec(13.5), 110, "110")
+	// A VM service forks 112, which runs a program too.
+	m.Exec(sec(14), Chain{clone(112, 13), systemd})
+	fake := proc(110, "/tmp/Runner.Worker", 12)
+
+	for _, tt := range []struct {
+		name  string
+		time  float64
+		chain Chain
+		steps []int
+	}{
+		{"detached", 22, Chain{curl, systemd}, []int{1}},
+		{"detached twice", 22, Chain{proc(111, "/usr/bin/nc", 14), systemd}, []int{1}},
+		{"child of a detached process", 22, Chain{proc(120, "/usr/bin/nc", 21), proc(111, "/usr/bin/nc", 14), systemd}, []int{1}},
+		{"detached and named like the runner", 22, Chain{fake, systemd}, []int{1}},
+		{"VM service", 22, Chain{proc(112, "/usr/bin/nc", 14), systemd}, nil},
+		{"process ID reused by a VM service", 32, Chain{proc(110, "/usr/bin/nc", 30), systemd}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			o := m.origin(sec(tt.time), m.repair(tt.chain))
+			want, method := SourceSystem, Method("")
+			if tt.steps != nil {
+				want, method = SourceStep, MethodProcess
+			}
+			if o.Source != want || !slices.Equal(o.Steps, tt.steps) || o.Method != method {
+				t.Errorf("got %s %v %s, want %s %v %s", o.Source, o.Steps, o.Method, want, tt.steps, method)
+			}
+		})
+	}
+
+	// A new process with the same ID replaces the old one.
+	m.Exec(sec(31), Chain{clone(110, 30.5), systemd})
+	if o := m.origin(sec(32), m.repair(Chain{proc(110, "/usr/bin/nc", 31), systemd})); o.Source != SourceSystem {
+		t.Errorf("reused process ID: got %s %v", o.Source, o.Steps)
 	}
 }
 
@@ -190,7 +244,7 @@ func TestLimitsAreReported(t *testing.T) {
 }
 
 func TestMissingRunnerLogIsReported(t *testing.T) {
-	r := New(runnerlog.New(), sec(0)).Report(sec(1))
+	r := New(runnerlog.New(), sec(0), nil).Report(sec(1))
 	if len(r.Gaps) != 1 || !strings.Contains(r.Gaps[0], "runner's log") {
 		t.Errorf("gaps %v", r.Gaps)
 	}
@@ -203,7 +257,7 @@ func TestMarkdownIsEscaped(t *testing.T) {
 	l := runnerlog.New()
 	l.Line("[2026-01-02 10:00:10Z INFO StepsRunner] Processing step: DisplayName='"+strings.ReplaceAll(evil, "\n", " ")+"'", time.Time{})
 	l.Line("[2026-01-02 10:00:10Z INFO ProcessInvokerWrapper] Process started with process id 100, waiting for process exit.", time.Time{})
-	m := New(l, sec(0))
+	m := New(l, sec(0), []int{50})
 	p := proc(100, "/tmp/"+evil, 10)
 	p.Args = evil
 	m.Connect(sec(11), Chain{p, worker}, evil, dest("198.51.100.1:443"))

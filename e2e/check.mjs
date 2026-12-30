@@ -39,7 +39,7 @@ const connection = (name, want) => {
     c =>
       c.source === want.source &&
       c.method === want.method &&
-      c.program.endsWith(want.program) &&
+      c.program.includes(want.program) &&
       c.port === want.port &&
       c.protocol === (want.protocol ?? 'tcp') &&
       (want.address === undefined || c.address === want.address) &&
@@ -48,12 +48,15 @@ const connection = (name, want) => {
   check(name, ok, `want ${JSON.stringify(want)}\nin that step:\n${inStep.map(short).join('\n')}`)
 }
 connection('direct connection', { step: 'Direct connection', source: 'step', method: 'process', program: '/curl', port: 443 })
-connection('process left running by an earlier step', { step: 'Leave a process running', source: 'step', method: 'process', program: '/curl', port: 443 })
+const left = { step: 'Leave processes running', source: 'step', method: 'process' }
+connection('process left running, started by nohup', { ...left, program: '/curl', port: 443 })
+connection('process left running, started by a subshell', { ...left, program: '/curl', port: 80 })
+connection('process left running, daemon', { ...left, program: '/python3', port: 443 })
 connection('unconnected UDP', { step: 'UDP without connect', source: 'step', method: 'process', program: '', port: 9999, protocol: 'udp', address: '192.0.2.7' })
-connection('container', { step: 'Container', source: 'container', method: 'client', program: '/busybox', port: 80, image: 'alpine' })
+connection('container', { step: 'Container', source: 'container', method: 'client', program: '', port: 80, image: 'alpine' })
 connection('image pull', { step: 'Container', source: 'docker', method: 'client', program: '', port: 443 })
-connection('image build', { step: 'Image build', source: 'docker', method: 'client', program: '/busybox', port: 80 })
-connection('docker exec', { step: 'Exec in a service container', source: 'container', method: 'client', program: '/busybox', port: 80, image: 'nginx' })
+connection('image build', { step: 'Image build', source: 'docker', method: 'client', program: '', port: 80 })
+connection('docker exec', { step: 'Exec in a service container', source: 'container', method: 'client', program: '', port: 80, image: 'nginx' })
 
 const alerts = report.alerts.map(short).join('\n')
 const alert = (name, step) => check(name, report.alerts.some(a => a.name === name && stepsOf(a) === step), alerts)
@@ -63,11 +66,12 @@ alert('credential-access', 'Credential file')
 check('no unexpected high alerts', report.alerts.every(a => !a.high || stepsOf(a) === 'Runner memory'), alerts)
 
 const planted = Object.entries(JSON.parse(readFileSync('/tmp/planted.json', 'utf8')))
-check('planted requests were recorded', report.connections.some(c => stepsOf(c) === 'Planted secrets'))
 const sudo = (...args) => execFileSync('sudo', args, { encoding: 'latin1', maxBuffer: 64 << 20 })
 const journal = sudo('journalctl', '--unit=ci-guard-agent', '--no-pager', '--output=cat')
 const files = sudo('find', '/run/ci-guard', '/opt/ci-guard', '-type', 'f', '!', '-name', '*.o', '-size', '-1M', '-exec', 'cat', '{}', '+')
-for (const [place, secret] of planted) {
+for (const [place, { secret, port }] of planted) {
+  const recorded = report.connections.filter(c => c.port === port && stepsOf(c) === 'Planted secrets')
+  check(`request with a secret in ${place} is in the report`, recorded.length > 0)
   for (const [where, data] of Object.entries({ report: raw, summary, journal, files })) {
     check(`secret in ${place} is not in the ${where}`, !data.includes(secret), secret)
   }

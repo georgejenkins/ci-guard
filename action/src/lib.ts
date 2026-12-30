@@ -5,6 +5,7 @@ import * as http from 'node:http'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { gunzipSync } from 'node:zlib'
+import { dockerSocket, getFromHost, installOnHost } from './docker.ts'
 
 export const agentSocket = '/run/ci-guard/agent.sock'
 
@@ -57,7 +58,12 @@ export function getState(name: string): string {
   return process.env[`STATE_${name}`] ?? ''
 }
 
-/** Reads one resource from the agent. */
+/** Reads one resource from the agent, wherever this job runs. */
+export async function read(resource: string): Promise<string> {
+  return (await inContainer()) ? getFromHost(resource) : get(resource)
+}
+
+/** Reads one resource from the agent's socket. */
 export function get(resource: string, socketPath = agentSocket, timeout = 30_000): Promise<string> {
   return new Promise((resolve, reject) => {
     const req = http.get({ socketPath, path: resource, timeout }, res => {
@@ -79,11 +85,18 @@ export function get(resource: string, socketPath = agentSocket, timeout = 30_000
 export async function unsupported(platform: string, arch: string, root = '/'): Promise<string | undefined> {
   if (platform !== 'linux') return 'only Linux runners are supported'
   if (arch !== 'x64') return `${arch} runners aren't supported yet`
-  if (await exists(path.join(root, '.dockerenv'))) return "jobs that use container: aren't supported yet"
+  if (await inContainer(root)) {
+    if (await exists(path.join(root, dockerSocket))) return undefined
+    return "this container can't reach the VM's Docker socket"
+  }
   if (!(await exists(path.join(root, 'run/systemd/system')))) {
     return "runners without systemd, such as ubuntu-slim, aren't supported"
   }
   return undefined
+}
+
+export function inContainer(root = '/'): Promise<boolean> {
+  return exists(path.join(root, '.dockerenv'))
 }
 
 async function exists(file: string): Promise<boolean> {
@@ -104,21 +117,24 @@ export async function unpackAgent(dist: string, dir: string): Promise<string> {
   return file
 }
 
-/** Installs and starts the agent, which needs the runner's passwordless sudo. */
+/** Installs and starts the agent, with the runner's passwordless sudo or Docker. */
 export async function install(dist: string): Promise<Health> {
   const dir = await fs.mkdtemp(path.join(process.env['RUNNER_TEMP'] || os.tmpdir(), 'ci-guard-'))
   try {
     const agent = await unpackAgent(dist, dir)
-    const out = await new Promise<string>((resolve, reject) => {
-      execFile('sudo', ['-n', agent, 'install'], { timeout: 150_000 }, (err, stdout, stderr) => {
-        if (err) reject(new Error(stderr.trim() || err.message))
-        else resolve(stdout)
-      })
-    })
-    return JSON.parse(out) as Health
+    return JSON.parse(await ((await inContainer()) ? installOnHost(agent) : installWithSudo(agent))) as Health
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }
+}
+
+function installWithSudo(agent: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile('sudo', ['-n', agent, 'install'], { timeout: 180_000 }, (err, stdout, stderr) => {
+      if (err) reject(new Error(stderr.trim() || err.message))
+      else resolve(stdout)
+    })
+  })
 }
 
 /** Adds to this job's summary page. */

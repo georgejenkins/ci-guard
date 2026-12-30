@@ -38,7 +38,8 @@ func (h *Handler) Handle(res *tetragon.GetEventsResponse) {
 	}
 	switch ev := res.GetEvent().(type) {
 	case *tetragon.GetEventsResponse_ProcessExit:
-		h.Monitor.Exit(t, ev.ProcessExit.GetProcess().GetExecId())
+		p := ev.ProcessExit.GetProcess()
+		h.Monitor.Exit(t, int(p.GetPid().GetValue()), p.GetExecId())
 	case *tetragon.GetEventsResponse_ProcessKprobe:
 		h.kprobe(t, ev.ProcessKprobe)
 	}
@@ -54,6 +55,12 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 		return
 	}
 	chain := newChain(k)
+	if k.GetFunctionName() == "security_bprm_creds_for_exec" {
+		h.Monitor.Exec(t, chain)
+		return
+	}
+	// Redact before anything is kept.
+	chain[0].Args = redact.Args(chain[0].Binary, k.GetProcess().GetArguments())
 
 	switch k.GetFunctionName() {
 	case "tcp_connect":
@@ -104,7 +111,7 @@ func (h *Handler) connect(t time.Time, chain monitor.Chain, protocol, address st
 	h.Monitor.Connect(t, chain, protocol, netip.AddrPortFrom(addr, uint16(port)))
 }
 
-// newChain lists a process and its ancestors, nearest first.
+// newChain lists a process and its ancestors, nearest first, without arguments.
 func newChain(k *tetragon.ProcessKprobe) monitor.Chain {
 	procs := []*tetragon.Process{k.GetProcess()}
 	if p := k.GetParent(); p != nil {
@@ -112,19 +119,14 @@ func newChain(k *tetragon.ProcessKprobe) monitor.Chain {
 	}
 	procs = append(procs, k.GetAncestors()...)
 	chain := make(monitor.Chain, 0, len(procs))
-	for i, p := range procs {
-		c := monitor.Process{
+	for _, p := range procs {
+		chain = append(chain, monitor.Process{
 			ExecID:    p.GetExecId(),
 			PID:       int(p.GetPid().GetValue()),
 			Binary:    p.GetBinary(),
 			Start:     p.GetStartTime().AsTime(),
 			Container: p.GetDocker(),
-		}
-		if i == 0 {
-			// Redact before anything is kept.
-			c.Args = redact.Args(p.GetBinary(), p.GetArguments())
-		}
-		chain = append(chain, c)
+		})
 	}
 	return chain
 }

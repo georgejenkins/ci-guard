@@ -75,7 +75,7 @@ func Run(ctx context.Context, log io.Writer) error {
 	defer workerLog.Close()
 	steps := runnerlog.New()
 
-	startCtx, stopStart := context.WithTimeout(ctx, 60*time.Second)
+	startCtx, stopStart := context.WithTimeout(ctx, 2*time.Minute)
 	defer stopStart()
 	tg, err := tetragon.Start(startCtx, filepath.Join(Dir, "tetragon"), RunDir, log)
 	if err != nil {
@@ -92,7 +92,7 @@ func Run(ctx context.Context, log io.Writer) error {
 		return err
 	}
 	a.started = time.Now()
-	a.monitor = monitor.New(steps, a.started)
+	a.monitor = monitor.New(steps, a.started, r.pids)
 
 	h := &tetragon.Handler{
 		Monitor: a.monitor,

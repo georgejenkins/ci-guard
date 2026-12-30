@@ -14,7 +14,7 @@ var policyFiles embed.FS
 const (
 	connectionsPolicy = "ci-guard-connections"
 	secretsPolicy     = "ci-guard-protect-secrets"
-	dockerPolicy      = "ci-guard-docker-clients"
+	attributionPolicy = "ci-guard-attribution"
 )
 
 // policies returns the tracing policies to load, by name.
@@ -27,7 +27,7 @@ func policies(runnerRoot string) (map[string]string, error) {
 	for name, file := range map[string]string{
 		connectionsPolicy: "connections",
 		secretsPolicy:     "protect-secrets",
-		dockerPolicy:      "docker-clients",
+		attributionPolicy: "attribution",
 	} {
 		data, err := policyFiles.ReadFile("policies/" + file + ".yaml")
 		if err != nil {

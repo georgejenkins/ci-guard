@@ -1,4 +1,4 @@
-import { errorMessage, get, getState, info, warning, type Health } from './lib.ts'
+import { errorMessage, getState, info, read, warning, type Health } from './lib.ts'
 
 async function main(): Promise<void> {
   if (getState('started') !== 'true') {
@@ -6,7 +6,7 @@ async function main(): Promise<void> {
     return
   }
   try {
-    const health = JSON.parse(await get('/health')) as Health
+    const health = JSON.parse(await read('/health')) as Health
     info(`Monitoring since ${health.started}. The job summary will list connections and alerts.`)
   } catch (e) {
     warning(`The monitoring agent does not answer: ${errorMessage(e)}`)

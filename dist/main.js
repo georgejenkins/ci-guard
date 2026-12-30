@@ -7,7 +7,7 @@ async function main() {
         return;
     }
     try {
-        const health = JSON.parse(await (0, lib_ts_1.get)('/health'));
+        const health = JSON.parse(await (0, lib_ts_1.read)('/health'));
         (0, lib_ts_1.info)(`Monitoring since ${health.started}. The job summary will list connections and alerts.`);
     }
     catch (e) {

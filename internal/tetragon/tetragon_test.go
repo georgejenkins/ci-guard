@@ -60,7 +60,7 @@ func file(path string) *tetragon.KprobeArgument {
 
 // handle returns what the events add to the report, as short lines.
 func handle(events ...*tetragon.GetEventsResponse) (lines []string, canaries int) {
-	m := monitor.New(runnerlog.New(), time.Now())
+	m := monitor.New(runnerlog.New(), time.Now(), nil)
 	h := &Handler{Monitor: m, Self: []int{agentPID}, Runner: []int{workerPID}, Canary: func() { canaries++ }}
 	for _, e := range events {
 		h.Handle(e)
@@ -122,6 +122,24 @@ func TestCanary(t *testing.T) {
 	// Another process must not be able to fake it.
 	if _, n := handle(event("security_socket_create", process(100, "/x", ""), num(2), num(3), num(CanaryProtocol))); n != 0 {
 		t.Error("another process's event was taken for the test event")
+	}
+}
+
+func TestDetachedProcessKeepsItsStep(t *testing.T) {
+	log := runnerlog.New()
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, l := range []string{"StepsRunner] Processing step: DisplayName='Build'", "ProcessInvokerWrapper] Process started with process id 100, waiting for process exit."} {
+		log.Line(fmt.Sprintf("[%s INFO %s", now.Format("2006-01-02 15:04:05Z"), l), time.Time{})
+	}
+	m := monitor.New(log, now, []int{workerPID})
+	h := &Handler{Monitor: m, Runner: []int{workerPID}}
+	h.Handle(event("security_bprm_creds_for_exec", process(100, "/usr/bin/bash", "")))
+	connect := event("tcp_connect", process(100, "/usr/bin/curl", ""), sock("198.51.100.1", 443))
+	connect.GetProcessKprobe().Parent = process(1, "/usr/lib/systemd/systemd", "")
+	h.Handle(connect)
+	r := m.Report(time.Now())
+	if len(r.Connections) != 1 || r.Connections[0].Source != monitor.SourceStep || len(r.Alerts) != 0 {
+		t.Errorf("got %+v, alerts %+v", r.Connections, r.Alerts)
 	}
 }
 

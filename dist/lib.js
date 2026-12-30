@@ -40,8 +40,10 @@ exports.info = info;
 exports.errorMessage = errorMessage;
 exports.saveState = saveState;
 exports.getState = getState;
+exports.read = read;
 exports.get = get;
 exports.unsupported = unsupported;
+exports.inContainer = inContainer;
 exports.unpackAgent = unpackAgent;
 exports.install = install;
 exports.writeSummary = writeSummary;
@@ -53,6 +55,7 @@ const http = __importStar(require("node:http"));
 const os = __importStar(require("node:os"));
 const path = __importStar(require("node:path"));
 const node_zlib_1 = require("node:zlib");
+const docker_ts_1 = require("./docker.js");
 exports.agentSocket = '/run/ci-guard/agent.sock';
 /** Escapes text so that it can't end a workflow command or start another. */
 function escapeData(s) {
@@ -77,7 +80,11 @@ async function saveState(name, value) {
 function getState(name) {
     return process.env[`STATE_${name}`] ?? '';
 }
-/** Reads one resource from the agent. */
+/** Reads one resource from the agent, wherever this job runs. */
+async function read(resource) {
+    return (await inContainer()) ? (0, docker_ts_1.getFromHost)(resource) : get(resource);
+}
+/** Reads one resource from the agent's socket. */
 function get(resource, socketPath = exports.agentSocket, timeout = 30_000) {
     return new Promise((resolve, reject) => {
         const req = http.get({ socketPath, path: resource, timeout }, res => {
@@ -102,12 +109,18 @@ async function unsupported(platform, arch, root = '/') {
         return 'only Linux runners are supported';
     if (arch !== 'x64')
         return `${arch} runners aren't supported yet`;
-    if (await exists(path.join(root, '.dockerenv')))
-        return "jobs that use container: aren't supported yet";
+    if (await inContainer(root)) {
+        if (await exists(path.join(root, docker_ts_1.dockerSocket)))
+            return undefined;
+        return "this container can't reach the VM's Docker socket";
+    }
     if (!(await exists(path.join(root, 'run/systemd/system')))) {
         return "runners without systemd, such as ubuntu-slim, aren't supported";
     }
     return undefined;
+}
+function inContainer(root = '/') {
+    return exists(path.join(root, '.dockerenv'));
 }
 async function exists(file) {
     return fs.access(file).then(() => true, () => false);
@@ -123,24 +136,26 @@ async function unpackAgent(dist, dir) {
     await fs.writeFile(file, data, { mode: 0o755 });
     return file;
 }
-/** Installs and starts the agent, which needs the runner's passwordless sudo. */
+/** Installs and starts the agent, with the runner's passwordless sudo or Docker. */
 async function install(dist) {
     const dir = await fs.mkdtemp(path.join(process.env['RUNNER_TEMP'] || os.tmpdir(), 'ci-guard-'));
     try {
         const agent = await unpackAgent(dist, dir);
-        const out = await new Promise((resolve, reject) => {
-            (0, node_child_process_1.execFile)('sudo', ['-n', agent, 'install'], { timeout: 150_000 }, (err, stdout, stderr) => {
-                if (err)
-                    reject(new Error(stderr.trim() || err.message));
-                else
-                    resolve(stdout);
-            });
-        });
-        return JSON.parse(out);
+        return JSON.parse(await ((await inContainer()) ? (0, docker_ts_1.installOnHost)(agent) : installWithSudo(agent)));
     }
     finally {
         await fs.rm(dir, { recursive: true, force: true });
     }
+}
+function installWithSudo(agent) {
+    return new Promise((resolve, reject) => {
+        (0, node_child_process_1.execFile)('sudo', ['-n', agent, 'install'], { timeout: 180_000 }, (err, stdout, stderr) => {
+            if (err)
+                reject(new Error(stderr.trim() || err.message));
+            else
+                resolve(stdout);
+        });
+    });
 }
 /** Adds to this job's summary page. */
 async function writeSummary(markdown) {

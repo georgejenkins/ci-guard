@@ -3,6 +3,7 @@
 package monitor
 
 import (
+	"maps"
 	"net/netip"
 	"path"
 	"slices"
@@ -66,7 +67,22 @@ const (
 	maxAlerts      = 5000
 	maxClients     = 20000
 	maxContainers  = 5000
+	maxLineages    = 500000
 )
+
+// lineage is the step process that a process descends from, and the runner. It
+// is kept because a process whose parent exits is given a new one.
+type lineage struct {
+	tail     Chain
+	from, to time.Time // to is zero while the process runs
+}
+
+// clockSlack allows for small differences between Tetragon's timestamps.
+const clockSlack = time.Second
+
+func (l lineage) covers(start time.Time) bool {
+	return !start.Before(l.from.Add(-clockSlack)) && (l.to.IsZero() || !start.After(l.to.Add(clockSlack)))
+}
 
 type connectionKey struct {
 	execID   string
@@ -78,27 +94,34 @@ type alertKey struct{ execID, name, detail string }
 
 // Monitor holds a job's activity. It is safe for concurrent use.
 type Monitor struct {
-	log   *runnerlog.Log
-	start time.Time
+	log    *runnerlog.Log
+	start  time.Time
+	runner []int
 
 	mu          sync.Mutex
 	connections map[connectionKey]*Connection
 	alerts      map[alertKey]*Alert
 	containers  map[string]*Container
 	clients     map[string]*dockerClient // by exec ID
+	lineages    map[int]lineage          // by process ID
+	tails       map[string]Chain         // shared by lineages, by exec ID
 	dropped     int
 	gaps        []string
 }
 
-// New returns a Monitor whose coverage begins at start.
-func New(log *runnerlog.Log, start time.Time) *Monitor {
+// New returns a Monitor whose coverage begins at start. runner holds the
+// process IDs of the GitHub runner.
+func New(log *runnerlog.Log, start time.Time, runner []int) *Monitor {
 	return &Monitor{
 		log:         log,
 		start:       start,
+		runner:      runner,
 		connections: make(map[connectionKey]*Connection),
 		alerts:      make(map[alertKey]*Alert),
 		containers:  make(map[string]*Container),
 		clients:     make(map[string]*dockerClient),
+		lineages:    make(map[int]lineage),
+		tails:       make(map[string]Chain),
 	}
 }
 
@@ -118,7 +141,7 @@ func (m *Monitor) Connect(t time.Time, chain Chain, protocol string, dest netip.
 		m.dropped++
 		return
 	}
-	m.connections[key] = &Connection{First: t, Count: 1, Protocol: protocol, Dest: dest, Chain: chain}
+	m.connections[key] = &Connection{First: t, Count: 1, Protocol: protocol, Dest: dest, Chain: m.repair(chain)}
 }
 
 // Alert records an alert.
@@ -137,7 +160,7 @@ func (m *Monitor) Alert(t time.Time, chain Chain, name, detail string) {
 		m.dropped++
 		return
 	}
-	m.alerts[key] = &Alert{Time: t, Count: 1, Name: name, Detail: detail, Chain: chain}
+	m.alerts[key] = &Alert{Time: t, Count: 1, Name: name, Detail: detail, Chain: m.repair(chain)}
 }
 
 // DockerClient records that a process connected to the Docker daemon.
@@ -148,14 +171,58 @@ func (m *Monitor) DockerClient(t time.Time, chain Chain) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.clients[chain[0].ExecID] == nil && len(m.clients) < maxClients {
-		m.clients[chain[0].ExecID] = &dockerClient{chain: chain, from: t}
+		m.clients[chain[0].ExecID] = &dockerClient{chain: m.repair(chain), from: t}
 	}
 }
 
-// Exit records that a process ended.
-func (m *Monitor) Exit(t time.Time, execID string) {
+// Exec records that a process is about to run a program. chain describes it as
+// it was before.
+func (m *Monitor) Exec(t time.Time, chain Chain) {
+	if len(chain) == 0 {
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	pid := chain[0].PID
+	chain = m.repair(chain)
+	i := slices.IndexFunc(chain, m.isRunner)
+	if i < 1 {
+		delete(m.lineages, pid)
+		return
+	}
+	if len(m.lineages) >= maxLineages {
+		maps.DeleteFunc(m.lineages, func(_ int, l lineage) bool { return !l.to.IsZero() })
+	}
+	tail := m.tails[chain[i-1].ExecID]
+	if tail == nil {
+		tail = slices.Clone(chain[i-1 : i+1])
+		m.tails[chain[i-1].ExecID] = tail
+	}
+	m.lineages[pid] = lineage{tail: tail, from: t}
+}
+
+// repair restores the end of a chain that no longer leads to the runner
+// because one of its processes was given a new parent. m.mu must be held.
+func (m *Monitor) repair(chain Chain) Chain {
+	if slices.ContainsFunc(chain, m.isRunner) {
+		return chain
+	}
+	for i, p := range chain {
+		if l, ok := m.lineages[p.PID]; ok && l.covers(p.Start) {
+			return slices.Concat(chain[:i+1], l.tail)
+		}
+	}
+	return chain
+}
+
+// Exit records that a process ended.
+func (m *Monitor) Exit(t time.Time, pid int, execID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if l, ok := m.lineages[pid]; ok && l.to.IsZero() {
+		l.to = t
+		m.lineages[pid] = l
+	}
 	if c := m.clients[execID]; c != nil && c.to.IsZero() {
 		c.to = t
 	}
@@ -280,7 +347,7 @@ func (m *Monitor) origin(t time.Time, chain Chain) Origin {
 		return o
 	}
 
-	if isRunner(chain[0]) {
+	if m.isRunner(chain[0]) {
 		o.Source = SourceRunner
 	}
 	return o
@@ -292,7 +359,7 @@ func (m *Monitor) stepOf(chain Chain) ([]int, Method, bool) {
 		if logged, ok := m.log.Process(p.PID, p.Start); ok && len(logged.Steps) > 0 {
 			return logged.Steps, MethodProcess, true
 		}
-		if i+1 < len(chain) && path.Base(chain[i+1].Binary) == "Runner.Worker" {
+		if i+1 < len(chain) && m.isRunner(chain[i+1]) && !m.isRunner(p) {
 			// Started by the runner, but missing from its log.
 			steps := m.log.At(p.Start)
 			return steps, MethodTime, len(steps) > 0
@@ -336,6 +403,5 @@ func isDaemon(p Process) bool {
 	}
 }
 
-func isRunner(p Process) bool {
-	return strings.HasPrefix(path.Base(p.Binary), "Runner.")
-}
+// isRunner goes by process ID, because a step can give its programs any name.
+func (m *Monitor) isRunner(p Process) bool { return slices.Contains(m.runner, p.PID) }

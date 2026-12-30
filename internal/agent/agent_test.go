@@ -92,7 +92,7 @@ func TestDockerContainers(t *testing.T) {
 	go srv.Serve(l)
 	defer srv.Close()
 
-	m := monitor.New(runnerlog.New(), time.Now())
+	m := monitor.New(runnerlog.New(), time.Now(), nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	ready, done := make(chan struct{}), make(chan error, 1)
 	go func() { done <- newDocker(socket, m).watch(ctx, ready) }()

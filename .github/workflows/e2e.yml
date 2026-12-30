@@ -21,9 +21,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Direct connection
         run: curl -sS -o /dev/null https://example.com
-      - name: Leave a process running
+      - name: Leave processes running
         run: |
+          # Each one loses its parent, then connects during a later step.
           nohup bash -c 'sleep 6; exec curl -sS -o /dev/null https://example.org' > /dev/null 2>&1 &
+          (sleep 6; curl -sS -o /dev/null http://example.org) > /dev/null 2>&1 &
+          python3 - <<'PY'
+          import os, socket, time
+          if os.fork() == 0:
+              os.setsid()
+              if os.fork() == 0:
+                  os.closerange(0, 3)
+                  time.sleep(6)
+                  socket.create_connection(("example.org", 443))
+              os._exit(0)
+          PY
       - name: UDP without connect
         run: |
           python3 - <<'PY'
@@ -66,4 +78,8 @@ jobs:
     container: public.ecr.aws/docker/library/node:24-slim
     steps:
       - uses: georgejenkins/musical-spork@claude/github-actions-egress-control-65keke
-      - run: node -e "fetch('https://example.com').then(r => console.log(r.status))"
+      - uses: actions/checkout@v4
+      - name: Connect from the job container
+        run: node -e "fetch('https://example.com').then(r => console.log(r.status))"
+      - name: Check the report
+        run: node e2e/check-container.mjs

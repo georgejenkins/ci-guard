@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/georgejenkins/musical-spork/internal/tetragon"
@@ -22,8 +23,15 @@ import (
 const unit = "ci-guard-agent"
 
 // Install sets up the agent and Tetragon on this VM, starts them as a system
-// service, and waits until they are healthy.
-func Install(ctx context.Context) (*Health, error) {
+// service, and waits until they are healthy. root is the VM's root folder,
+// which is not "/" when a helper container does this.
+func Install(ctx context.Context, root string) (*Health, error) {
+	if root != "/" {
+		if err := errors.Join(syscall.Chroot(root), os.Chdir("/")); err != nil {
+			return nil, fmt.Errorf("entering the VM's files: %w", err)
+		}
+	}
+	os.Setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
 	if err := checkVM(); err != nil {
 		return nil, err
 	}
@@ -106,33 +114,48 @@ func copySelf(dst string) error {
 }
 
 func lastLogs() string {
-	out, err := exec.Command("journalctl", "--unit="+unit, "--no-pager", "--output=cat", "--lines=20").Output()
+	out, err := exec.Command("journalctl", "--unit="+unit, "--no-pager", "--output=cat", "--lines=5").Output()
 	if err != nil {
 		return err.Error()
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)) + "\nFor more, run: sudo journalctl -u " + unit
 }
 
 // GetHealth asks a running agent for its health.
 func GetHealth(ctx context.Context) (*Health, error) {
-	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var b bytes.Buffer
+	if err := Get(ctx, "/health", &b); err != nil {
+		return nil, err
+	}
+	var h Health
+	if err := json.Unmarshal(b.Bytes(), &h); err != nil {
+		return nil, err
+	}
+	return &h, nil
+}
+
+// Get copies one resource from a running agent to w.
+func Get(ctx context.Context, resource string, w io.Writer) error {
+	client := &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return new(net.Dialer).DialContext(ctx, "unix", Socket)
 		},
 	}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://agent/health", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://agent"+resource, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer res.Body.Close()
-	var h Health
-	if err := json.NewDecoder(res.Body).Decode(&h); err != nil {
-		return nil, err
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("the agent returned %s", res.Status)
 	}
-	return &h, nil
+	_, err = io.Copy(w, res.Body)
+	return err
 }

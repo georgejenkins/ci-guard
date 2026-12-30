@@ -1,0 +1,23 @@
+# Records what is needed to match a process to the step that started it.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "ci-guard-attribution"
+spec:
+  kprobes:
+  # Containers aren't descendants of the step that started them, so they are
+  # matched through the processes that talk to the Docker daemon.
+  - call: "security_socket_connect"
+    syscall: false
+    args:
+    - index: 1
+      type: "sockaddr_un"
+    selectors:
+    - matchArgs:
+      - index: 1
+        operator: "Equal"
+        values: ["/var/run/docker.sock", "/run/docker.sock"]
+  # A process whose parent has exited belongs to PID 1 once it runs a program.
+  # This runs just before that, while its original parent is still known.
+  - call: "security_bprm_creds_for_exec"
+    syscall: false
