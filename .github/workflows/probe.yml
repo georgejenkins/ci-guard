@@ -1,0 +1,74 @@
+# Temporary: checks what hosted runners provide before the agent is built.
+name: probe
+on:
+  push:
+    branches: ["claude/github-actions-egress-control-65keke"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      web:
+        image: public.ecr.aws/docker/library/nginx:alpine
+        ports: ["8080:80"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Runner facts
+        run: |
+          say() { echo "::notice title=$1::$(echo "$2" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"; }
+          p=$$; tree=""
+          while [ "$p" -gt 1 ]; do
+            tree="$tree$p $(sudo readlink /proc/$p/exe) | $(tr '\0' ' ' < /proc/$p/cmdline | cut -c1-150)"$'\n'
+            p=$(awk '/^PPid/{print $2}' /proc/$p/status)
+          done
+          say tree "$tree"
+          w=$(pgrep -f 'Runner.Worker' | head -1)
+          say worker-fds "$(sudo ls -l /proc/$w/fd | grep -i log; sudo ls -la "$(dirname "$(dirname "$(sudo readlink /proc/$w/exe)")")")"
+          log=$(sudo ls -l /proc/$w/fd | grep -o '/[^ ]*Worker_[^ ]*log' | head -1)
+          say worker-log "$(sudo grep -E "Processing (embedded )?step|Process started with process id|Step result|Finished process" "$log" | head -40)"
+          say kernel "$(uname -r; id; cat /sys/kernel/security/lsm; cat /etc/resolv.conf | grep -v '^#'; docker version --format '{{.Server.Version}}'; docker info --format '{{.CgroupDriver}} {{.CgroupVersion}} {{.Driver}}'; systemctl --version | head -1; ls -l /var/run/docker.sock)"
+      - name: Start Tetragon
+        run: |
+          curl -fsSLo t.tgz https://github.com/cilium/tetragon/releases/download/v1.8.0/tetragon-v1.8.0-amd64.tar.gz
+          echo "e88691c5f05a2a61aba58974a080603050b924c7f13ecc06f3d05172feb05f59  t.tgz" | sha256sum -c
+          sudo mkdir -p /opt/probe /run/probe /opt/probe/empty && sudo tar -xzf t.tgz -C /opt/probe --strip-components=1
+          w=$(pgrep -f 'Runner.Worker' | head -1)
+          root=$(dirname "$(dirname "$(sudo readlink /proc/$w/exe)")")
+          sudo systemd-run --unit=probe-tetragon /opt/probe/usr/local/bin/tetragon --bpf-lib /opt/probe/usr/local/lib/tetragon/bpf \
+            --server-address unix:///run/probe/t.sock --enable-ancestors base,kprobe --metrics-server 127.0.0.1:12112 --tracing-policy-dir /opt/probe/empty
+          t=/opt/probe/usr/local/bin/tetra
+          for i in $(seq 40); do sudo $t --server-address unix:///run/probe/t.sock status 2>/dev/null | grep -q running && break; sleep 0.5; done
+          out=""
+          for p in connections protect-secrets; do
+            sed "s#{{RUNNER_ROOT}}#$root#" internal/tetragon/policies/$p.yaml | sudo tee /opt/probe/$p.yaml >/dev/null
+            out="$out$(sudo $t --server-address unix:///run/probe/t.sock tracingpolicy add /opt/probe/$p.yaml 2>&1 | tail -5)"$'\n'
+          done
+          out="$out$(sudo $t --server-address unix:///run/probe/t.sock tracingpolicy list 2>&1)"
+          echo "::notice title=policies::$(echo "$out" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
+          echo "::notice title=tetragon-log::$(sudo journalctl -u probe-tetragon --no-pager -o cat | grep -iE 'warn|error|fatal' | tail -15 | cut -c1-600 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
+          sudo systemd-run --unit=probe-events sh -c "$t --server-address unix:///run/probe/t.sock getevents -o json > /run/probe/events.json"
+          sleep 2
+      - name: Activity on the host
+        run: |
+          curl -sS -o /dev/null https://example.com
+          python3 -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b'x', ('192.0.2.7', 9999)); s.sendto(b'xyz', ('192.0.2.7', 9999))"
+          sudo python3 -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_RAW, 1)"
+          sudo head -c 1 /proc/$(pgrep -f Runner.Worker | head -1)/mem || true
+          mkdir -p ~/.aws && echo x > ~/.aws/credentials && cat ~/.aws/credentials
+      - name: Activity in containers
+        run: |
+          docker run --rm public.ecr.aws/docker/library/alpine:3 wget -qO /dev/null http://example.com
+          printf 'FROM public.ecr.aws/docker/library/alpine:3\nRUN wget -qO /dev/null http://example.net\n' | docker build -t x - 
+      - name: Results
+        if: always()
+        run: |
+          sleep 2
+          say() { echo "::notice title=$1::$(echo "$2" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"; }
+          e=/run/probe/events.json
+          say counts "$(sudo jq -r 'if .process_kprobe then .process_kprobe.function_name else (keys_unsorted[0]) end' $e | sort | uniq -c)"
+          say conns "$(sudo jq -c 'select(.process_kprobe.policy_name=="ci-guard-connections") | .process_kprobe | [.function_name, .process.pid, .process.binary, (.process.docker // "-")[0:12], (.args|tostring)[0:230], ([.ancestors[]?|"\(.pid):\(.binary|split("/")[-1])"]|join("<"))]' $e | grep -v hosted-compute | cut -c1-560 | head -25)"
+          say secrets "$(sudo jq -c 'select(.process_kprobe.policy_name=="ci-guard-protect-secrets") | .process_kprobe | [.function_name, .process.pid, .process.binary, (.args|tostring)[0:200], ([.ancestors[]?|"\(.pid):\(.binary|split("/")[-1])"]|join("<"))]' $e | cut -c1-420 | sort | uniq -c | sort -rn | head -25)"
+          say sample "$(sudo jq -c 'select(.process_kprobe.function_name=="tcp_connect")' $e | head -1 | cut -c1-6000)"
+          say metrics "$(curl -s http://127.0.0.1:12112/metrics | grep -E '^tetragon_(observer_ringbuf|bpf_missed|errors|missed|ringbuf)' | head -30; systemctl show probe-tetragon -p MemoryCurrent -p CPUUsageNSec; sudo wc -c $e)"

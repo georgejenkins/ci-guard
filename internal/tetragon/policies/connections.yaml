@@ -1,0 +1,77 @@
+# Records outbound connections. Nothing here blocks.
+#
+# tcp_connect:   every TCP connection, including TCP Fast Open. The source port
+#                is already assigned here, unlike in security_socket_connect.
+# ip_send_skb,   every UDP and ICMP packet, including UDP sent without connect().
+# ip6_send_skb:  Repeats from the same socket to the same place are reported
+#                once a minute.
+# security_socket_create: raw and packet sockets, whose traffic can bypass the
+#                hooks above.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "ci-guard-connections"
+spec:
+  kprobes:
+  - call: "tcp_connect"
+    syscall: false
+    args:
+    - index: 0
+      type: "sock"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "NotDAddr"
+        values: ["127.0.0.0/8", "::1/128"]
+  - call: "ip_send_skb"
+    syscall: false
+    args:
+    - index: 1
+      type: "skb"
+    selectors:
+    - matchArgs:
+      - index: 1
+        operator: "NotDAddr"
+        values: ["127.0.0.0/8", "::1/128"]
+      matchActions:
+      - action: Post
+        rateLimit: "1m"
+        rateLimitScope: "process"
+  - call: "ip6_send_skb"
+    syscall: false
+    args:
+    - index: 0
+      type: "skb"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "NotDAddr"
+        values: ["127.0.0.0/8", "::1/128"]
+      matchActions:
+      - action: Post
+        rateLimit: "1m"
+        rateLimitScope: "process"
+  - call: "security_socket_create"
+    syscall: false
+    args:
+    - index: 0
+      type: "int"
+      label: "family"
+    - index: 1
+      type: "int"
+      label: "type"
+    - index: 2
+      type: "int"
+      label: "protocol"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Equal"
+        values: ["17"] # AF_PACKET
+    - matchArgs:
+      - index: 0
+        operator: "Equal"
+        values: ["2", "10"] # AF_INET, AF_INET6
+      - index: 1
+        operator: "Equal"
+        values: ["3"] # SOCK_RAW
