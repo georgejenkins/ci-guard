@@ -110,6 +110,7 @@ type binder struct {
 	// key is the private half of the key that the job's policy is bound to.
 	// It is nil if no policy server was used.
 	key ed25519.PrivateKey
+	job string // what the policy server calls the job
 }
 
 func newBinder(s *Setup) *binder {
@@ -295,7 +296,7 @@ func (b *binder) server(ctx context.Context) (*jobPolicy, error) {
 	}); err != nil {
 		return nil, err
 	}
-	b.key = private
+	b.key, b.job = private, res.Job
 	j := &jobPolicy{policy: &res.Policy, report: monitor.ReportPolicy{
 		Name: res.Name, Version: res.Version, Mode: res.Policy.Mode, Reason: res.Reason, Local: res.Local, NotApplied: res.NotApplied,
 	}}

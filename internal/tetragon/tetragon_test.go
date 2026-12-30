@@ -30,8 +30,9 @@ import (
 )
 
 const (
-	agentPID  = 10
-	workerPID = 50
+	agentPID   = 10
+	workerPID  = 50
+	gatewayPID = 60
 )
 
 func process(pid uint32, binary, args string) *tetragon.Process {
@@ -64,15 +65,24 @@ func file(path string) *tetragon.KprobeArgument {
 func handle(events ...*tetragon.GetEventsResponse) (lines []string, canaries int) {
 	m := monitor.New(runnerlog.New(), time.Now(), nil)
 	h := &Handler{Monitor: m, Self: []int{agentPID}, Runner: []int{workerPID}, Canary: func() { canaries++ }}
+	h.Protect(&Protection{Guard: []int{agentPID, gatewayPID}, Secrets: true})
 	for _, e := range events {
 		h.Handle(e)
 	}
 	r := m.Report(time.Now())
 	for _, c := range r.Connections {
-		lines = append(lines, fmt.Sprintf("%s %s %d %s", c.Protocol, c.Address, c.Port, c.Args))
+		line := fmt.Sprintf("%s %s %d %s", c.Protocol, c.Address, c.Port, c.Args)
+		if c.Blocked {
+			line += "blocked"
+		}
+		lines = append(lines, line)
 	}
 	for _, a := range r.Alerts {
-		lines = append(lines, strings.TrimSpace(a.Name+" "+a.Detail))
+		line := strings.TrimSpace(a.Name + " " + a.Detail)
+		if a.Blocked {
+			line += " blocked"
+		}
+		lines = append(lines, line)
 	}
 	return lines, canaries
 }
@@ -81,6 +91,13 @@ func TestHandle(t *testing.T) {
 	curl := process(100, "/usr/bin/curl", "-u me:hunter2 https://example.com/?k=hunter2")
 	inContainer := process(101, "/x", "")
 	inContainer.Docker = "0123456789012345678901234567890"
+	override := func(ev *tetragon.GetEventsResponse, policy string) *tetragon.GetEventsResponse {
+		ev.GetProcessKprobe().Action, ev.GetProcessKprobe().PolicyName = tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE, policy
+		return ev
+	}
+	sockaddr := func(addr string, port uint32) *tetragon.KprobeArgument {
+		return &tetragon.KprobeArgument{Arg: &tetragon.KprobeArgument_SockaddrArg{SockaddrArg: &tetragon.KprobeSockaddr{Addr: addr, Port: port}}}
+	}
 	tests := []struct {
 		name string
 		ev   *tetragon.GetEventsResponse
@@ -98,6 +115,10 @@ func TestHandle(t *testing.T) {
 		{"raw socket", event("security_socket_create", inContainer, num(2), num(3), num(1)), []string{"raw-socket raw IP socket"}},
 		{"packet socket", event("security_socket_create", inContainer, num(17), num(2), num(0)), []string{"raw-socket packet socket"}},
 		{"runner memory", event("security_ptrace_access_check", inContainer, num(workerPID), num(18)), []string{"runner-memory-access process 50"}},
+		{"runner memory, blocked", override(event("security_ptrace_access_check", inContainer, num(workerPID), num(18)), secretsPolicy), []string{"runner-memory-access process 50 blocked"}},
+		{"the gateway's memory", event("security_ptrace_access_check", inContainer, num(gatewayPID), num(18)), []string{"tampering tried to access the memory of ci-guard"}},
+		{"signal", override(event("security_task_kill", inContainer, num(agentPID), num(9)), secretsPolicy), []string{"tampering sent signal 9 to ci-guard blocked"}},
+		{"connection, blocked", override(event("security_socket_connect", inContainer, sock("", 0), sockaddr("::ffff:198.51.100.1", 22)), egressPolicy), []string{"tcp 198.51.100.1 22 blocked"}},
 		{"other memory", event("security_ptrace_access_check", inContainer, num(77), num(18)), []string{"process-memory-access process 77"}},
 		{"own memory", event("security_ptrace_access_check", inContainer, num(101), num(18)), nil},
 		{"ebpf", event("security_bpf", inContainer, num(5)), []string{"ebpf-load"}},
@@ -145,49 +166,137 @@ func TestDetachedProcessKeepsItsStep(t *testing.T) {
 	}
 }
 
-func TestPoliciesOnlyObserve(t *testing.T) {
-	ps, err := policies("/home/runner/actions runner")
-	if err != nil {
-		t.Fatal(err)
+func protection() *Protection {
+	return &Protection{
+		Runner: "/home/runner/actions runner/bin/Runner.Worker", RunnerRoot: "/home/runner/actions runner",
+		RunnerPIDs: []int{40, workerPID}, Guard: []int{agentPID, 11, gatewayPID},
 	}
-	if len(ps) != 4 {
-		t.Errorf("got %d policies", len(ps))
-	}
-	for name, text := range ps {
-		var doc struct {
-			Metadata struct{ Name string }
-			Spec     struct {
-				Kprobes []struct {
-					Selectors []struct {
-						MatchActions []struct{ Action string } `yaml:"matchActions"`
-					}
-				}
+}
+
+// spec is what the tests read of a policy.
+type spec struct {
+	Metadata struct{ Name string }
+	Spec     struct {
+		Options []struct{ Name, Value string }
+		Kprobes []struct {
+			Call      string
+			Selectors []struct {
+				MatchPIDs []struct{ Values []int } `yaml:"matchPIDs"`
+				MatchArgs []struct {
+					Operator string
+					Values   []string
+				} `yaml:"matchArgs"`
+				MatchActions []struct{ Action string } `yaml:"matchActions"`
 			}
 		}
-		if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
-			t.Fatalf("%s: %v", name, err)
+	}
+}
+
+func parse(t *testing.T, p tracingPolicy) (doc spec) {
+	t.Helper()
+	if err := yaml.Unmarshal([]byte(p.yaml), &doc); err != nil {
+		t.Fatalf("%s: %v", p.name, err)
+	}
+	if doc.Metadata.Name != p.name || len(doc.Spec.Kprobes) == 0 {
+		t.Errorf("%s: name is %q, %d hooks", p.name, doc.Metadata.Name, len(doc.Spec.Kprobes))
+	}
+	for line := range strings.Lines(p.yaml) {
+		if strings.Contains(line, "{{") && !strings.HasPrefix(line, "#") {
+			t.Errorf("%s: placeholder left in %s", p.name, line)
 		}
-		if doc.Metadata.Name != name || len(doc.Spec.Kprobes) == 0 {
-			t.Errorf("%s: name is %q, %d hooks", name, doc.Metadata.Name, len(doc.Spec.Kprobes))
-		}
-		for _, k := range doc.Spec.Kprobes {
+	}
+	return doc
+}
+
+func TestPolicies(t *testing.T) {
+	list, err := recording()
+	if err != nil || len(list) != 3 {
+		t.Fatalf("got %d policies, %v", len(list), err)
+	}
+	for _, p := range list {
+		for _, k := range parse(t, p).Spec.Kprobes {
 			for _, s := range k.Selectors {
 				for _, a := range s.MatchActions {
 					if a.Action != "Post" {
-						t.Errorf("%s: action %s would do more than observe", name, a.Action)
+						t.Errorf("%s: action %s would do more than observe", p.name, a.Action)
 					}
 				}
 			}
 		}
-		if strings.Contains(text, "RUNNER_ROOT}}") && !strings.Contains(text, "# {{RUNNER_ROOT}}") {
-			t.Errorf("%s: placeholder left", name)
+	}
+
+	// Without a policy in enforce mode, nothing is blocked.
+	p := protection()
+	list, err = p.policies()
+	if err != nil || len(list) != 1 || list[0].mode != tetragon.TracingPolicyMode_TP_MODE_MONITOR {
+		t.Fatalf("got %+v, %v", list, err)
+	}
+	doc := parse(t, list[0])
+	if o := doc.Spec.Options[0]; o.Name != "policy-mode" || o.Value != "monitor" {
+		t.Errorf("got the option %+v", o)
+	}
+	blocks := 0
+	for _, k := range doc.Spec.Kprobes {
+		first, last := k.Selectors[0], k.Selectors[len(k.Selectors)-1]
+		// Whatever isn't blocked still has to be reported.
+		if len(first.MatchActions) == 1 && first.MatchActions[0].Action == "Override" && len(last.MatchActions) == 0 {
+			blocks++
 		}
 	}
-	if !strings.Contains(ps[secretsPolicy], `"/home/runner/actions runner/.credentials"`) {
-		t.Error("the runner's path is missing")
+	if blocks != 6 {
+		t.Errorf("%d hooks can block and report", blocks)
 	}
-	if _, err := policies("/x\"\n- evil"); err == nil {
-		t.Error("a path that could change the policy was accepted")
+	if !strings.Contains(list[0].yaml, `"/home/runner/actions runner/.credentials"`) || !strings.Contains(list[0].yaml, "values: [40, 50, 10, 11, 60]") {
+		t.Errorf("the runner's path or the processes are missing:\n%s", list[0].yaml)
+	}
+
+	p.Secrets, p.Egress = true, true
+	p.Addresses = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+	list, err = p.policies()
+	if err != nil || len(list) != 2 {
+		t.Fatalf("got %d policies, %v", len(list), err)
+	}
+	for _, l := range list {
+		if o := parse(t, l).Spec.Options[0]; o.Name != "policy-mode" || o.Value != "enforce" || l.mode != tetragon.TracingPolicyMode_TP_MODE_ENFORCE {
+			t.Errorf("%s: got the option %+v", l.name, o)
+		}
+	}
+	egress := parse(t, list[1]).Spec.Kprobes[0].Selectors[1]
+	if want := []string{"127.0.0.0/8", "::ffff:127.0.0.0/104", "::1/128"}; !slices.Equal(egress.MatchArgs[2].Values, want) || !slices.Equal(egress.MatchPIDs[0].Values, []int{agentPID}) {
+		t.Errorf("got %+v", egress)
+	}
+
+	for name, change := range map[string]func(p *Protection){
+		"path that changes the policy": func(p *Protection) { p.RunnerRoot = "/x\"\n- evil" },
+		"no runner":                    func(p *Protection) { p.RunnerPIDs = nil },
+		"no program":                   func(p *Protection) { p.Runner = "" },
+	} {
+		p := protection()
+		if change(p); true {
+			if _, err := p.policies(); err == nil {
+				t.Errorf("%s: accepted", name)
+			}
+		}
+	}
+}
+
+func TestCheckPolicies(t *testing.T) {
+	want := map[string]tetragon.TracingPolicyMode{egressPolicy: tetragon.TracingPolicyMode_TP_MODE_ENFORCE}
+	status := func(name string, state tetragon.TracingPolicyState, mode tetragon.TracingPolicyMode) []*tetragon.TracingPolicyStatus {
+		return []*tetragon.TracingPolicyStatus{{Name: name, State: state, Mode: mode}}
+	}
+	const on, enforce = tetragon.TracingPolicyState_TP_STATE_ENABLED, tetragon.TracingPolicyMode_TP_MODE_ENFORCE
+	if err := checkPolicies(status(egressPolicy, on, enforce), want); err != nil {
+		t.Error(err)
+	}
+	for name, list := range map[string][]*tetragon.TracingPolicyStatus{
+		"removed":      status("other", on, enforce),
+		"disabled":     status(egressPolicy, tetragon.TracingPolicyState_TP_STATE_DISABLED, enforce),
+		"only reports": status(egressPolicy, on, tetragon.TracingPolicyMode_TP_MODE_MONITOR),
+	} {
+		if err := checkPolicies(list, want); err == nil {
+			t.Errorf("%s: no error", name)
+		}
 	}
 }
 

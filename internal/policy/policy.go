@@ -92,6 +92,7 @@ var Alerts = []string{
 	AlertKernelModule,
 	AlertCredentials,
 	AlertRawSocket,
+	AlertTampering,
 }
 
 const (
@@ -101,4 +102,5 @@ const (
 	AlertKernelModule  = "kernel-module-load"
 	AlertCredentials   = "credential-access"
 	AlertRawSocket     = "raw-socket"
+	AlertTampering     = "tampering"
 )

@@ -9,4 +9,5 @@ https:
   - host: example.org
     methods: [GET]
     paths: ["/"]
-privileges: {docker: $DOCKER}
+tetragon: [proxy-only-egress, protect-secrets]
+privileges: {docker: $DOCKER, sudo: $SUDO}

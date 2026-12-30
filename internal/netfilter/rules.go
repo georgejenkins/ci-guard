@@ -121,7 +121,7 @@ func (r *Rules) write(b *batch) {
 			}
 		}
 		if c.private {
-			for _, p := range private {
+			for _, p := range Private {
 				b.rule(chain, source, to(b.family, p), verdict(expr.VerdictReturn))
 			}
 		}
@@ -217,10 +217,13 @@ func (r *Rules) filter(b *batch) {
 // at fixed addresses. The cloud may stop a VM that doesn't report to them.
 // Nothing sent there can reach an attacker.
 func (r *Rules) platform(b *batch, chain string, kind expr.VerdictKind) {
-	for _, p := range []string{"169.254.0.0/16", "168.63.129.16/32"} {
-		b.rule(chain, root(), to(b.family, netip.MustParsePrefix(p)), verdict(kind))
+	for _, p := range Platform {
+		b.rule(chain, root(), to(b.family, p), verdict(kind))
 	}
 }
+
+// Platform is where clouds offer services to their VMs.
+var Platform = prefixes("169.254.0.0/16", "168.63.129.16/32")
 
 // addressing accepts what the VM needs to keep its own addresses. Programs
 // can't send any of this without root.
@@ -261,15 +264,15 @@ func reject(b *batch, chain string, match ...expr.Any) {
 	}
 }
 
-// private are networks that aren't on the internet.
-var private = func() (out []netip.Prefix) {
-	for _, s := range []string{
-		"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "168.63.129.16/32", "fc00::/7", "fe80::/10",
-	} {
+// Private are networks that aren't on the internet.
+var Private = append(prefixes("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10"), Platform...)
+
+func prefixes(list ...string) (out []netip.Prefix) {
+	for _, s := range list {
 		out = append(out, netip.MustParsePrefix(s))
 	}
 	return out
-}()
+}
 
 // The functions below return the parts of a rule. A rule applies if all of its
 // conditions hold.

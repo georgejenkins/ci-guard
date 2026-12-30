@@ -1,0 +1,139 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/georgejenkins/musical-spork/internal/api"
+	"github.com/georgejenkins/musical-spork/internal/gateway"
+	"github.com/georgejenkins/musical-spork/internal/netfilter"
+	"github.com/georgejenkins/musical-spork/internal/tetragon"
+)
+
+// protect loads the Tetragon policies that can block. They do so if the job's
+// policy lists them and is in enforce mode.
+func (a *agent) protect(ctx context.Context, c *gateway.Config) error {
+	p := &tetragon.Protection{
+		Runner: a.runner.exe, RunnerRoot: a.runner.root, RunnerPIDs: a.runner.pids,
+		Guard: []int{os.Getpid(), a.tetragon.PID()},
+	}
+	if a.events != nil {
+		out, err := exec.CommandContext(ctx, "systemctl", "show", "--property=MainPID", "--value", gatewayUnit).Output()
+		if pid, numErr := strconv.Atoi(strings.TrimSpace(string(out))); err == nil && numErr == nil && pid > 0 {
+			p.Guard = append(p.Guard, pid)
+		}
+	}
+	if a.isEnforced() {
+		p.Secrets = slices.Contains(c.Policy.Tetragon, "protect-secrets")
+		p.Egress = slices.Contains(c.Policy.Tetragon, "proxy-only-egress")
+		var err error
+		if p.Addresses, err = openAddresses(c.Containers); err != nil {
+			return err
+		}
+	}
+	a.handler.Protect(p)
+	return a.tetragon.Protect(ctx, p)
+}
+
+// openAddresses returns where programs may connect without the gateway. The
+// firewall has the last word about each.
+func openAddresses(containers bool) ([]netip.Prefix, error) {
+	// Connecting to no address at all means this VM.
+	list := []netip.Prefix{
+		netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"),
+		netip.MustParsePrefix("0.0.0.0/32"), netip.MustParsePrefix("::/128"),
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(n.IP); ok {
+				ip = ip.Unmap()
+				list = append(list, netip.PrefixFrom(ip, ip.BitLen()))
+			}
+		}
+	}
+	list = append(list, netfilter.Platform...)
+	if containers {
+		// A job can make more networks for them at any time.
+		list = append(list, netfilter.Private...)
+	}
+	return list, nil
+}
+
+// reportHealth tells the policy server every few seconds that the job is still
+// watched. The job goes on if the server is down.
+func (a *agent) reportHealth(ctx context.Context, b *binder) {
+	tick := time.NewTicker(api.HealthInterval)
+	defer tick.Stop()
+	last := ""
+	for n := int64(1); ; n++ {
+		r := &api.HealthReport{Job: b.job, Number: n, Working: !a.stopped.Load()}
+		a.mu.Lock()
+		if a.health.State == StateFailed {
+			r.Working = false
+		}
+		m := a.monitor
+		a.mu.Unlock()
+		if m != nil {
+			r.Alerts = m.AlertCounts()
+		}
+		err := b.report(ctx, r)
+		if ctx.Err() != nil {
+			return
+		}
+		if text := fmt.Sprint(err); text != last {
+			fmt.Fprintln(a.log, "health report:", text)
+			last = text
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (b *binder) report(ctx context.Context, r *api.HealthReport) error {
+	u, err := url.Parse(b.setup.Server)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, api.HealthInterval)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.JoinPath(api.HealthPath).String(), bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(api.SignatureHeader, api.Sign(b.key, body))
+	res, err := b.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(res.Body, maxResponse))
+	if res.StatusCode/100 != 2 {
+		return fmt.Errorf("the policy server returned %s", res.Status)
+	}
+	return nil
+}

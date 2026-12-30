@@ -137,6 +137,7 @@ jobs:
           OWNER_ID: ${{ github.repository_owner_id }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
           DOCKER: ${{ matrix.docker }}
+          SUDO: 'false'
         run: |
           mkdir "$RUNNER_TEMP/policies"
           envsubst < e2e/enforce/policy.yml | tee "$RUNNER_TEMP/policies/enforce.yml"
@@ -150,7 +151,7 @@ jobs:
           e2e/start.sh '{"server": "https://localhost:8443"}'
       - name: Allowed
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
-        run: node e2e/enforce.mjs allowed github
+        run: node e2e/enforce.mjs allowed local github
       - name: Blocked
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: node e2e/enforce.mjs blocked
@@ -175,6 +176,87 @@ jobs:
           curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
           node e2e/enforce.mjs report
           STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js"
+
+  # A policy can allow sudo. Steps that become root can't stop ci-guard the
+  # simple ways, and if they do it in another way, the network closes.
+  enforce-root:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            stop: sudo systemctl kill --signal=KILL ci-guard-agent
+            notices: the agent's reports have ended
+          - os: ubuntu-26.04
+            stop: sudo systemd-run --quiet --wait pkill -KILL -x tetragon
+            notices: monitoring-stopped
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Start the policy server
+        env:
+          REPOSITORY_ID: ${{ github.repository_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          DOCKER: build
+          SUDO: 'true'
+        run: |
+          mkdir "$RUNNER_TEMP/policies"
+          envsubst < e2e/enforce/policy.yml | tee "$RUNNER_TEMP/policies/enforce.yml"
+          e2e/server.sh policies
+      - name: Set up
+        id: start
+        run: |
+          e2e/start.sh '{"server": "https://localhost:8443"}'
+      - name: Allowed
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/enforce.mjs allowed local
+      - name: Interfere
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/enforce.mjs tamper
+      - name: Report
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        env:
+          SUDO: 'true'
+        run: |
+          curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
+          node e2e/enforce.mjs report
+      - name: Stop monitoring
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        env:
+          STOP: ${{ matrix.stop }}
+        run: |
+          bash -c "$STOP"
+          node e2e/enforce.mjs stopped
+      - name: The job would fail
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: |
+          if STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js" > post.log; then
+            echo "::error::the post hook didn't fail"
+            exit 1
+          fi
+          sed 's/^/> /' post.log
+      - name: The server noticed
+        if: always()
+        env:
+          NOTICES: ${{ matrix.notices }}
+        run: |
+          cat "$RUNNER_TEMP/server.log"
+          sleep 15 # it looks every 10 seconds
+          grep -q '"alert":"tampering"' "$RUNNER_TEMP/server.log"
+          grep -qF "$NOTICES" "$RUNNER_TEMP/server.log"
+      - name: Agent log
+        if: always()
+        run: sudo journalctl --no-pager -o cat -u ci-guard-agent -u ci-guard-gateway | tail -60
 
   # The same for a job that runs in a container. The policy server has to run
   # outside it, as a real one would.
@@ -208,7 +290,7 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -buildvcs=false -o "$RUNNER_TEMP/server" ./cmd/ci-guard-server
           mkdir "$RUNNER_TEMP/policies"
-          sed -e "s|\$REPOSITORY_ID|$REPOSITORY_ID|; s|\$WORKFLOW_REF|$WORKFLOW_REF|; s|\$DOCKER|restricted|" \
+          sed -e "s|\$REPOSITORY_ID|$REPOSITORY_ID|; s|\$WORKFLOW_REF|$WORKFLOW_REF|; s|\$DOCKER|restricted|; s|\$SUDO|false|" \
             e2e/enforce/policy.yml | tee "$RUNNER_TEMP/policies/enforce.yml"
           chmod -R a+rwX "$RUNNER_TEMP"
           # The runner changes the VM's paths in this step to the container's.

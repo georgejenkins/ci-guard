@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +33,10 @@ const (
 	// read it. The gateway reads it again if it has to restart.
 	gatewayConfig = RunDir + "/gateway.json"
 	credential    = "config"
+	// gatewayState is kept when the gateway restarts, and closedFile in it says
+	// that the network has to stay closed.
+	gatewayState = "/var/lib/" + gatewayUnit
+	closedFile   = "closed"
 )
 
 // startGateway starts the gateway and waits until its rules are in place.
@@ -43,6 +49,7 @@ func startGateway(ctx context.Context, c *gateway.Config, enforce bool) error {
 	if err := os.WriteFile(gatewayConfig, data, 0o600); err != nil {
 		return err
 	}
+	os.Remove(filepath.Join(gatewayState, closedFile)) // from an earlier job
 	bin := filepath.Join(Dir, agentUnit)
 	args := []string{
 		"--unit=" + gatewayUnit, "--collect", "--service-type=notify", "--description=ci-guard gateway",
@@ -51,7 +58,7 @@ func startGateway(ctx context.Context, c *gateway.Config, enforce bool) error {
 		"--property=DynamicUser=yes", "--property=AmbientCapabilities=CAP_NET_ADMIN", "--property=CapabilityBoundingSet=CAP_NET_ADMIN",
 		"--property=NoNewPrivileges=yes", "--property=ProtectHome=yes", "--property=PrivateDevices=yes", "--property=RestrictNamespaces=yes",
 		"--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK", "--property=MemoryDenyWriteExecute=yes",
-		"--property=RuntimeDirectory=" + gatewayUnit, "--property=RuntimeDirectoryMode=0700",
+		"--property=RuntimeDirectory=" + gatewayUnit, "--property=RuntimeDirectoryMode=0700", "--property=StateDirectory=" + gatewayUnit, "--property=StateDirectoryMode=0700",
 		"--property=LoadCredential=" + credential + ":" + gatewayConfig,
 		"--property=LimitNOFILE=65536", "--property=OOMScoreAdjust=-900", "--property=TimeoutStartSec=60",
 	}
@@ -82,15 +89,24 @@ func RunGateway(ctx context.Context) error {
 	if err := json.Unmarshal(data, c); err != nil {
 		return err
 	}
+	closed := filepath.Join(os.Getenv("STATE_DIRECTORY"), closedFile)
+	if _, err := os.Stat(closed); !errors.Is(err, fs.ErrNotExist) {
+		c = c.Closed()
+	}
 	l, err := net.Listen("unix", gatewaySocket)
 	if err != nil {
 		return err
 	}
-	return gateway.Run(ctx, c, l, func() {
+	err = gateway.Run(ctx, c, l, func() {
 		if err := gateway.Notify(); err != nil {
 			fmt.Fprintln(os.Stderr, "telling systemd:", err)
 		}
 	}, os.Stderr)
+	if errors.Is(err, gateway.ErrQuiet) {
+		// systemd starts it again. That also ends every open connection.
+		err = errors.Join(err, os.WriteFile(closed, nil, 0o600))
+	}
+	return err
 }
 
 // events reads what the gateway saw.
@@ -169,6 +185,64 @@ func (e *events) sync(ctx context.Context) error {
 	}
 }
 
+// beat tells the gateway that the job is still being watched.
+func (e *events) beat() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.conn != nil {
+		fmt.Fprintln(e.conn, gateway.Alive)
+	}
+}
+
+// sayAlive goes on until monitoring stops. The gateway then closes the network.
+func (a *agent) sayAlive(ctx context.Context) {
+	tick := time.NewTicker(gateway.AliveInterval)
+	defer tick.Stop()
+	for !a.stopped.Load() {
+		a.events.beat()
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// probe is an address that belongs to nobody.
+var probe = netip.MustParseAddrPort("192.0.2.254:9")
+
+// checkFirewall makes sure that a packet that isn't allowed is refused.
+func (a *agent) checkFirewall(ctx context.Context) error {
+	if !a.isEnforced() {
+		return nil
+	}
+	var err error
+	for range 3 {
+		// The gateway may be starting again.
+		if err = tryProbe(ctx); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+func tryProbe(ctx context.Context) error {
+	conn, err := new(net.Dialer).DialContext(ctx, "udp", probe.String())
+	if err != nil {
+		return nil // there is no way out at all
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := conn.Write([]byte("ci-guard")); err != nil {
+		return nil
+	}
+	_, err = conn.Read(make([]byte, 1))
+	if err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		return errors.New("a packet to a closed port wasn't refused")
+	}
+	return nil
+}
+
 // record sends what the gateway saw to a monitor.
 func record(m *monitor.Monitor) func(gateway.Event) {
 	own := resolver.OwnNames()
@@ -200,7 +274,7 @@ func record(m *monitor.Monitor) func(gateway.Event) {
 				Blocked: r.Blocked,
 				Reason:  redact.Text(r.Reason),
 			})
-		case e.Packet != nil:
+		case e.Packet != nil && e.Packet.Server != probe:
 			m.Refuse(monitor.Refused{Time: e.Packet.Time, Protocol: e.Packet.Protocol, Server: e.Packet.Server})
 		case e.Lost != "":
 			m.Gap(e.Lost)
@@ -215,13 +289,22 @@ func (a *agent) followGateway(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		at := time.Now().UTC().Format("15:04:05 UTC")
-		fmt.Fprintln(a.log, "gateway:", err)
-		if !a.isEnforced() {
-			a.problem(fmt.Sprintf("DNS lookups were no longer recorded from %s, and nothing was blocked from then on.", at))
+		// They stop at the same time when the VM shuts down.
+		at := now()
+		select {
+		case <-ctx.Done():
 			return
+		case <-time.After(time.Second):
 		}
-		a.problem(fmt.Sprintf("The gateway stopped at %s. The network stays closed whenever it isn't running.", at))
+		switch {
+		case !a.isEnforced():
+			a.tampered(fmt.Sprintf("DNS lookups were no longer recorded from %s, and nothing was blocked from then on.", at), "the gateway stopped", err)
+			return
+		case a.stopped.Load():
+			a.problem(fmt.Sprintf("The network was closed at %s, because monitoring had stopped.", at))
+		default:
+			a.tampered(fmt.Sprintf("The gateway stopped at %s. The network stays closed whenever it isn't running.", at), "the gateway stopped", err)
+		}
 		for ctx.Err() == nil {
 			if _, err := os.Stat(gatewaySocket); err == nil {
 				break

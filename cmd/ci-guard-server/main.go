@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -38,6 +39,12 @@ POLICIES is one of:
   --app-id ID         the GitHub App's ID or client ID
   --app-key-file FILE the GitHub App's private key
   --no-app            don't confirm with GitHub that jobs are running
+  --webhook-secret-file FILE
+                      the App's webhook secret. The App then needs the
+                      workflow job event, sent to URL/v1/github/events, to
+                      raise alerts for jobs that never ask for their policy
+  --cancel-runs       in enforce mode, cancel the run of a job that goes on
+                      without its agent. The App needs actions: write
 
   --listen ADDRESS    default :8080
   --refresh DURATION  how often to look for new policies; default 1m
@@ -47,7 +54,8 @@ POLICIES is one of:
 
 type config struct {
 	audience, data, policyRepo, policyDir, appID, appKeyFile string
-	noApp                                                    bool
+	secretFile                                               string
+	noApp, cancelRuns                                        bool
 	owners                                                   []string
 	listen, issuer, api                                      string
 	refresh                                                  time.Duration
@@ -64,6 +72,8 @@ func parseArgs(args []string) (*config, error) {
 	fs.StringVar(&c.appID, "app-id", "", "")
 	fs.StringVar(&c.appKeyFile, "app-key-file", "", "")
 	fs.BoolVar(&c.noApp, "no-app", false, "")
+	fs.StringVar(&c.secretFile, "webhook-secret-file", "", "")
+	fs.BoolVar(&c.cancelRuns, "cancel-runs", false, "")
 	fs.StringVar(&c.listen, "listen", ":8080", "")
 	fs.StringVar(&c.issuer, "issuer", server.GitHubIssuer, "")
 	fs.StringVar(&c.api, "github-api", "https://api.github.com", "")
@@ -79,7 +89,7 @@ func parseArgs(args []string) (*config, error) {
 		return nil, errors.New("--audience, --owner-id and --data are needed")
 	case (c.policyRepo == "") == (c.policyDir == ""):
 		return nil, errors.New("use either --policy-repo or --policy-dir")
-	case c.noApp && (c.appID != "" || c.appKeyFile != "" || c.policyRepo != ""):
+	case c.noApp && (c.appID != "" || c.appKeyFile != "" || c.policyRepo != "" || c.secretFile != "" || c.cancelRuns):
 		return nil, errors.New("--no-app can't be used with the App's options or --policy-repo")
 	case !c.noApp && !hasApp:
 		return nil, errors.New("--app-id and --app-key-file are needed, or --no-app")
@@ -145,6 +155,20 @@ func run(ctx context.Context, c *config, log *slog.Logger) error {
 		return err
 	}
 
+	if c.secretFile != "" {
+		secret, err := os.ReadFile(c.secretFile)
+		if err != nil {
+			return err
+		}
+		if s.EventSecret = bytes.TrimSpace(secret); len(s.EventSecret) < 16 {
+			return errors.New("the webhook secret must have at least 16 characters")
+		}
+	}
+	s.Watch = &server.Watch{Policies: s.Policies, Store: s.Store, GitHub: s.GitHub, Cancel: c.cancelRuns, Log: log}
+	if err := s.Watch.Load(time.Now()); err != nil {
+		log.Error("some jobs that were running before the restart aren't watched", "error", err)
+	}
+
 	ln, err := net.Listen("tcp", c.listen)
 	if err != nil {
 		return err
@@ -159,6 +183,7 @@ func run(ctx context.Context, c *config, log *slog.Logger) error {
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
 	go s.Policies.Watch(ctx, c.refresh)
+	go s.Watch.Run(ctx)
 	go prune(ctx, s.Store, log)
 	go func() {
 		<-ctx.Done()

@@ -3,6 +3,7 @@ package monitor
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -212,19 +213,33 @@ func TestReportGroupsConnections(t *testing.T) {
 func TestReportAlerts(t *testing.T) {
 	m := newJob(t)
 	system := Chain{proc(70, "/usr/sbin/tool", -90), systemd}
-	m.Alert(sec(11), step(1, 110, "/usr/bin/head"), policy.AlertRunnerMemory, "process 50")
-	m.Alert(sec(12), system, policy.AlertRunnerMemory, "process 50")
-	m.Alert(sec(13), system, policy.AlertEBPF, "")
-	m.Alert(sec(14), Chain{proc(71, "/usr/bin/runc", 14), shim, systemd}, policy.AlertEBPF, "")
-	m.Alert(sec(21), step(2, 210, "/usr/bin/cat"), policy.AlertCredentials, "/home/runner/.aws/credentials")
+	m.Alert(sec(11), step(1, 110, "/usr/bin/head"), policy.AlertRunnerMemory, "process 50", false)
+	m.Alert(sec(12), system, policy.AlertRunnerMemory, "process 50", false)
+	m.Alert(sec(13), system, policy.AlertEBPF, "", false)
+	m.Alert(sec(14), Chain{proc(71, "/usr/bin/runc", 14), shim, systemd}, policy.AlertEBPF, "", false)
+	m.Alert(sec(21), step(2, 210, "/usr/bin/cat"), policy.AlertCredentials, "/home/runner/.aws/credentials", false)
+	m.Alert(sec(22), step(2, 211, "/usr/bin/bpftool"), policy.AlertEBPF, "", true)
+	m.Alert(sec(22), step(2, 211, "/usr/bin/bpftool"), policy.AlertEBPF, "", true)
+	// Nobody knows who stops ci-guard, but it matters most.
+	m.Tampering(sec(23), "the gateway stopped")
+	m.Tampering(sec(-5), "monitoring stopped")
 	r := m.Report(sec(60))
 	var got []string
 	for _, a := range r.Alerts {
-		got = append(got, fmt.Sprintf("%s %s %v", a.Name, a.Source, a.High))
+		got = append(got, fmt.Sprintf("%s %s %v %v %v", a.Name, a.Source, a.Steps, a.High, a.Blocked))
 	}
-	want := []string{"runner-memory-access step true", "runner-memory-access system true", "credential-access step false"}
+	want := []string{
+		"tampering system [] true false", "runner-memory-access step [1] true false", "runner-memory-access system [] true false",
+		"credential-access step [2] false false", "ebpf-load step [2] true true", "tampering step [2] true false",
+	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+	if got, want := m.AlertCounts(), map[string]int{"runner-memory-access": 2, "credential-access": 1, "ebpf-load": 2, "tampering": 2}; !maps.Equal(got, want) {
+		t.Errorf("counts %v, want %v", got, want)
+	}
+	if s := r.Markdown(); !strings.Contains(s, "**Loaded an eBPF program into the kernel** (blocked)") || !strings.Contains(s, "the gateway stopped") {
+		t.Errorf("summary: %s", s)
 	}
 }
 
@@ -261,7 +276,7 @@ func TestMarkdownIsEscaped(t *testing.T) {
 	p := proc(100, "/tmp/"+evil, 10)
 	p.Args = evil
 	m.Connect(sec(11), Chain{p, worker}, Flow{Protocol: evil, Server: dest("198.51.100.1:443")})
-	m.Alert(sec(11), Chain{p, worker}, policy.AlertCredentials, evil)
+	m.Alert(sec(11), Chain{p, worker}, policy.AlertCredentials, evil, false)
 	m.Gap(evil)
 	s := m.Report(sec(60)).Markdown()
 	for _, bad := range []string{"<img", "](", "`c`", "@octocat", "**b**", "&lt;", "https://", "a|b"} {

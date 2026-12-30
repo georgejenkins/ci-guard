@@ -1,0 +1,54 @@
+# Stops programs from connecting to anything that the gateway doesn't handle.
+# Loaded only in enforce mode. The gateway's firewall refuses the same
+# connections, so this is a second layer. It must never be the stricter one.
+#
+# security_socket_connect runs before the kernel does anything for connect().
+# Ports 53, 80 and 443 are open because the gateway redirects them.
+# connect() on a UDP socket sends nothing. Programs use it to pick a route, and
+# they can send without it, so UDP is left to the firewall.
+#
+# {{ADDRESSES}} are the VM's own, those of its cloud's services and, if the job
+# may run containers, private networks. {{AGENT}} is the agent's process ID.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "ci-guard-proxy-only-egress"
+spec:
+  options:
+  - name: "policy-mode"
+    value: "enforce"
+  - name: "disable-kprobe-multi"
+    value: "1"
+  kprobes:
+  - call: "security_socket_connect"
+    syscall: false
+    args:
+    - index: 0
+      type: "socket"
+    - index: 1
+      type: "sockaddr"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Protocol"
+        values: ["IPPROTO_UDP"]
+      matchActions:
+      - action: NoPost
+    - matchPIDs:
+      - operator: NotIn
+        followForks: false
+        isNamespacePID: false
+        values: [{{AGENT}}]
+      matchArgs:
+      - index: 1
+        operator: "Family"
+        values: ["AF_INET", "AF_INET6"]
+      - index: 1
+        operator: "NotSPort"
+        values: ["53", "80", "443"]
+      - index: 1
+        operator: "NotSAddr"
+        values: [{{ADDRESSES}}]
+      matchActions:
+      - action: Override
+        argError: -1

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/georgejenkins/musical-spork/internal/policy"
 	"github.com/georgejenkins/musical-spork/internal/runnerlog"
 )
 
@@ -35,16 +36,18 @@ type Connection struct {
 	Count    int
 	Protocol string
 	Dest     netip.AddrPort // the port is 0 if the protocol has none
+	Denied   bool           // Tetragon stopped it
 	Chain    Chain
 }
 
 // Alert is something a build step rarely needs to do.
 type Alert struct {
-	Time   time.Time
-	Count  int
-	Name   string
-	Detail string
-	Chain  Chain
+	Time    time.Time
+	Count   int
+	Name    string
+	Detail  string
+	Blocked bool
+	Chain   Chain // empty if it isn't known who did it
 }
 
 // Container is a Docker container.
@@ -91,7 +94,10 @@ type connectionKey struct {
 	dest     netip.AddrPort
 }
 
-type alertKey struct{ execID, name, detail string }
+type alertKey struct {
+	execID, name, detail string
+	blocked              bool
+}
 
 // Monitor holds a job's activity. It is safe for concurrent use.
 type Monitor struct {
@@ -159,14 +165,45 @@ func (m *Monitor) Connect(t time.Time, chain Chain, flow Flow) {
 	m.connections[key] = &Connection{First: t, Count: 1, Protocol: flow.Protocol, Dest: flow.Server, Chain: m.repair(chain)}
 }
 
-// Alert records an alert.
-func (m *Monitor) Alert(t time.Time, chain Chain, name, detail string) {
+// Deny records a connection that Tetragon stopped before the kernel did
+// anything for it.
+func (m *Monitor) Deny(t time.Time, chain Chain, protocol string, server netip.AddrPort) {
 	if len(chain) == 0 {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := alertKey{chain[0].ExecID, name, detail}
+	key := connectionKey{chain[0].ExecID, protocol, server}
+	if c := m.connections[key]; c != nil {
+		c.Count++
+		c.Denied = true
+	} else if len(m.connections) < maxConnections {
+		m.connections[key] = &Connection{First: t, Count: 1, Protocol: protocol, Dest: server, Chain: m.repair(chain), Denied: true}
+	} else {
+		m.dropped++
+	}
+}
+
+// Tampering records that something stopped or changed ci-guard, if it isn't
+// known what did.
+func (m *Monitor) Tampering(t time.Time, detail string) {
+	m.alert(t, nil, policy.AlertTampering, detail, false)
+}
+
+// Alert records an alert. blocked means that the attempt failed.
+func (m *Monitor) Alert(t time.Time, chain Chain, name, detail string, blocked bool) {
+	if len(chain) > 0 {
+		m.alert(t, chain, name, detail, blocked)
+	}
+}
+
+func (m *Monitor) alert(t time.Time, chain Chain, name, detail string, blocked bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := alertKey{name: name, detail: detail, blocked: blocked}
+	if len(chain) > 0 {
+		key.execID = chain[0].ExecID
+	}
 	if a := m.alerts[key]; a != nil {
 		a.Count++
 		return
@@ -175,7 +212,7 @@ func (m *Monitor) Alert(t time.Time, chain Chain, name, detail string) {
 		m.dropped++
 		return
 	}
-	m.alerts[key] = &Alert{Time: t, Count: 1, Name: name, Detail: detail, Chain: m.repair(chain)}
+	m.alerts[key] = &Alert{Time: t, Count: 1, Name: name, Detail: detail, Blocked: blocked, Chain: m.repair(chain)}
 }
 
 // DockerClient records that a process connected to the Docker daemon.

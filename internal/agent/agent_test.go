@@ -49,7 +49,7 @@ func TestFindRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(r.pids, []int{40, 50}) || r.root != root || r.log != root+"/_diag/Worker_1-utc.log" {
+	if !slices.Equal(r.pids, []int{40, 50}) || r.root != root || r.exe != root+"/bin/Runner.Worker" || r.log != root+"/_diag/Worker_1-utc.log" {
 		t.Errorf("got %+v", r)
 	}
 

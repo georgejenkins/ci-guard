@@ -23,6 +23,7 @@ var alertText = map[string]string{
 	policy.AlertKernelModule:  "Loaded a kernel module",
 	policy.AlertCredentials:   "Opened a credential file",
 	policy.AlertRawSocket:     "Opened a raw network socket",
+	policy.AlertTampering:     "Interfered with ci-guard",
 }
 
 // Markdown writes the job summary. Everything that comes from the job is
@@ -66,6 +67,9 @@ func (r *Report) Markdown() string {
 			what := alertText[a.Name]
 			if a.High {
 				what = "**" + what + "**"
+			}
+			if a.Blocked {
+				what += " (blocked)"
 			}
 			fmt.Fprintf(&b, "| %s%s | %s | %s | %s |\n", what, times(a.Count), r.stepNames(a.ReportOrigin), where(a.ReportOrigin), code(a.Detail))
 		}

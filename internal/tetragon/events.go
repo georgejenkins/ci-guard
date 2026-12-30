@@ -6,6 +6,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cilium/tetragon/api/v1/tetragon"
@@ -32,10 +33,15 @@ type Handler struct {
 	// lookups are recorded in another way.
 	Resolver netip.AddrPort
 	// Runner are the process IDs of the GitHub runner.
-	Runner []int
+	Runner     []int
+	protection atomic.Pointer[Protection]
 	// Canary is called when the agent's own test event arrives.
 	Canary func()
 }
+
+// Protect says what the policies that can block are for. It must be called
+// before they are loaded.
+func (h *Handler) Protect(p *Protection) { h.protection.Store(p) }
 
 // Handle records one event.
 func (h *Handler) Handle(res *tetragon.GetEventsResponse) {
@@ -80,6 +86,20 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 		}
 		return
 	}
+	if k.GetPolicyName() == egressPolicy {
+		if s, to := arg(args, 0).GetSockArg(), arg(args, 1).GetSockaddrArg(); s != nil && to != nil {
+			if server, err := address(to.GetAddr(), to.GetPort()); err == nil {
+				h.Monitor.Deny(t, chain, protocolName(s.GetProtocol()), server)
+			}
+		}
+		return
+	}
+	protection := h.protection.Load()
+	if protection == nil {
+		protection = new(Protection)
+	}
+	blocked := protection.Secrets && k.GetAction() == tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE
+	alert := func(name, detail string) { h.Monitor.Alert(t, chain, name, detail, blocked) }
 	switch k.GetFunctionName() {
 	case "tcp_connect":
 		if s := arg(args, 0).GetSockArg(); s != nil {
@@ -93,23 +113,27 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 		if setsDockerRules(k) {
 			return
 		}
-		h.Monitor.Alert(t, chain, policy.AlertRawSocket, socketName(intArg(args, 0)))
+		alert(policy.AlertRawSocket, socketName(intArg(args, 0)))
 	case "security_ptrace_access_check":
 		target := int(intArg(args, 0))
 		switch {
 		case slices.Contains(h.Runner, target):
-			h.Monitor.Alert(t, chain, policy.AlertRunnerMemory, fmt.Sprintf("process %d", target))
+			alert(policy.AlertRunnerMemory, fmt.Sprintf("process %d", target))
+		case slices.Contains(protection.Guard, target):
+			alert(policy.AlertTampering, "tried to access the memory of ci-guard")
 		case target != pid:
-			h.Monitor.Alert(t, chain, policy.AlertProcessMemory, fmt.Sprintf("process %d", target))
+			alert(policy.AlertProcessMemory, fmt.Sprintf("process %d", target))
 		}
+	case "security_task_kill":
+		alert(policy.AlertTampering, fmt.Sprintf("sent signal %d to ci-guard", intArg(args, 1)))
 	case "security_bpf":
-		h.Monitor.Alert(t, chain, policy.AlertEBPF, "")
+		alert(policy.AlertEBPF, "")
 	case "security_kernel_read_file":
-		h.Monitor.Alert(t, chain, policy.AlertKernelModule, redact.Text(arg(args, 0).GetFileArg().GetPath()))
+		alert(policy.AlertKernelModule, redact.Text(arg(args, 0).GetFileArg().GetPath()))
 	case "security_kernel_load_data":
-		h.Monitor.Alert(t, chain, policy.AlertKernelModule, "")
+		alert(policy.AlertKernelModule, "")
 	case "security_file_open":
-		h.Monitor.Alert(t, chain, policy.AlertCredentials, redact.Text(arg(args, 0).GetFileArg().GetPath()))
+		alert(policy.AlertCredentials, redact.Text(arg(args, 0).GetFileArg().GetPath()))
 	case "security_socket_connect":
 		h.Monitor.DockerClient(t, chain)
 	}

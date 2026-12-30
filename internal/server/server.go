@@ -24,7 +24,12 @@ type Server struct {
 	Store    *Store
 	// GitHub confirms that jobs are running. Without it, a token is enough.
 	GitHub *GitHub
-	Log    *slog.Logger
+	// Watch notices jobs whose agent is stopped or missing.
+	Watch *Watch
+	// EventSecret is the GitHub App's webhook secret, or empty if GitHub sends
+	// no events.
+	EventSecret []byte
+	Log         *slog.Logger
 }
 
 // Handler returns the server's HTTP interface.
@@ -34,6 +39,10 @@ func (s *Server) Handler() http.Handler {
 		io.WriteString(w, "ok\n")
 	})
 	mux.HandleFunc("POST "+api.BindPath, s.bind)
+	mux.HandleFunc("POST "+api.HealthPath, s.health)
+	if len(s.EventSecret) > 0 {
+		mux.HandleFunc("POST "+EventsPath, s.events)
+	}
 	return mux
 }
 
@@ -102,6 +111,7 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	s.Watch.Bound(b, time.Now())
 	log := s.Log.With(jobAttrs(id)...)
 	switch {
 	case created:
@@ -124,7 +134,7 @@ type refusal struct {
 // choose makes the policy for a job that has none yet.
 func (s *Server) choose(ctx context.Context, id *Identity, key string) (*Binding, *refusal) {
 	set, now := s.Policies.Current(), time.Now().UTC()
-	b := &Binding{Identity: *id, BindResponse: api.BindResponse{Key: key, Version: set.Version, Time: now}}
+	b := &Binding{Identity: *id, BindResponse: api.BindResponse{Job: refOf(id).key(), Key: key, Version: set.Version, Time: now}}
 	c, e, reason := set.For(id.job(), id.Repository, now)
 	if c != nil {
 		b.Name = c.Name

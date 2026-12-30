@@ -4,7 +4,6 @@ package agent
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,15 +76,13 @@ type agent struct {
 	runner     *runner
 	hasDocker  bool
 	monitor    *monitor.Monitor
+	handler    *tetragon.Handler
 	tetragon   *tetragon.Tetragon
 	canary     chan struct{}
-	canaryBusy chan struct{} // holds one value while a test event is awaited
-	stopped    atomic.Bool   // events no longer arrive
-	// key is the private half of the key that the job's policy is bound to.
-	// It is nil if the policy server was not used.
-	key    ed25519.PrivateKey
-	events *events                // nil if there is no gateway
-	allows func(host string) bool // whether the policy lists a host
+	canaryBusy chan struct{}          // holds one value while a test event is awaited
+	stopped    atomic.Bool            // events no longer arrive
+	events     *events                // nil if there is no gateway
+	allows     func(host string) bool // whether the policy lists a host
 
 	mu     sync.Mutex
 	health Health
@@ -141,8 +138,10 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 		err = errors.Join(err, runnerErr)
 	}
 	network := make(chan error, 1)
+	var config *gateway.Config
 	go func() {
-		c, err := a.startNetwork(startCtx, setup)
+		c, err := a.startNetwork(ctx, startCtx, setup)
+		config = c
 		if a.isEnforced() && c != nil {
 			// This is needed after a failure too, because some steps always run.
 			err = errors.Join(err, a.lock(ctx, startCtx, c, setup.Installer))
@@ -150,9 +149,13 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 		network <- err
 	}()
 	if err == nil {
-		err = a.startMonitor(ctx, startCtx)
+		// Its policies must go on blocking if a step manages to stop it.
+		err = a.startMonitor(ctx, startCtx, setup.expectsPolicy())
 	}
 	if err = errors.Join(err, <-network); err != nil {
+		return err
+	}
+	if err := a.protect(startCtx, config); err != nil {
 		return err
 	}
 	// Docker may have been restarted, so nothing could follow it before.
@@ -163,35 +166,36 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 	if a.events != nil {
 		a.events.handle = record(a.monitor)
 		go a.followGateway(ctx)
+		go a.sayAlive(ctx)
 	}
 	go a.checkHealth(ctx)
 	return nil
 }
 
 // startMonitor begins to record what the job's processes do.
-func (a *agent) startMonitor(ctx, startCtx context.Context) error {
+func (a *agent) startMonitor(ctx, startCtx context.Context, stay bool) error {
 	workerLog, err := os.Open(a.runner.log)
 	if err != nil {
 		return err
 	}
 	steps := runnerlog.New()
-	if a.tetragon, err = tetragon.Start(startCtx, filepath.Join(Dir, "tetragon"), RunDir, a.log); err != nil {
+	if a.tetragon, err = tetragon.Start(startCtx, filepath.Join(Dir, "tetragon"), RunDir, stay, a.log); err != nil {
 		return err
 	}
 	stream, err := a.tetragon.Subscribe(ctx)
 	if err != nil {
 		return err
 	}
-	if err := a.tetragon.LoadPolicies(startCtx, a.runner.root); err != nil {
+	if err := a.tetragon.Record(startCtx); err != nil {
 		return err
 	}
 	started := time.Now()
-	a.monitor = monitor.New(steps, started, a.runner.pids)
 	a.mu.Lock()
+	a.monitor = monitor.New(steps, started, a.runner.pids)
 	a.health.Started = started
 	a.mu.Unlock()
 
-	h := &tetragon.Handler{
+	a.handler = &tetragon.Handler{
 		Monitor:  a.monitor,
 		Self:     []int{os.Getpid(), a.tetragon.PID()},
 		Program:  filepath.Join(Dir, agentUnit),
@@ -210,13 +214,11 @@ func (a *agent) startMonitor(ctx, startCtx context.Context) error {
 			ev, err := stream.Recv()
 			if err != nil {
 				if ctx.Err() == nil {
-					a.stopped.Store(true)
-					a.problem("Tetragon's event stream ended, so later activity is missing.")
-					fmt.Fprintln(a.log, "event stream:", err)
+					a.stop("Tetragon's event stream ended, so later activity is missing.", err)
 				}
 				return
 			}
-			h.Handle(ev)
+			a.handler.Handle(ev)
 		}
 	}()
 	go func() {
@@ -231,10 +233,12 @@ func (a *agent) startMonitor(ctx, startCtx context.Context) error {
 
 // startNetwork gets the job's policy and starts the gateway with it. If there
 // should be a policy but isn't, the network closes.
-func (a *agent) startNetwork(ctx context.Context, setup *Setup) (*gateway.Config, error) {
+func (a *agent) startNetwork(ctx, startCtx context.Context, setup *Setup) (*gateway.Config, error) {
 	b := newBinder(setup)
-	j, policyErr := b.policy(ctx)
-	a.key = b.key
+	j, policyErr := b.policy(startCtx)
+	if b.key != nil {
+		go a.reportHealth(ctx, b)
+	}
 	if policyErr != nil {
 		policyErr = fmt.Errorf("this job has no policy: %w", policyErr)
 		strict := policy.StrictDefault().WithRepository("")
@@ -250,7 +254,7 @@ func (a *agent) startNetwork(ctx context.Context, setup *Setup) (*gateway.Config
 			c.Policy = &p
 		}
 		var err error
-		if c.Authority, err = gateway.NewAuthority(j.policy); err != nil {
+		if c.Authority, err = gateway.NewAuthority(c); err != nil {
 			return nil, errors.Join(policyErr, err)
 		}
 	}
@@ -267,7 +271,7 @@ func (a *agent) startNetwork(ctx context.Context, setup *Setup) (*gateway.Config
 		a.problem(j.problem)
 	}
 
-	err := startGateway(ctx, c, enforce)
+	err := startGateway(startCtx, c, enforce)
 	switch {
 	case err == nil:
 		a.events = new(events)
@@ -369,9 +373,7 @@ func (a *agent) checkHealth(ctx context.Context) {
 		err := a.check(checkCtx)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			a.stopped.Store(true)
-			a.problem(fmt.Sprintf("Monitoring stopped working at %s.", time.Now().UTC().Format("15:04:05 UTC")))
-			fmt.Fprintln(a.log, "health:", err)
+			a.stop(fmt.Sprintf("Monitoring stopped working at %s.", now()), err)
 			return // one report is enough; nothing here repairs itself
 		}
 		if a.events == nil {
@@ -381,11 +383,31 @@ func (a *agent) checkHealth(ctx context.Context) {
 		err = a.events.sync(syncCtx)
 		cancel()
 		if err != nil && !errors.Is(err, errNoGateway) && ctx.Err() == nil {
-			a.problem(fmt.Sprintf("The gateway stopped answering at %s.", time.Now().UTC().Format("15:04:05 UTC")))
-			fmt.Fprintln(a.log, "health:", err)
+			a.tampered(fmt.Sprintf("The gateway stopped answering at %s.", now()), "the gateway stopped answering", err)
+			return
+		}
+		if err := a.checkFirewall(ctx); err != nil && ctx.Err() == nil {
+			a.tampered(fmt.Sprintf("The firewall no longer refused traffic at %s.", now()), "the firewall's rules stopped working", err)
 			return
 		}
 	}
+}
+
+func now() string { return time.Now().UTC().Format("15:04:05 UTC") }
+
+// stop records that the agent no longer sees what steps do.
+func (a *agent) stop(problem string, err error) {
+	if a.stopped.Swap(true) {
+		return
+	}
+	a.tampered(problem, "monitoring stopped", err)
+}
+
+// tampered records a problem that a step may have caused.
+func (a *agent) tampered(problem, detail string, err error) {
+	a.problem(problem)
+	a.monitor.Tampering(time.Now(), detail)
+	fmt.Fprintf(a.log, "%s: %v\n", detail, err)
 }
 
 func (a *agent) getHealth() Health {

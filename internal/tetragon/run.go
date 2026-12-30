@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -30,11 +31,15 @@ type Tetragon struct {
 	conn   *grpc.ClientConn
 	client tetragon.FineGuidanceSensorsClient
 	exited chan struct{}
+
+	mu     sync.Mutex
+	loaded map[string]tetragon.TracingPolicyMode // by the policy's name
 }
 
 // Start runs Tetragon from dir, with its socket in runDir, and waits until it
-// answers. Its log goes to log.
-func Start(ctx context.Context, dir, runDir string, log io.Writer) (*Tetragon, error) {
+// answers. Its log goes to log. If stay is set, its policies go on blocking
+// after it has stopped.
+func Start(ctx context.Context, dir, runDir string, stay bool, log io.Writer) (*Tetragon, error) {
 	socket := filepath.Join(runDir, "tetragon.sock")
 	empty := filepath.Join(runDir, "no-policies")
 	if err := os.MkdirAll(empty, 0o700); err != nil {
@@ -50,12 +55,13 @@ func Start(ctx context.Context, dir, runDir string, log io.Writer) (*Tetragon, e
 		"--metrics-server", metricsAddress,
 		"--health-server-address", "", // would listen on every interface
 		"--export-filename", "", // no events on disk
+		fmt.Sprintf("--keep-sensors-on-exit=%t", stay),
 	)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
 	cmd.Stdout, cmd.Stderr = log, log
 	// Tetragon must not outlive the agent, which would leave it unwatched.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
-	t := &Tetragon{cmd: cmd, exited: make(chan struct{})}
+	t := &Tetragon{cmd: cmd, exited: make(chan struct{}), loaded: make(map[string]tetragon.TracingPolicyMode)}
 	started := make(chan error)
 	go func() {
 		// The signal comes when the thread that started Tetragon ends, so keep
@@ -128,37 +134,61 @@ func (t *Tetragon) Subscribe(ctx context.Context) (tetragon.FineGuidanceSensors_
 	})
 }
 
-// LoadPolicies loads every policy and checks that all of them are active.
-func (t *Tetragon) LoadPolicies(ctx context.Context, runnerRoot string) error {
-	want, err := policies(runnerRoot)
+// Record loads the policies that record what happens.
+func (t *Tetragon) Record(ctx context.Context) error {
+	list, err := recording()
 	if err != nil {
 		return err
 	}
-	for name, yaml := range want {
-		if _, err := t.client.AddTracingPolicy(ctx, &tetragon.AddTracingPolicyRequest{Yaml: yaml}); err != nil {
-			return fmt.Errorf("loading policy %s: %w", name, err)
+	return t.load(ctx, list)
+}
+
+// Protect loads the policies that can block.
+func (t *Tetragon) Protect(ctx context.Context, p *Protection) error {
+	list, err := p.policies()
+	if err != nil {
+		return err
+	}
+	return t.load(ctx, list)
+}
+
+func (t *Tetragon) load(ctx context.Context, list []tracingPolicy) error {
+	for _, p := range list {
+		if _, err := t.client.AddTracingPolicy(ctx, &tetragon.AddTracingPolicyRequest{Yaml: p.yaml}); err != nil {
+			return fmt.Errorf("loading policy %s: %w", p.name, err)
 		}
+		t.mu.Lock()
+		t.loaded[p.name] = p.mode
+		t.mu.Unlock()
 	}
 	return t.CheckPolicies(ctx)
 }
 
-// CheckPolicies returns an error unless every policy is loaded and enabled.
+// CheckPolicies returns an error unless every policy that was loaded is still
+// there, enabled and in the same mode.
 func (t *Tetragon) CheckPolicies(ctx context.Context) error {
 	res, err := t.client.ListTracingPolicies(ctx, &tetragon.ListTracingPoliciesRequest{})
 	if err != nil {
 		return err
 	}
-	enabled := make(map[string]bool)
-	for _, p := range res.GetPolicies() {
-		if p.GetState() == tetragon.TracingPolicyState_TP_STATE_ENABLED {
-			enabled[p.GetName()] = true
-		} else {
-			err = errors.Join(err, fmt.Errorf("policy %s is %s: %s", p.GetName(), p.GetState(), p.GetError()))
-		}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return checkPolicies(res.GetPolicies(), t.loaded)
+}
+
+func checkPolicies(list []*tetragon.TracingPolicyStatus, want map[string]tetragon.TracingPolicyMode) (err error) {
+	have := make(map[string]*tetragon.TracingPolicyStatus)
+	for _, p := range list {
+		have[p.GetName()] = p
 	}
-	for _, name := range []string{connectionsPolicy, dnsPolicy, secretsPolicy, attributionPolicy} {
-		if !enabled[name] {
-			err = errors.Join(err, fmt.Errorf("policy %s is not enabled", name))
+	for name, mode := range want {
+		switch p := have[name]; {
+		case p == nil:
+			err = errors.Join(err, fmt.Errorf("policy %s is gone", name))
+		case p.GetState() != tetragon.TracingPolicyState_TP_STATE_ENABLED:
+			err = errors.Join(err, fmt.Errorf("policy %s is %s: %s", name, p.GetState(), p.GetError()))
+		case p.GetMode() != mode:
+			err = errors.Join(err, fmt.Errorf("policy %s has the mode %s", name, p.GetMode()))
 		}
 	}
 	return err

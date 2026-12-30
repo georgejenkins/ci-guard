@@ -19,6 +19,8 @@ type BindRequest struct {
 
 // BindResponse is the policy that holds for the job.
 type BindResponse struct {
+	// Job is what the server calls the job.
+	Job string `json:"job"`
 	// Key is the key that the job is bound to. If it isn't the one in the
 	// request, something else in the job asked first.
 	Key string `json:"key"`

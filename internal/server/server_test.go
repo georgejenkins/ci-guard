@@ -235,11 +235,14 @@ type fakeGitHub struct {
 	mu        sync.Mutex
 	installed bool
 	job       map[string]any // nil means not found
+	run       map[string]any
+	down      bool
 	commit    string
 	files     map[string]string
 	local     map[string]string // the repository's own policy, by branch
 	requests  []string
 	grants    []string
+	cancelled []string
 }
 
 func newFakeGitHub(t *testing.T) (*fakeGitHub, *GitHub) {
@@ -297,6 +300,17 @@ func newFakeGitHub(t *testing.T) (*fakeGitHub, *GitHub) {
 			json.NewEncoder(w).Encode(f.job)
 		}
 	})
+	mux.HandleFunc("GET /repos/example-org/api/actions/runs/9001", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer actions:api" {
+			http.Error(w, "", http.StatusForbidden)
+			return
+		}
+		json.NewEncoder(w).Encode(f.run)
+	})
+	mux.HandleFunc("POST /repos/example-org/api/actions/runs/9001/{how}", func(w http.ResponseWriter, r *http.Request) {
+		f.cancelled = append(f.cancelled, r.PathValue("how"))
+		w.WriteHeader(http.StatusAccepted)
+	})
 	contents := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "Bearer contents:policies" {
@@ -341,6 +355,10 @@ func newFakeGitHub(t *testing.T) (*fakeGitHub, *GitHub) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.requests = append(f.requests, r.Method+" "+r.URL.Path)
+		if f.down {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(f.Close)
@@ -372,7 +390,7 @@ func newFixture(t *testing.T) *fixture {
 	var g *GitHub
 	f.gh, g = newFakeGitHub(t)
 	f.gh.files = map[string]string{"build.yml": monitorPolicy, "pull.yml": pullPolicy}
-	f.server = &Server{Verifier: newVerifier(t, f.is), GitHub: g, Log: slog.New(slog.NewTextHandler(f.logs, nil))}
+	f.server = &Server{Verifier: newVerifier(t, f.is), GitHub: g, EventSecret: []byte(eventSecret), Log: slog.New(slog.NewTextHandler(f.logs, nil))}
 	f.open(t)
 	f.http = httptest.NewServer(f.server.Handler())
 	t.Cleanup(f.http.Close)
@@ -388,6 +406,10 @@ func (f *fixture) open(t *testing.T) {
 	}
 	repo := &Repo{GitHub: f.server.GitHub, Repository: "example-org/policies", Folder: "ci"}
 	if f.server.Policies, err = OpenPolicies(t.Context(), repo, filepath.Join(f.data, "policies.json"), f.server.Log); err != nil {
+		t.Fatal(err)
+	}
+	f.server.Watch = &Watch{Policies: f.server.Policies, Store: f.server.Store, GitHub: f.server.GitHub, Log: f.server.Log}
+	if err := f.server.Watch.Load(time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }

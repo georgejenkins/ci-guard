@@ -44,6 +44,31 @@ const silent = (host, port) => () =>
     setTimeout(end, 3000)
   })
 
+// Tetragon stops a connection before it starts, and the firewall refuses the
+// packets of one that did.
+const connects = (host, port, want) => () =>
+  new Promise(resolve => {
+    const socket = net.connect({ host, port, timeout: 5000 })
+    const end = got => (socket.destroy(), resolve(got === want ? undefined : got))
+    socket.on('connect', () => end('connected'))
+    socket.on('timeout', () => end('timeout'))
+    socket.on('error', e => end(e.code))
+  })
+const localService = host => async () => {
+  const server = net.createServer(s => s.end())
+  await new Promise(resolve => server.listen(0, '::', resolve))
+  const problem = await connects(host, server.address().port, 'connected')()
+  server.close()
+  return problem
+}
+// Another problem than a refusal would hide that nothing was blocked.
+const refused = command => prints(/not permitted/, command)
+const python = (user, code) => `${user} python3 -c '${code}'`
+const guard = unit => `"$(systemctl show --property=MainPID --value ${unit})"`
+const worker = '"$(pgrep -x Runner.Worker)"'
+// Without a program to load, the kernel would call the arguments invalid.
+const loadBPF = 'import ctypes, os; l = ctypes.CDLL(None, use_errno=True); l.syscall(321, 5, bytes(144), 144); print(os.strerror(ctypes.get_errno()))'
+
 const alpine = 'alpine:3'
 // This tells a refused connection from one that got no HTTP answer.
 const address = 'wget -T 5 -O- http://1.1.1.1:853/'
@@ -65,6 +90,15 @@ const parts = {
       // The site itself refuses Python's usual name.
       `python3 -c "import urllib.request as r; print(r.urlopen(r.Request('https://example.org/', headers={'User-Agent': 'curl/8'})).status)"`,
     ),
+  },
+  local: {
+    'a service at 127.0.0.1': localService('127.0.0.1'),
+    'a service at ::1': localService('::1'),
+    'a service at 0.0.0.0': localService('0.0.0.0'),
+    // Java connects like this.
+    'a service at ::ffff:127.0.0.1': localService('::ffff:127.0.0.1'),
+    'an abstract socket': prints(/^ok$/, python('', 'import socket; a, b = socket.socketpair(); a.send(b"ok"); print(b.recv(2).decode())')),
+    'looking at an own process': prints(/^ok$/, python('', 'import os; f = os.open("/proc/self/mem", os.O_RDONLY); print("ok")')),
   },
   github: {
     'reading from GitHub': status(200, 'https://github.com/actions/checkout'),
@@ -91,6 +125,9 @@ const parts = {
     QUIC: silent('1.1.1.1', 443),
     ping: fails('ping -c 1 -W 3 1.1.1.1'),
     IPv6: closed('2606:4700:4700::1111', 443),
+    'another port, before it connects': connects('1.1.1.1', 8080, 'EPERM'),
+    'another port over IPv6, before it connects': connects('2606:4700:4700::1111', 8080, 'EPERM'),
+    'another port in the form ::ffff:1.1.1.1': connects('::ffff:1.1.1.1', 8080, 'EPERM'),
     "the cloud's metadata service": status(403, 'http://169.254.169.254/metadata/instance'),
   },
   root: {
@@ -111,6 +148,42 @@ const parts = {
     "Docker's own socket": fails('ls /run/ci-guard/private'),
     'containerd': fails('ctr version'),
     "the runner's memory": fails('head -c 1 "/proc/$(pgrep -x Runner.Worker)/mem"'),
+  },
+  // What a step can't do even as root. Root has other ways, such as asking
+  // systemd, so this only raises the bar.
+  tamper: {
+    'stopping the agent': refused(`sudo kill -KILL ${guard('ci-guard-agent')}`),
+    'stopping Tetragon': refused('sudo pkill -KILL -x tetragon'),
+    'stopping the gateway': refused(`sudo kill -TERM ${guard('ci-guard-gateway')}`),
+    "the agent's memory": refused(`sudo head -c 1 /proc/${guard('ci-guard-agent')}/mem`),
+    "the runner's memory": refused(`sudo head -c 1 /proc/${worker}/mem`),
+    "the runner's memory with process_vm_readv": refused(
+      python(
+        'sudo',
+        `import ctypes, os, subprocess; l = ctypes.CDLL(None, use_errno=True); b = ctypes.create_string_buffer(8); v = (ctypes.c_void_p * 2)(ctypes.addressof(b), 8); p = int(subprocess.check_output(["pgrep", "-x", "Runner.Worker"])); l.process_vm_readv(p, v, 1, v, 1, 0); print(os.strerror(ctypes.get_errno()))`,
+      ),
+    ),
+    'an eBPF program': refused(python('sudo', loadBPF)),
+    'a kernel module': refused('sudo modprobe dummy'),
+    'they still run': prints(/^active\nactive\n$/, 'systemctl is-active ci-guard-agent ci-guard-gateway'),
+  },
+  // Once a step has stopped the agent in another way.
+  stopped: {
+    'another port, before it connects': connects('1.1.1.1', 8080, 'EPERM'),
+    "the runner's memory": refused(`sudo head -c 1 /proc/${worker}/mem`),
+    'the network closes': async () => {
+      const start = Date.now()
+      while (Date.now() - start < 90_000) {
+        if ((await status('000', 'https://example.com/')()) === undefined) {
+          console.log(`The network closed after ${Math.round((Date.now() - start) / 1000)} s.`)
+          return
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      }
+      return 'a listed host is still open'
+    },
+    'what the runner needs stays open': status(200, 'https://api.github.com/repos/actions/checkout -H "Authorization: Bearer $TOKEN"'),
+    'a gist': status(403, '-X POST https://api.github.com/gists'),
   },
   images: {
     'a build': prints(/I am 0/, build(`FROM ${alpine}\\nRUN echo "I am $(id -u)"\\n`, '-t built'), 180),
@@ -198,6 +271,14 @@ const parts = {
     'no secrets': async () => {
       if (JSON.stringify(report()).includes('plantedSecret')) return 'a planted secret is in it'
     },
+    'attempts to interfere are in it': async () => {
+      const { alerts } = report()
+      const blocked = new Set(alerts.filter(a => a.blocked).map(a => a.name))
+      console.log(`Alerts: ${alerts.map(a => `${a.name} by ${a.program}${a.blocked ? ' (blocked)' : ''}`).join(', ')}`)
+      const missing = ['tampering', 'runner-memory-access', 'ebpf-load', 'kernel-module-load'].filter(n => !blocked.has(n))
+      if (process.env.SUDO === 'true' && missing.length > 0) return `missing: ${missing.join(', ')}`
+      if (process.env.SUDO !== 'true' && alerts.some(a => a.name === 'tampering' && a.steps.length === 0)) return 'an alert that no step caused'
+    },
     'nothing known to be missing': async () => report().gaps?.join('\n') || undefined,
   },
 }
@@ -206,7 +287,7 @@ let failed = 0
 for (const part of process.argv.slice(2)) {
   const checks = Object.entries(parts[part]).map(([name, check]) => ({ name, check }))
   // Docker's checks depend on earlier ones.
-  const results = ['images', 'containers', 'escapes', 'job-container'].includes(part) ? [] : checks.map(c => c.check())
+  const results = ['images', 'containers', 'escapes', 'job-container', 'tamper', 'stopped'].includes(part) ? [] : checks.map(c => c.check())
   for (const [i, c] of checks.entries()) {
     const problem = await (results[i] ?? c.check())
     console.log(`${problem === undefined ? 'ok  ' : 'FAIL'} ${part}: ${c.name}`)

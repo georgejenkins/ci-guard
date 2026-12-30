@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/georgejenkins/musical-spork/internal/api"
@@ -87,6 +88,31 @@ func (s *Store) Create(b *Binding) (*Binding, bool, error) {
 		return nil, false, err
 	}
 	return b, true, syncDir(s.dir)
+}
+
+// Since returns the bindings that were made after a time.
+func (s *Store) Since(t time.Time) (list []*Binding, err error) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return nil, err
+	}
+	var errs []error
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil || info.ModTime().Before(t) {
+			continue
+		}
+		id, attempt, _ := strings.Cut(strings.TrimSuffix(e.Name(), ".json"), "-")
+		if !isID(id) || !isID(attempt) {
+			continue
+		}
+		b, err := s.Get(id, attempt)
+		if b != nil {
+			list = append(list, b)
+		}
+		errs = append(errs, err)
+	}
+	return list, errors.Join(errs...)
 }
 
 // Prune deletes bindings of jobs that ended long ago.

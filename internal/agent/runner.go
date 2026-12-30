@@ -17,6 +17,7 @@ import (
 type runner struct {
 	pids   []int
 	worker int    // the process that runs the job
+	exe    string // its program
 	uid    uint32 // its user
 	root   string // its folder, which varies between images
 	log    string // the open Worker_*.log
@@ -43,7 +44,7 @@ func findRunner(proc string) (*runner, error) {
 			if r.worker != 0 {
 				return nil, errors.New("found more than one Runner.Worker; only one job per VM is supported")
 			}
-			r.worker = pid
+			r.worker, r.exe = pid, exe
 			r.root = filepath.Dir(filepath.Dir(exe))
 		}
 	}

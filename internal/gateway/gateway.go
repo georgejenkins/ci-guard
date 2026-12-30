@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -32,6 +33,17 @@ type Config struct {
 	Interface string `json:"interface"`
 	// Containers means that the job may run containers.
 	Containers bool `json:"containers"`
+
+	closed bool
+	tick   time.Duration // for tests
+}
+
+// Closed returns what is left once nothing watches the job any more. The GitHub
+// runner can still report that the job failed, but nothing else works.
+func (c *Config) Closed() *Config {
+	p := policy.StrictDefault().WithRepository("")
+	p.RunnerHosts, p.Blocklist = c.Policy.RunnerHosts, c.Policy.Blocklist
+	return &Config{Policy: &p, Authority: c.Authority, closed: true, tick: c.tick}
 }
 
 func (c *Config) enforce() bool { return c.Policy != nil && c.Policy.Mode == policy.ModeEnforce }
@@ -61,7 +73,19 @@ const (
 	checkTimeout = 30 * time.Second
 	// maxEvents are kept until the agent has read them.
 	maxEvents = 200000
+
+	// Alive is the line that the reader sends while it still watches the job,
+	// and AliveInterval how often.
+	Alive         = "alive"
+	AliveInterval = checkInterval
+	// maxQuiet is how many checks in a row may find no such line. Starting to
+	// watch takes longer.
+	maxQuiet, maxQuietStart = 4, 30
 )
+
+// ErrQuiet means that nothing watches the job any more, so that its network has
+// to be closed.
+var ErrQuiet = errors.New("the agent stopped answering")
 
 type gateway struct {
 	config   *Config
@@ -70,6 +94,8 @@ type gateway struct {
 	proxy    *proxy
 	packets  *netfilter.Log
 	rules    io.Closer
+
+	alive atomic.Int64 // how often the reader said so
 
 	mu     sync.Mutex
 	events []Event
@@ -95,13 +121,27 @@ func Run(ctx context.Context, c *Config, l net.Listener, ready func(), log io.Wr
 	}
 	go g.serve(ctx, l)
 	ready()
-	tick := time.NewTicker(checkInterval)
+	interval := checkInterval
+	if c.tick > 0 {
+		interval = c.tick
+	}
+	tick := time.NewTicker(interval)
 	defer tick.Stop()
+	// This counts checks rather than time, because a VM can stand still.
+	quiet, heard := 0, int64(0)
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C:
+		}
+		if n := g.alive.Load(); n > heard {
+			quiet, heard = 0, n
+		} else {
+			quiet++
+		}
+		if c.enforce() && !c.closed && (quiet >= maxQuietStart || (heard > 0 && quiet >= maxQuiet)) {
+			return ErrQuiet
 		}
 		if err := g.check(ctx, checkTimeout); err != nil && ctx.Err() == nil {
 			return err
@@ -250,7 +290,11 @@ func (g *gateway) stream(ctx context.Context, c net.Conn) {
 	go func() {
 		defer cancel()
 		for lines := bufio.NewScanner(c); lines.Scan(); {
-			g.add(Event{Sync: lines.Text()})
+			if line := lines.Text(); line == Alive {
+				g.alive.Add(1)
+			} else {
+				g.add(Event{Sync: line})
+			}
 		}
 	}()
 	w := bufio.NewWriter(c)

@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"cmp"
+	"maps"
 	"net/netip"
 	"path"
 	"slices"
@@ -110,7 +111,7 @@ type ReportConnection struct {
 	// looked up and that have this address.
 	Hosts    []string  `json:"hosts"`
 	Internal bool      `json:"internal"`
-	Blocked  bool      `json:"blocked"` // the gateway refused all of them
+	Blocked  bool      `json:"blocked"` // all of them
 	Count    int       `json:"count"`
 	First    time.Time `json:"first"`
 }
@@ -118,11 +119,12 @@ type ReportConnection struct {
 // ReportAlert is an alert.
 type ReportAlert struct {
 	ReportOrigin
-	Name   string    `json:"name"`
-	High   bool      `json:"high"`
-	Detail string    `json:"detail,omitempty"`
-	Count  int       `json:"count"`
-	First  time.Time `json:"first"`
+	Name    string    `json:"name"`
+	High    bool      `json:"high"`
+	Detail  string    `json:"detail,omitempty"`
+	Blocked bool      `json:"blocked"` // the attempt failed
+	Count   int       `json:"count"`
+	First   time.Time `json:"first"`
 }
 
 // Report summarizes everything recorded so far.
@@ -194,6 +196,7 @@ func (m *Monitor) Report(now time.Time) *Report {
 				hosts = e.hosts
 			}
 		}
+		blocked = blocked || c.Denied
 		k := key{stepsKey(o.Steps), o.Container, o.Program, c.Protocol, o.Source, c.Dest, blocked}
 		if i, ok := index[k]; ok {
 			r.Connections[i].Count += c.Count
@@ -219,28 +222,57 @@ func (m *Monitor) Report(now time.Time) *Report {
 	}
 	m.reportRefused(r)
 
-	alerts := make([]*Alert, 0, len(m.alerts))
-	for _, a := range m.alerts {
-		alerts = append(alerts, a)
-	}
-	slices.SortFunc(alerts, func(a, b *Alert) int {
-		return cmp.Or(a.Time.Compare(b.Time), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Chain[0].ExecID, b.Chain[0].ExecID))
-	})
-	for _, a := range alerts {
-		o := m.reportOrigin(a.Time, a.Chain)
-		if !relevant(a, o) {
-			continue
-		}
+	m.eachAlert(func(a *Alert, o ReportOrigin) {
 		r.Alerts = append(r.Alerts, ReportAlert{
 			ReportOrigin: o,
 			Name:         a.Name,
 			High:         highConfidence(a.Name),
 			Detail:       a.Detail,
+			Blocked:      a.Blocked,
 			Count:        a.Count,
 			First:        a.Time,
 		})
-	}
+	})
 	return r
+}
+
+// eachAlert calls f with each alert that matters, oldest first. m.mu must be
+// held.
+func (m *Monitor) eachAlert(f func(*Alert, ReportOrigin)) {
+	alerts := slices.Collect(maps.Values(m.alerts))
+	id := func(a *Alert) string {
+		if len(a.Chain) == 0 {
+			return ""
+		}
+		return a.Chain[0].ExecID
+	}
+	slices.SortFunc(alerts, func(a, b *Alert) int {
+		return cmp.Or(a.Time.Compare(b.Time), cmp.Compare(a.Name, b.Name), cmp.Compare(id(a), id(b)), cmp.Compare(a.Detail, b.Detail))
+	})
+	for _, a := range alerts {
+		if o := m.alertOrigin(a); relevant(a, o) {
+			f(a, o)
+		}
+	}
+}
+
+func (m *Monitor) alertOrigin(a *Alert) ReportOrigin {
+	if len(a.Chain) > 0 {
+		return m.reportOrigin(a.Time, a.Chain)
+	}
+	if steps := m.log.At(a.Time); len(steps) > 0 {
+		return ReportOrigin{Steps: steps, Source: SourceStep, Method: MethodTime}
+	}
+	return ReportOrigin{Steps: []int{}, Source: SourceSystem}
+}
+
+// AlertCounts returns how many alerts of each name there are.
+func (m *Monitor) AlertCounts() map[string]int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	counts := make(map[string]int)
+	m.eachAlert(func(a *Alert, _ ReportOrigin) { counts[a.Name] += a.Count })
+	return counts
 }
 
 func (m *Monitor) reportOrigin(t time.Time, chain Chain) ReportOrigin {
@@ -271,7 +303,7 @@ func (o ReportOrigin) fromJob() bool {
 // job, such as runc loading an eBPF program for every container. Reading the
 // runner's memory is always reported, whoever does it.
 func relevant(a *Alert, o ReportOrigin) bool {
-	if a.Name == policy.AlertRunnerMemory {
+	if a.Name == policy.AlertRunnerMemory || len(a.Chain) == 0 {
 		return true
 	}
 	return o.Source != SourceSystem && o.Source != SourceRunner && !isDaemon(a.Chain[0])
@@ -279,7 +311,7 @@ func relevant(a *Alert, o ReportOrigin) bool {
 
 func highConfidence(name string) bool {
 	switch name {
-	case policy.AlertRunnerMemory, policy.AlertKernelModule, policy.AlertEBPF:
+	case policy.AlertRunnerMemory, policy.AlertKernelModule, policy.AlertEBPF, policy.AlertTampering:
 		return true
 	}
 	return false

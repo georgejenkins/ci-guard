@@ -58,6 +58,10 @@ func TestBlockedInReport(t *testing.T) {
 	m.Refuse(Refused{sec(24), "tcp", f.Server})
 	m.Refuse(Refused{sec(31), "protocol 253", netip.MustParseAddrPort("192.0.2.67:0")})
 
+	// Connections that Tetragon stopped. They never reach the firewall.
+	m.Deny(sec(25), node, "tcp", netip.MustParseAddrPort("192.0.2.68:22"))
+	m.Deny(sec(26), node, "tcp", netip.MustParseAddrPort("192.0.2.68:22"))
+
 	r := m.Report(sec(401))
 	var got []string
 	for _, q := range r.Requests {
@@ -79,6 +83,7 @@ func TestBlockedInReport(t *testing.T) {
 		"node [2] 192.0.2.66 443 [] true",
 		"node [2] 192.0.2.7 443 [codeload.github.com] false",
 		"node [2] 192.0.2.66 22 [] true",
+		"node [2] 192.0.2.68 22 [] true",
 		"unknown [3] 192.0.2.67 0 [] true",
 	)
 
@@ -88,7 +93,7 @@ func TestBlockedInReport(t *testing.T) {
 	failed, reached, _ := strings.Cut(after, "### Connections by step")
 	for part, want := range map[string][]string{
 		md: {
-			"Enforce mode: ci-guard blocked 5 destinations. Steps reached 2 destinations",
+			"Enforce mode: ci-guard blocked 6 destinations. Steps reached 2 destinations",
 			"narrowed by this repository's own policy at version <code>cdcdcdcdcdcd</code>",
 			"> This policy allows sudo&#46;", "- <code>dns&#58; evil&#46;example</code>",
 		},
@@ -97,6 +102,7 @@ func TestBlockedInReport(t *testing.T) {
 			"<code>api&#46;github&#46;com</code> <code>POST &#47;gists</code> ×2 | The policy doesn&#39;t allow this method and path&#46; |",
 			"<code>192&#46;0&#46;2&#46;66&#58;443</code> | It doesn&#39;t name a host&#46; |",
 			"<code>192&#46;0&#46;2&#46;66&#58;22</code> | Only DNS and ports 80 and 443 are open. |",
+			"<code>192&#46;0&#46;2&#46;68&#58;22</code> ×2 | Only DNS and ports 80 and 443 are open. |",
 			"| Deploy (likely) | <code>unknown</code> | <code>192&#46;0&#46;2&#46;67</code> PROTOCOL 253 |",
 		},
 		failed:  {"<code>codeload&#46;github&#46;com</code> | The server didn&#39;t answer&#46; |"},

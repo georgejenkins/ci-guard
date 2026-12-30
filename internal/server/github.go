@@ -33,7 +33,7 @@ type GitHub struct {
 	tokens map[tokenKey]installationToken
 }
 
-type tokenKey struct{ repository, permission string }
+type tokenKey struct{ repository, permission, access string }
 
 type installationToken struct {
 	Token     string    `json:"token"`
@@ -90,7 +90,11 @@ var errNoAccess = errors.New("the GitHub App has no access to the repository")
 
 // token returns a token for one repository with one read permission.
 func (g *GitHub) token(ctx context.Context, repository, permission string) (string, error) {
-	key := tokenKey{repository, permission}
+	return g.tokenFor(ctx, tokenKey{repository, permission, "read"})
+}
+
+func (g *GitHub) tokenFor(ctx context.Context, key tokenKey) (string, error) {
+	repository := key.repository
 	g.mu.Lock()
 	t := g.tokens[key]
 	g.mu.Unlock()
@@ -115,7 +119,7 @@ func (g *GitHub) token(ctx context.Context, repository, permission string) (stri
 	_, name, _ := strings.Cut(repository, "/")
 	data, err = g.Call(ctx, http.MethodPost, "/app/installations/"+strconv.FormatInt(inst.ID, 10)+"/access_tokens", app, github.JSON, map[string]any{
 		"repositories": []string{name},
-		"permissions":  map[string]string{permission: "read"},
+		"permissions":  map[string]string{key.permission: key.access},
 	})
 	if err != nil {
 		return "", err
@@ -140,36 +144,87 @@ var errNotRunning = errors.New("the job isn't running")
 // errNotStarted means that GitHub doesn't show the job as running yet.
 var errNotStarted = errors.New("GitHub doesn't show the job as running yet")
 
+// job is GitHub's record of a job.
+type job struct {
+	ID         json.Number `json:"id"`
+	RunID      json.Number `json:"run_id"`
+	RunAttempt json.Number `json:"run_attempt"`
+	Status     string      `json:"status"`
+}
+
+func (g *GitHub) job(ctx context.Context, repository, id string) (*job, error) {
+	token, err := g.token(ctx, repository, "actions")
+	if err != nil {
+		return nil, err
+	}
+	data, err := g.Call(ctx, http.MethodGet, "/repos/"+repository+"/actions/jobs/"+id, token, github.JSON, nil)
+	if err != nil {
+		return nil, err
+	}
+	j := new(job)
+	return j, json.Unmarshal(data, j)
+}
+
 // ConfirmJob checks with GitHub that the job in a token is running now.
 func (g *GitHub) ConfirmJob(ctx context.Context, id *Identity) error {
-	token, err := g.token(ctx, id.Repository, "actions")
-	if err != nil {
-		return err
-	}
-	data, err := g.Call(ctx, http.MethodGet, "/repos/"+id.Repository+"/actions/jobs/"+id.CheckRunID, token, github.JSON, nil)
+	j, err := g.job(ctx, id.Repository, id.CheckRunID)
 	if github.IsStatus(err, http.StatusNotFound) {
 		return errNotStarted
 	} else if err != nil {
 		return err
 	}
-	var job struct {
-		ID         json.Number `json:"id"`
-		RunID      json.Number `json:"run_id"`
-		RunAttempt json.Number `json:"run_attempt"`
-		Status     string      `json:"status"`
-	}
-	if err := json.Unmarshal(data, &job); err != nil {
-		return err
-	}
 	switch {
-	case job.ID.String() != id.CheckRunID || job.RunID.String() != id.RunID || job.RunAttempt.String() != id.RunAttempt:
+	case j.ID.String() != id.CheckRunID || j.RunID.String() != id.RunID || j.RunAttempt.String() != id.RunAttempt:
 		return fmt.Errorf("%w: GitHub's record of it differs from the token", errNotRunning)
-	case job.Status == "completed":
+	case j.Status == "completed":
 		return fmt.Errorf("%w: it has finished", errNotRunning)
-	case job.Status != "in_progress":
+	case j.Status != "in_progress":
 		return errNotStarted
 	}
 	return nil
+}
+
+// Running reports whether a job that has started is still running.
+func (g *GitHub) Running(ctx context.Context, ref jobRef) (bool, error) {
+	j, err := g.job(ctx, ref.Repository, ref.ID)
+	if github.IsStatus(err, http.StatusNotFound) {
+		return false, nil // someone deleted the run
+	} else if err != nil {
+		return false, err
+	}
+	return j.Status != "completed", nil
+}
+
+// Run returns GitHub's record of a job's workflow run.
+func (g *GitHub) Run(ctx context.Context, ref jobRef) (*run, error) {
+	token, err := g.token(ctx, ref.Repository, "actions")
+	if err != nil {
+		return nil, err
+	}
+	data, err := g.Call(ctx, http.MethodGet, "/repos/"+ref.Repository+"/actions/runs/"+ref.RunID, token, github.JSON, nil)
+	if err != nil {
+		return nil, err
+	}
+	r := new(run)
+	return r, json.Unmarshal(data, r)
+}
+
+// CancelRun stops a job's whole workflow run. GitHub can't stop a single job.
+// With force, steps that always run are stopped too.
+func (g *GitHub) CancelRun(ctx context.Context, ref jobRef, force bool) error {
+	token, err := g.tokenFor(ctx, tokenKey{ref.Repository, "actions", "write"})
+	if err != nil {
+		return err
+	}
+	how := "/cancel"
+	if force {
+		how = "/force-cancel"
+	}
+	_, err = g.Call(ctx, http.MethodPost, "/repos/"+ref.Repository+"/actions/runs/"+ref.RunID+how, token, github.JSON, nil)
+	if github.IsStatus(err, http.StatusConflict) {
+		return nil // it is over already
+	}
+	return err
 }
 
 // LocalPolicy returns a repository's own policy file and the commit it is from.

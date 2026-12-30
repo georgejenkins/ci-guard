@@ -98,6 +98,13 @@ func (s *Set) Find(j policy.Job) *Central {
 	return nil
 }
 
+// Covers reports whether a policy is for jobs of a repository.
+func (s *Set) Covers(repositoryID string) bool {
+	return slices.ContainsFunc(s.Policies, func(c Central) bool {
+		return c.File.Match.RepositoryID == "" || c.File.Match.RepositoryID == repositoryID
+	})
+}
+
 // For returns the central policy for a job in repository, which is owner/name.
 // c is nil and reason is set if the strict default applies.
 func (s *Set) For(j policy.Job, repository string, now time.Time) (c *Central, e policy.Effective, reason string) {

@@ -9,11 +9,10 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/georgejenkins/musical-spork/internal/policy"
 )
 
 // Authority signs the certificates for hosts whose traffic is decrypted. Each
@@ -26,11 +25,14 @@ type Authority struct {
 // validity is longer than any job runs.
 const validity = 7 * 24 * time.Hour
 
-// NewAuthority makes an authority for the hosts that a policy limits.
-func NewAuthority(p *policy.Effective) (*Authority, error) {
+// NewAuthority makes an authority for the hosts that a policy limits, now or
+// once the network is closed.
+func NewAuthority(c *Config) (*Authority, error) {
 	var domains []string
-	for _, r := range p.HTTPS {
-		domains = append(domains, strings.TrimPrefix(r.Host, "*."))
+	for _, r := range slices.Concat(c.Policy.HTTPS, c.Closed().Policy.HTTPS) {
+		if d := strings.TrimPrefix(r.Host, "*."); !slices.Contains(domains, d) {
+			domains = append(domains, d)
+		}
 	}
 	if len(domains) == 0 {
 		return nil, errors.New("the policy limits no hosts")

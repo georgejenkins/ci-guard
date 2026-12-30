@@ -42,6 +42,7 @@ func testPolicy(mode policy.Mode) *policy.Effective {
 // running is a gateway in this process, and the events it sent.
 type running struct {
 	stop      func() error
+	done      chan error
 	authority *Authority
 	socket    string
 	conn      net.Conn
@@ -54,7 +55,7 @@ func startGateway(t *testing.T, c *Config) *running {
 	r := &running{socket: filepath.Join(t.TempDir(), "s")}
 	if c.enforce() {
 		var err error
-		if c.Authority, err = NewAuthority(c.Policy); err != nil {
+		if c.Authority, err = NewAuthority(c); err != nil {
 			t.Fatal(err)
 		}
 		r.authority = c.Authority
@@ -71,6 +72,7 @@ func startGateway(t *testing.T, c *Config) *running {
 	case err := <-done:
 		t.Fatal(err)
 	}
+	r.done = done
 	r.stop = func() error { cancel(); return <-done }
 	r.connect(t)
 	return r
@@ -782,7 +784,7 @@ func TestKilled(t *testing.T) {
 	}
 	for _, mode := range []policy.Mode{policy.ModeMonitor, policy.ModeEnforce} {
 		c := &Config{Policy: testPolicy(mode)}
-		authority, err := NewAuthority(c.Policy)
+		authority, err := NewAuthority(c)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -827,8 +829,73 @@ func TestKilled(t *testing.T) {
 	}
 }
 
+// The network closes if nothing watches the job any more, and what is left is
+// enough for the runner to say that the job failed.
+func TestQuiet(t *testing.T) {
+	w := newWorld(t)
+	if w == nil {
+		return
+	}
+	const tick = 100 * time.Millisecond
+	c := &Config{Policy: testPolicy(policy.ModeEnforce), tick: tick}
+	r := startGateway(t, c)
+	for range 3 * maxQuiet {
+		fmt.Fprintln(r.conn, Alive)
+		time.Sleep(tick)
+	}
+	select {
+	case err := <-r.done:
+		t.Fatalf("stopped too early: %v", err)
+	default:
+	}
+	for _, e := range r.events(t) {
+		if e.Sync != "" {
+			t.Errorf("answered %q", e.Sync)
+		}
+	}
+	select {
+	case err := <-r.done:
+		if !errors.Is(err, ErrQuiet) {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * maxQuiet * tick):
+		t.Fatal("goes on without the agent")
+	}
+
+	closed := c.Closed()
+	for host, want := range map[string]policy.Access{
+		"api.example": policy.Denied, "open.example": policy.Denied, "blocked.wild.example": policy.Denied,
+		"api.github.com": policy.Limited, "x.actions.githubusercontent.com": policy.Open,
+	} {
+		if got := closed.Policy.Access(host); got != want {
+			t.Errorf("%s: got %v, want %v", host, got, want)
+		}
+	}
+	closed.Authority = c.Authority
+	l, err := net.Listen("unix", filepath.Join(t.TempDir(), "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	ready, done := make(chan struct{}), make(chan error, 1)
+	go func() { done <- Run(ctx, closed, l, func() { close(ready) }, os.Stderr) }()
+	<-ready
+	client := w.client(&running{authority: c.Authority}, true, nil)
+	if _, _, err := get(t, client, "GET", "https://api.example/repos/example-org/x", nil); err == nil {
+		t.Error("the closed network lets the job reach what its policy allowed")
+	}
+	time.Sleep((maxQuietStart + 5) * tick)
+	select {
+	case err := <-done:
+		t.Errorf("the closed gateway stopped: %v", err)
+	default:
+	}
+	cancel()
+	<-done
+}
+
 func TestAuthority(t *testing.T) {
-	a, err := NewAuthority(testPolicy(policy.ModeEnforce))
+	a, err := NewAuthority(&Config{Policy: testPolicy(policy.ModeEnforce)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -838,7 +905,7 @@ func TestAuthority(t *testing.T) {
 	}
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM([]byte(a.Certificate))
-	for host, valid := range map[string]bool{"api.example": true, "open.example": false, "github.com": false} {
+	for host, valid := range map[string]bool{"api.example": true, "open.example": false, "github.com": true, "example.com": false} {
 		c, err := s.certificate(host)
 		if err != nil {
 			t.Fatal(err)
