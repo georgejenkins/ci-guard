@@ -1,0 +1,37 @@
+// Package api defines what agents and the policy server send each other.
+package api
+
+import (
+	"time"
+
+	"github.com/georgejenkins/musical-spork/internal/policy"
+)
+
+// BindPath is where agents ask for a policy, with POST.
+const BindPath = "/v1/bind"
+
+// BindRequest asks for a job's policy. The identity token goes in the
+// Authorization header.
+type BindRequest struct {
+	// Key is an Ed25519 public key in base64, made by the agent for this job.
+	Key string `json:"key"`
+}
+
+// BindResponse is the policy that holds for the job.
+type BindResponse struct {
+	// Key is the key that the job is bound to. If it isn't the one in the
+	// request, something else in the job asked first.
+	Key string `json:"key"`
+	// Name is the central policy's file, or empty for the strict default.
+	Name    string           `json:"name"`
+	Version string           `json:"version"`
+	Policy  policy.Effective `json:"policy"`
+	Time    time.Time        `json:"time"`
+}
+
+// ErrorResponse says why a request failed.
+type ErrorResponse struct {
+	Error string `json:"error"`
+	// Retry is true if the same request may work soon.
+	Retry bool `json:"retry"`
+}

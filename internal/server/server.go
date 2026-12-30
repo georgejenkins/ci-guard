@@ -1,0 +1,140 @@
+package server
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/georgejenkins/musical-spork/internal/api"
+	"github.com/georgejenkins/musical-spork/internal/policy"
+)
+
+// Server answers agents.
+type Server struct {
+	Verifier *Verifier
+	Policies *Policies
+	Store    *Store
+	// GitHub confirms that jobs are running. Without it, a token is enough.
+	GitHub *GitHub
+	Log    *slog.Logger
+}
+
+// Handler returns the server's HTTP interface.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "ok\n")
+	})
+	mux.HandleFunc("POST "+api.BindPath, s.bind)
+	return mux
+}
+
+const (
+	maxToken = 16 << 10
+	maxBody  = 4 << 10
+)
+
+func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || len(token) > maxToken {
+		s.fail(w, nil, http.StatusUnauthorized, "send the job's identity token as a bearer token", nil)
+		return
+	}
+	var req api.BindRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		s.fail(w, nil, http.StatusBadRequest, "the request isn't valid", nil)
+		return
+	}
+	if key, err := base64.StdEncoding.Strict().DecodeString(req.Key); err != nil || len(key) != ed25519.PublicKeySize {
+		s.fail(w, nil, http.StatusBadRequest, "key must be an Ed25519 public key in base64", nil)
+		return
+	}
+
+	id, err := s.Verifier.Verify(ctx, token)
+	switch {
+	case errors.Is(err, errOwner):
+		s.fail(w, nil, http.StatusForbidden, errOwner.Error(), nil)
+		return
+	case errors.Is(err, errKeys):
+		s.fail(w, nil, http.StatusServiceUnavailable, errKeys.Error(), err)
+		return
+	case err != nil:
+		s.fail(w, nil, http.StatusUnauthorized, "the identity token isn't valid", err)
+		return
+	}
+
+	b, err := s.Store.Get(id.CheckRunID, id.RunAttempt)
+	if err != nil {
+		s.fail(w, id, http.StatusInternalServerError, "the job's policy can't be read", err)
+		return
+	}
+	created := false
+	if b == nil {
+		if s.GitHub != nil {
+			if err := s.GitHub.ConfirmJob(ctx, id); errors.Is(err, errNotRunning) || errors.Is(err, errNoAccess) {
+				s.fail(w, id, http.StatusForbidden, err.Error(), nil)
+				return
+			} else if err != nil {
+				s.fail(w, id, http.StatusServiceUnavailable, "GitHub hasn't confirmed that the job is running", err)
+				return
+			}
+		}
+		b = s.choose(id, req.Key)
+		if b, created, err = s.Store.Create(b); err != nil {
+			s.fail(w, id, http.StatusInternalServerError, "the job's policy can't be saved", err)
+			return
+		}
+	}
+
+	log := s.Log.With(jobAttrs(id)...)
+	switch {
+	case created:
+		log.Info("policy bound", "policy", b.Name, "version", b.Version, "mode", b.Policy.Mode)
+	case b.Key == req.Key:
+		log.Info("policy sent again")
+	default:
+		log.Warn("a second key asked for a job's policy; the first one keeps it")
+	}
+	writeJSON(w, http.StatusOK, api.BindResponse{Key: b.Key, Name: b.Name, Version: b.Version, Policy: b.Policy, Time: b.Time})
+}
+
+// choose picks the policy for a job that has none yet.
+func (s *Server) choose(id *Identity, key string) *Binding {
+	set := s.Policies.Current()
+	b := &Binding{Identity: *id, Key: key, Version: set.Version, Policy: policy.StrictDefault(), Time: time.Now().UTC()}
+	if c := set.Find(id.job()); c != nil {
+		b.Name, b.Policy = c.Name, c.Policy
+	}
+	return b
+}
+
+func (s *Server) fail(w http.ResponseWriter, id *Identity, code int, message string, err error) {
+	log := s.Log
+	if id != nil {
+		log = log.With(jobAttrs(id)...)
+	}
+	log.Warn("request refused", "status", code, "reason", message, "error", err)
+	writeJSON(w, code, api.ErrorResponse{Error: message, Retry: code >= 500})
+}
+
+func jobAttrs(id *Identity) []any {
+	return []any{"repository", id.Repository, "job", id.CheckRunID, "attempt", id.RunAttempt, "workflow_ref", id.WorkflowRef, "event", id.EventName}
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}

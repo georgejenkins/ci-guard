@@ -67,9 +67,9 @@ type Match struct {
 // HTTPSRule is a host to decrypt, with the requests allowed to it. Nil methods
 // or paths mean that the file doesn't limit them.
 type HTTPSRule struct {
-	Host    string
-	Methods *[]string
-	Paths   *[]string
+	Host    string    `json:"host"`
+	Methods *[]string `json:"methods,omitempty"`
+	Paths   *[]string `json:"paths,omitempty"`
 }
 
 // Privileges are the ways a step could become root.

@@ -128,7 +128,9 @@ func (p *parser) policy(root *yaml.Node) *Policy {
 		pol.Match = p.match(n)
 	}
 
-	if n := fields["mode"]; n != nil {
+	if n := fields["mode"]; n == nil && p.kind == Central {
+		p.warnf(root, "mode is missing, so this policy uses enforce")
+	} else if n != nil {
 		if s, ok := p.enum(n, "mode", string(ModeMonitor), string(ModeEnforce)); ok {
 			m := Mode(s)
 			pol.Mode = &m
