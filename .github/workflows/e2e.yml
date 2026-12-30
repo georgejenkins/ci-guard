@@ -173,6 +173,64 @@ jobs:
           node e2e/enforce.mjs report
           STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js"
 
+  # The same for a job that runs in a container. The policy server has to run
+  # outside it, as a real one would.
+  enforce-container-job:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    container:
+      image: node:24
+      # The image has no Docker client.
+      volumes:
+        - /usr/bin/docker:/usr/bin/docker:ro
+        - /usr/libexec/docker/cli-plugins:/usr/libexec/docker/cli-plugins:ro
+    services:
+      web:
+        image: nginx:alpine
+    env:
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Start the policy server
+        env:
+          VM_WORKSPACE: ${{ github.workspace }}
+          VM_TEMP: ${{ runner.temp }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          CGO_ENABLED=0 go build -buildvcs=false -o "$RUNNER_TEMP/server" ./cmd/ci-guard-server
+          mkdir "$RUNNER_TEMP/policies"
+          sed -e "s|\$REPOSITORY_ID|$REPOSITORY_ID|; s|\$WORKFLOW_REF|$WORKFLOW_REF|; s|\$DOCKER|restricted|" \
+            e2e/enforce/policy.yml | tee "$RUNNER_TEMP/policies/enforce.yml"
+          chmod -R a+rwX "$RUNNER_TEMP"
+          docker run --rm --privileged --pid host alpine:3 nsenter -t 1 -m -u -i -n -- \
+            systemd-run --unit=policy-server --uid=runner --service-type=oneshot --remain-after-exit \
+            --working-directory="$VM_WORKSPACE" --setenv=RUNNER_TEMP="$VM_TEMP" --setenv=OWNER_ID="$OWNER_ID" \
+            bash e2e/server.sh policies
+      - name: Set up
+        id: start
+        run: |
+          e2e/start.sh '{"server": "https://localhost:8443"}'
+      - name: Allowed
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/enforce.mjs allowed github
+      - name: Blocked
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/enforce.mjs job-container
+      - name: Report
+        if: always()
+        run: |
+          curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
+          node e2e/enforce.mjs report
+          STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js"
+
   # Without a policy server and without a policy in the repository, only the
   # hosts that GitHub's runner needs are open.
   standalone:

@@ -2,7 +2,7 @@
 # Runs a policy server at https://localhost:8443 with the policies in a folder.
 # It is part of the job, so this only tests that the parts work together.
 set -euo pipefail
-go build -o "$RUNNER_TEMP/server" ./cmd/ci-guard-server
+[ -x "$RUNNER_TEMP/server" ] || go build -o "$RUNNER_TEMP/server" ./cmd/ci-guard-server
 cd "$RUNNER_TEMP"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj "/CN=policy server" \
   -addext "subjectAltName=DNS:localhost" -keyout tls.key -out tls.crt 2> /dev/null

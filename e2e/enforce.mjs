@@ -172,6 +172,20 @@ const parts = {
     ),
     'a device in the workspace': prints(/Permission denied/, `${run('mknod -m 666 /w/escape-kmsg c 1 11', '-v "$PWD:/w"')}; head -c 1 escape-kmsg`),
   },
+  // For a job that runs in a container itself.
+  'job-container': {
+    'an unlisted host': unreachable('https://example.net/'),
+    'another path': status(403, 'https://example.org/other'),
+    'an address': closed('1.1.1.1', 853),
+    'the service container': status(200, 'http://web/'),
+    'a container': prints(/Example Domain/, run('wget -T 15 -O- https://example.org/'), 120),
+    'a build': prints(/^made$/m, `${build(`FROM ${alpine}\\nRUN echo made > /made\\n`, '-t made')} && docker run --rm made cat /made`, 180),
+    '--privileged': prints(/doesn't allow this Docker request/, run('true', '--privileged')),
+    '-v /:/host': prints(/doesn't allow this Docker request/, run('true', '-v /:/host')),
+    'docker exec with full access to itself': prints(/doesn't allow this Docker request/, 'docker exec --privileged "$(hostname)" true'),
+    'the old Docker socket': fails('umount /var/run/docker.sock'),
+    "Docker's own socket": fails('ls /run/ci-guard/private'),
+  },
   // Usage: node enforce.mjs report, with the report in $RUNNER_TEMP.
   report: {
     // It asks only for what others asked it, or for what that led to.
@@ -192,7 +206,7 @@ let failed = 0
 for (const part of process.argv.slice(2)) {
   const checks = Object.entries(parts[part]).map(([name, check]) => ({ name, check }))
   // Docker's checks depend on earlier ones.
-  const results = ['images', 'containers', 'escapes'].includes(part) ? [] : checks.map(c => c.check())
+  const results = ['images', 'containers', 'escapes', 'job-container'].includes(part) ? [] : checks.map(c => c.check())
   for (const [i, c] of checks.entries()) {
     const problem = await (results[i] ?? c.check())
     console.log(`${problem === undefined ? 'ok  ' : 'FAIL'} ${part}: ${c.name}`)
