@@ -6,7 +6,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -14,78 +16,98 @@ import (
 	"github.com/georgejenkins/musical-spork/internal/server"
 )
 
-func explain(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("explain", flag.ContinueOnError)
+// job is what a job's policy is made of.
+type job struct {
+	policy.Layers
+	reason     string // why there is no central policy
+	notApplied []string
+	server     string // only for the firewall command
+}
+
+// readJob finds the policy for the job that the arguments describe. It returns
+// nil and an exit code if there is none to show.
+func readJob(name string, args []string, stdout, stderr io.Writer) (*job, int) {
+	j := new(job)
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, usage) }
-	var job policy.Job
+	var id policy.Job
 	policies := fs.String("policies", "", "")
 	maximum := fs.String("maximum", "", "")
 	repository := fs.String("repository", "", "")
 	local := fs.String("local", "", "")
-	fs.StringVar(&job.RepositoryID, "repository-id", "", "")
-	fs.StringVar(&job.WorkflowRef, "workflow-ref", "", "")
-	fs.StringVar(&job.JobWorkflowRef, "job-workflow-ref", "", "")
-	fs.StringVar(&job.EventName, "event", "push", "")
+	fs.StringVar(&id.RepositoryID, "repository-id", "", "")
+	fs.StringVar(&id.WorkflowRef, "workflow-ref", "", "")
+	fs.StringVar(&id.JobWorkflowRef, "job-workflow-ref", "", "")
+	fs.StringVar(&id.EventName, "event", "push", "")
+	if name == "firewall" {
+		fs.StringVar(&j.server, "server", "", "")
+	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return 0
+			return nil, 0
 		}
-		return 2
+		return nil, 2
 	}
 	if fs.NArg() > 0 || (*policies == "") == (*maximum == "") || *repository == "" {
-		fmt.Fprintf(stderr, "ci-guard: explain needs --repository and either --policies or --maximum\n\n%s", usage)
-		return 2
+		fmt.Fprintf(stderr, "ci-guard: %s needs --repository and either --policies or --maximum\n\n%s", name, usage)
+		return nil, 2
 	}
-	if *policies != "" && (job.RepositoryID == "" || job.WorkflowRef == "") {
+	if *policies != "" && (id.RepositoryID == "" || id.WorkflowRef == "") {
 		fmt.Fprintf(stderr, "ci-guard: --policies also needs --repository-id and --workflow-ref\n\n%s", usage)
-		return 2
+		return nil, 2
 	}
-	if job.JobWorkflowRef == "" {
-		job.JobWorkflowRef = job.WorkflowRef // as GitHub does without a reusable workflow
+	if id.JobWorkflowRef == "" {
+		id.JobWorkflowRef = id.WorkflowRef // as GitHub does without a reusable workflow
 	}
 
-	l := &policy.Layers{LocalName: policy.LocalFile}
-	reason := ""
+	l := &j.Layers
+	l.LocalName = policy.LocalFile
 	if *maximum != "" {
 		p, code := parseFile(*maximum, policy.Maximum, stdout, stderr)
 		if p == nil {
-			return code
+			return nil, code
 		}
 		l.Central, l.CentralName, l.Base = p, *maximum, policy.Resolve(p).WithRepository(*repository)
 	} else {
 		files, err := server.Dir(*policies).Load(context.Background(), "")
 		if err != nil {
 			fmt.Fprintf(stderr, "ci-guard: %v\n", err)
-			return 2
+			return nil, 2
 		}
 		set, err := server.ParseSet(files)
 		if err != nil {
 			fmt.Fprintln(stdout, err)
-			return 1
+			return nil, 1
 		}
 		var c *server.Central
-		if c, l.Base, reason = set.For(job, *repository, time.Now().UTC()); c != nil {
+		if c, l.Base, j.reason = set.For(id, *repository, time.Now().UTC()); c != nil {
 			l.Central, l.CentralName = c.File, c.Name
 		}
 	}
-	name := *local
-	if name == "" {
-		name = policy.LocalFile
+	file := *local
+	if file == "" {
+		file = policy.LocalFile
 	}
-	if _, err := os.Stat(name); *local != "" || !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(file); *local != "" || !errors.Is(err, os.ErrNotExist) {
 		var code int
-		if l.Local, code = parseFile(name, policy.Local, stdout, stderr); l.Local == nil {
-			return code
+		if l.Local, code = parseFile(file, policy.Local, stdout, stderr); l.Local == nil {
+			return nil, code
 		}
-		l.LocalName = name
+		l.LocalName = file
 	}
-	var notApplied []string
-	l.Merged, notApplied = policy.Merge(l.Base, l.Local)
+	l.Merged, j.notApplied = policy.Merge(l.Base, l.Local)
+	return j, 0
+}
 
+func explain(args []string, stdout, stderr io.Writer) int {
+	l, code := readJob("explain", args, stdout, stderr)
+	if l == nil {
+		return code
+	}
 	switch {
 	case l.Central == nil:
-		fmt.Fprintf(stdout, "%s\n", reason)
+		fmt.Fprintf(stdout, "%s\n", l.reason)
 	default:
 		fmt.Fprintf(stdout, "Central policy: %s\n", l.CentralName)
 	}
@@ -114,7 +136,30 @@ func explain(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	list("Blocked for every job", l.Merged.Blocklist)
-	list("Requested, not applied", notApplied)
+	list("Requested, not applied", l.notApplied)
+	return 0
+}
+
+// firewall prints the rules for GitHub's own firewall.
+func firewall(args []string, stdout, stderr io.Writer) int {
+	j, code := readJob("firewall", args, stdout, stderr)
+	if j == nil {
+		return code
+	}
+	var servers []string
+	if j.server != "" {
+		u, err := url.Parse(j.server)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+			fmt.Fprintln(stderr, "ci-guard: --server must start with https://")
+			return 2
+		}
+		servers = append(servers, u.Hostname())
+	}
+	file, missing := j.Merged.Firewall(servers...)
+	stdout.Write(file)
+	if len(missing) > 0 {
+		fmt.Fprintf(stderr, "ci-guard: GitHub's firewall has no wildcards, so it blocks these. List each name in the policy:\n  %s\n", strings.Join(missing, "\n  "))
+	}
 	return 0
 }
 

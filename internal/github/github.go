@@ -113,11 +113,16 @@ func (c *Client) LocalPolicy(ctx context.Context, token, repository, branch stri
 	if commit, err = c.Commit(ctx, token, repository, branch); err != nil {
 		return nil, "", err
 	}
-	file, err = c.Call(ctx, http.MethodGet, Contents(repository, policy.LocalFile, commit), token, Raw, nil)
+	file, err = c.File(ctx, token, repository, policy.LocalFile, commit)
 	if IsStatus(err, http.StatusNotFound) {
 		return nil, commit, nil
 	}
 	return file, commit, err
+}
+
+// File returns a file of a repository at a commit.
+func (c *Client) File(ctx context.Context, token, repository, name, commit string) ([]byte, error) {
+	return c.Call(ctx, http.MethodGet, Contents(repository, name, commit), token, Raw, nil)
 }
 
 // storageDomain holds the storage accounts of all of Azure's customers, so only

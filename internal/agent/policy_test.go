@@ -31,9 +31,10 @@ const storageHost = "productionresultssa0.blob.core.windows.net"
 // fakeGitHub answers for one repository, whose policy file is in file. An empty
 // file is missing.
 type fakeGitHub struct {
-	file   string
-	meta   string
-	broken int // the status for the repository, or 0
+	file     string
+	firewall string
+	meta     string
+	broken   int // the status for the repository, or 0
 }
 
 func (f *fakeGitHub) start(t *testing.T) *github.Client {
@@ -50,6 +51,8 @@ func (f *fakeGitHub) start(t *testing.T) *github.Client {
 			io.WriteString(w, commit)
 		case r.URL.String() == "/repos/example-org/api/contents/.github/ci-policy.yml?ref="+commit && f.file != "":
 			io.WriteString(w, f.file)
+		case r.URL.String() == "/repos/example-org/api/contents/.github/egress-firewall.yaml?ref="+strings.Repeat("a", 40) && f.firewall != "":
+			io.WriteString(w, f.firewall)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -304,6 +307,12 @@ func TestEvents(t *testing.T) {
 	broken := make(chan error, 1)
 	go func() { broken <- e.read(t.Context(), socket) }()
 	c := <-accepted
+	// The other end is ready a little later.
+	for connected := false; !connected; time.Sleep(time.Millisecond) {
+		e.mu.Lock()
+		connected = e.conn != nil
+		e.mu.Unlock()
+	}
 	enc := json.NewEncoder(c)
 	self, _ := os.Hostname()
 	at := time.Now()
@@ -350,5 +359,27 @@ func TestRootOnly(t *testing.T) {
 	}
 	if err := rootOnly(t.TempDir()); err == nil {
 		t.Error("a folder in /tmp passed")
+	}
+}
+
+func TestFirewallRules(t *testing.T) {
+	const right = "mode: enforce\nallow: [pypi.org]\n"
+	for _, tt := range []struct{ name, mode, rules, commit, err string }{
+		{"matching", "enforce", right, strings.Repeat("a", 40), ""},
+		{"too wide", "enforce", "mode: enforce\nallow: [pypi.org, evil.example]\n", strings.Repeat("a", 40), `aaaaaaaaaaaa doesn't match the policy: it allows "evil.example"`},
+		{"not enforced", "enforce", "mode: log\n", strings.Repeat("a", 40), "not enforce"},
+		{"missing", "enforce", "", strings.Repeat("a", 40), "contents: read"},
+		{"no commit", "enforce", right, "../x", "which commit"},
+		{"monitor mode", "monitor", "", "", ""},
+	} {
+		gh := (&fakeGitHub{file: "version: 1", firewall: tt.rules}).start(t)
+		b := &binder{github: gh, limit: time.Minute, setup: &Setup{
+			Standalone: true, Maximum: "version: 1\nmode: " + tt.mode + "\ndns: [pypi.org]", Repository: "example-org/api", GitHubToken: "job-token",
+			Firewall: true, Commit: tt.commit,
+		}}
+		_, err := b.policy(t.Context())
+		if (tt.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tt.err)) {
+			t.Errorf("%s: %v", tt.name, err)
+		}
 	}
 }

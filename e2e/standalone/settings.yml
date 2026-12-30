@@ -1,0 +1,3 @@
+version: 1
+# This repository has no policy of its own, so its jobs get the strict default.
+enforce_unlisted_from: 2026-01-01

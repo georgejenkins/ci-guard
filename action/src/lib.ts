@@ -36,6 +36,8 @@ export interface Release {
   server: string
   /** Repositories' own policies apply, capped by the maximum policy. */
   standalone: boolean
+  /** Jobs in enforce mode must also use GitHub's own firewall, with matching rules. */
+  github_firewall: boolean
   /** The contents of settings.yml and maximum-policy.yml, or empty. */
   settings: string
   maximum: string
@@ -50,6 +52,8 @@ export interface Setup extends Release {
   /** The repository as owner/name, and the job's own token for GitHub. */
   repository: string
   github_token: string
+  /** The commit that the workflow is from. */
+  commit: string
 }
 
 export interface Alert {
@@ -106,13 +110,14 @@ export async function readRelease(dist: string): Promise<Release> {
       if (e.code === 'ENOENT') return ''
       throw e
     })
-  const { server, standalone = false } = JSON.parse(await read('config.json')) as { server?: unknown; standalone?: unknown }
+  const { server, standalone = false, github_firewall = false } = JSON.parse(await read('config.json')) as Record<string, unknown>
   if (typeof server !== 'string') throw new Error('config.json has no server')
   if (typeof standalone !== 'boolean') throw new Error('standalone in config.json must be true or false')
+  if (typeof github_firewall !== 'boolean') throw new Error('github_firewall in config.json must be true or false')
   if (server && standalone) throw new Error('config.json has both a server and standalone: true')
   const maximum = standalone ? await optional('maximum-policy.yml') : ''
   if (standalone && !maximum) throw new Error('standalone mode needs maximum-policy.yml beside config.json')
-  return { server, standalone, settings: await optional('settings.yml'), maximum }
+  return { server, standalone, github_firewall, settings: await optional('settings.yml'), maximum }
 }
 
 /** Reports whether every job must have a policy. */
@@ -128,6 +133,7 @@ export async function getSetup(release: Release, env = process.env, wait = 1000)
     error: '',
     repository: env['GITHUB_REPOSITORY'] ?? '',
     github_token: env['INPUT_GITHUB-TOKEN'] ?? '',
+    commit: env['GITHUB_WORKFLOW_SHA'] ?? '',
   }
   const url = env['ACTIONS_ID_TOKEN_REQUEST_URL']
   const secret = env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']

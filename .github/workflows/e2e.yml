@@ -111,7 +111,84 @@ jobs:
         if: always()
         run: cat server.log
 
-  # Monitoring problems must never fail a job in this version.
+  # Runs the whole chain in enforce mode: GitHub's identity token, the policy
+  # server, the gateway and the lock-down.
+  enforce:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Start the policy server
+        env:
+          REPOSITORY_ID: ${{ github.repository_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          mkdir "$RUNNER_TEMP/policies"
+          envsubst < e2e/enforce/policy.yml | tee "$RUNNER_TEMP/policies/enforce.yml"
+          e2e/server.sh policies
+      - name: Set up
+        id: start
+        run: |
+          e2e/start.sh '{"server": "https://localhost:8443"}'
+      - name: Allowed
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/enforce.mjs allowed github
+      - name: Blocked
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/enforce.mjs blocked
+      - name: Becoming root
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/enforce.mjs root
+      - name: Images
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/enforce.mjs images
+      # These need GitHub's own services, such as its storage accounts.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        with:
+          name: enforce-${{ matrix.os }}
+          path: e2e/enforce.mjs
+      - name: Report
+        if: always()
+        run: |
+          curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
+          if grep -q plantedSecret "$RUNNER_TEMP/report.json"; then echo "::error::a secret is in the report"; exit 1; fi
+          STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js"
+
+  # Without a policy server and without a policy in the repository, only the
+  # hosts that GitHub's runner needs are open.
+  standalone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up
+        run: |
+          e2e/start.sh '{"server": "", "standalone": true}' e2e/standalone
+      - name: GitHub
+        run: node e2e/enforce.mjs github root
+      - name: Everything else
+        run: |
+          for url in https://example.com https://registry.npmjs.org http://1.1.1.1; do
+            if curl -fsS -m 10 -o /dev/null "$url"; then echo "::error::reached $url"; exit 1; fi
+          done
+
+  # Monitoring problems must never fail a job in monitor mode.
   agent-stopped:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

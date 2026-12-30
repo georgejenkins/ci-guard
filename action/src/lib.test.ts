@@ -123,8 +123,8 @@ test('an identity token is requested for the policy server only', async t => {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
   const { port } = server.address() as { port: number }
-  const env = { ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${port}/token?v=2`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret', GITHUB_REPOSITORY: 'example-org/api', 'INPUT_GITHUB-TOKEN': 'job' }
-  const release = { server: 'https://policy.example.com', standalone: false, settings: 'version: 1', maximum: '' }
+  const env = { ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${port}/token?v=2`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret', GITHUB_REPOSITORY: 'example-org/api', 'INPUT_GITHUB-TOKEN': 'job', GITHUB_WORKFLOW_SHA: 'abc' }
+  const release = { server: 'https://policy.example.com', standalone: false, github_firewall: false, settings: 'version: 1', maximum: '' }
   let out = ''
   // The test runner writes its results, as bytes, to the same place.
   const write = process.stdout.write.bind(process.stdout)
@@ -138,14 +138,14 @@ test('an identity token is requested for the policy server only', async t => {
   const standalone = await getSetup({ ...release, server: '', standalone: true }, env, 1)
   mock.mock.restore()
 
-  assert.deepEqual(good, { ...release, token: 'the-token', error: '', repository: 'example-org/api', github_token: 'job' })
+  assert.deepEqual(good, { ...release, token: 'the-token', error: '', repository: 'example-org/api', github_token: 'job', commit: 'abc' })
   assert.equal(requests[0], '/token?v=2&audience=https%3A%2F%2Fpolicy.example.com Bearer secret')
   assert.equal(printed, '::add-mask::the-token\n')
   assert.equal(failed.token, '')
   assert.match(failed.error, /status 500/)
   assert.equal(requests.length, 6)
   // Pull requests from forks can't have a token. That isn't an error.
-  assert.deepEqual(none, { ...release, token: '', error: '', repository: '', github_token: '' })
+  assert.deepEqual(none, { ...release, token: '', error: '', repository: '', github_token: '', commit: '' })
   assert.equal(standalone.token + standalone.error, '')
 })
 
@@ -154,15 +154,16 @@ test('the policy server and standalone mode come from the release', async t => {
   const write = (name: string, text: string): Promise<void> => fs.writeFile(path.join(dir, name), text)
   const release = (): ReturnType<typeof readRelease> => readRelease(path.join(dir, 'dist'))
   await write('config.json', '{"server": "https://policy.example.com"}')
-  assert.deepEqual(await release(), { server: 'https://policy.example.com', standalone: false, settings: '', maximum: '' })
+  assert.deepEqual(await release(), { server: 'https://policy.example.com', standalone: false, github_firewall: false, settings: '', maximum: '' })
   await write('settings.yml', 'version: 1')
   await write('config.json', '{"server": "", "standalone": true}')
   await assert.rejects(release(), /needs maximum-policy.yml/)
   await write('maximum-policy.yml', 'version: 1')
-  assert.deepEqual(await release(), { server: '', standalone: true, settings: 'version: 1', maximum: 'version: 1' })
+  assert.deepEqual(await release(), { server: '', standalone: true, github_firewall: false, settings: 'version: 1', maximum: 'version: 1' })
   for (const [config, error] of [
     ['{}', /no server/],
     ['{"server": "", "standalone": "yes"}', /true or false/],
+    ['{"server": "", "github_firewall": 1}', /true or false/],
     ['{"server": "https://policy.example.com", "standalone": true}', /both/],
   ] as const) {
     await write('config.json', config)
@@ -175,8 +176,12 @@ test('variables are set one per line', async t => {
   await fs.writeFile(file, '')
   process.env['GITHUB_ENV'] = file
   t.after(() => delete process.env['GITHUB_ENV'])
-  await exportVariables({ A: '/x', B: 'y=z' })
+  const paths = path.join(path.dirname(file), 'path')
+  process.env['GITHUB_PATH'] = paths
+  t.after(() => delete process.env['GITHUB_PATH'])
+  await exportVariables({ A: '/x', B: 'y=z' }, ['/home/runner/bin'])
   assert.equal(await fs.readFile(file, 'utf8'), 'A=/x\nB=y=z\n')
+  assert.equal(await fs.readFile(paths, 'utf8'), '/home/runner/bin\n')
   await assert.rejects(exportVariables({ A: 'x\nB=y' }), /can't be set/)
 })
 

@@ -40,6 +40,10 @@ type Setup struct {
 	Maximum    string `json:"maximum"` // a policy file
 	// Settings is a settings file for jobs that the policy server can't know.
 	Settings string `json:"settings"`
+	// Firewall means that jobs in enforce mode must also use GitHub's own
+	// firewall, with rules that match the policy. Commit has those rules.
+	Firewall bool   `json:"github_firewall"`
+	Commit   string `json:"commit"`
 	// Repository is owner/name, and GitHubToken the job's own token.
 	Repository  string `json:"repository"`
 	GitHubToken string `json:"github_token"`
@@ -114,7 +118,10 @@ func newBinder(s *Setup) *binder {
 	}
 }
 
-var repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+var (
+	repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	commitID       = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
+)
 
 // policy returns the job's policy. An error means that the job should have one
 // but it isn't known.
@@ -151,7 +158,36 @@ func (b *binder) policy(ctx context.Context) (*jobPolicy, error) {
 		return nil, err
 	}
 	b.adjust(j)
-	return j, b.addStorage(ctx, j)
+	return j, errors.Join(b.checkFirewall(ctx, j), b.addStorage(ctx, j))
+}
+
+// checkFirewall makes sure that the rules for GitHub's own firewall don't allow
+// more than the policy. Anyone who can start a workflow can change them.
+func (b *binder) checkFirewall(ctx context.Context, j *jobPolicy) error {
+	s := b.setup
+	if !s.Firewall || j.policy.Mode != policy.ModeEnforce {
+		return nil
+	}
+	if !commitID.MatchString(s.Commit) {
+		return errors.New("the action didn't say which commit this workflow is from")
+	}
+	var file []byte
+	err := retry(ctx, func() (again bool, err error) {
+		file, err = b.github.File(ctx, s.GitHubToken, s.Repository, policy.FirewallFile, s.Commit)
+		var status *github.StatusError
+		return !errors.As(err, &status) || status.Code >= 500, err
+	})
+	if err != nil {
+		return fmt.Errorf("the rules for GitHub's firewall can't be read, so it may allow everything. The job needs %s and the contents: read permission: %w", policy.FirewallFile, err)
+	}
+	var servers []string
+	if u, err := url.Parse(s.Server); err == nil && u.Hostname() != "" {
+		servers = append(servers, u.Hostname())
+	}
+	if err := j.policy.CheckFirewall(file, servers...); err != nil {
+		return fmt.Errorf("%s at commit %.12s doesn't match the policy: %s", policy.FirewallFile, s.Commit, strings.ReplaceAll(err.Error(), "\n", "; "))
+	}
+	return nil
 }
 
 func (b *binder) unlisted(s *policy.Settings, why string) *jobPolicy {

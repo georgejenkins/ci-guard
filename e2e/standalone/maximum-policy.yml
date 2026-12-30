@@ -1,0 +1,3 @@
+version: 1
+mode: enforce
+dns: [example.com]

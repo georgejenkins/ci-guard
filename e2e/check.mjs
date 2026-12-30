@@ -93,7 +93,7 @@ check('no unexpected high alerts', report.alerts.every(a => !a.high || stepsOf(a
 const planted = Object.entries(JSON.parse(readFileSync('/tmp/planted.json', 'utf8')))
 const sudo = (...args) => execFileSync('sudo', args, { encoding: 'latin1', maxBuffer: 64 << 20 })
 const journal = sudo('journalctl', '--unit=ci-guard-agent', '--no-pager', '--output=cat')
-const files = sudo('find', '/run/ci-guard', '/opt/ci-guard', '-type', 'f', '!', '-name', '*.o', '-size', '-1M', '-exec', 'cat', '{}', '+')
+const files = sudo('find', '/run/ci-guard', '/usr/lib/ci-guard', '-type', 'f', '!', '-name', '*.o', '-size', '-1M', '-exec', 'cat', '{}', '+')
 for (const [place, { secret, port }] of planted) {
   const recorded = report.connections.filter(c => c.port === port && stepsOf(c) === 'Planted secrets')
   check(`request with a secret in ${place} is in the report`, recorded.length > 0)

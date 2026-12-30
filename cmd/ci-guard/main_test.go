@@ -101,3 +101,28 @@ func TestExplain(t *testing.T) {
 		})
 	}
 }
+
+func TestFirewall(t *testing.T) {
+	maximum := filepath.Join(t.TempDir(), "maximum.yml")
+	if err := os.WriteFile(maximum, []byte("version: 1\nmode: enforce\ndns: [pypi.org, '*.example.com']\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"firewall", "--maximum", maximum, "--repository", "example-org/api"}
+	var out, errs bytes.Buffer
+	if code := run(append(args, "--server", "https://policy.example.org:8443"), &out, &errs); code != 0 {
+		t.Fatalf("exit code %d: %s", code, errs.String())
+	}
+	for _, want := range []string{"mode: enforce\n", "  - pypi.org\n", "  - policy.example.org\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("%q is missing from:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "*") || !strings.Contains(errs.String(), "*.example.com") {
+		t.Errorf("wildcard: %s\n%s", out.String(), errs.String())
+	}
+	for _, bad := range [][]string{append(args, "--server", "policy.example.org"), {"firewall"}, {"explain", "--maximum", maximum, "--repository", "a/b", "--server", "https://x"}} {
+		if code := run(bad, &out, &errs); code != 2 {
+			t.Errorf("%q: exit code %d", bad, code)
+		}
+	}
+}

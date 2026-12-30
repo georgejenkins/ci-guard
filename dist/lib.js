@@ -97,17 +97,19 @@ async function readRelease(dist) {
             return '';
         throw e;
     });
-    const { server, standalone = false } = JSON.parse(await read('config.json'));
+    const { server, standalone = false, github_firewall = false } = JSON.parse(await read('config.json'));
     if (typeof server !== 'string')
         throw new Error('config.json has no server');
     if (typeof standalone !== 'boolean')
         throw new Error('standalone in config.json must be true or false');
+    if (typeof github_firewall !== 'boolean')
+        throw new Error('github_firewall in config.json must be true or false');
     if (server && standalone)
         throw new Error('config.json has both a server and standalone: true');
     const maximum = standalone ? await optional('maximum-policy.yml') : '';
     if (standalone && !maximum)
         throw new Error('standalone mode needs maximum-policy.yml beside config.json');
-    return { server, standalone, settings: await optional('settings.yml'), maximum };
+    return { server, standalone, github_firewall, settings: await optional('settings.yml'), maximum };
 }
 /** Reports whether every job must have a policy. */
 function expectsPolicy(release) {
@@ -121,6 +123,7 @@ async function getSetup(release, env = process.env, wait = 1000) {
         error: '',
         repository: env['GITHUB_REPOSITORY'] ?? '',
         github_token: env['INPUT_GITHUB-TOKEN'] ?? '',
+        commit: env['GITHUB_WORKFLOW_SHA'] ?? '',
     };
     const url = env['ACTIONS_ID_TOKEN_REQUEST_URL'];
     const secret = env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'];

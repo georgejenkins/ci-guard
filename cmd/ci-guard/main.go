@@ -16,6 +16,7 @@ const usage = `Usage: ci-guard validate [--central | --maximum] [file ...]
        ci-guard explain --policies DIR --repository OWNER/REPO --repository-id ID
                         --workflow-ref REF [--event NAME] [--local FILE]
        ci-guard explain --maximum FILE --repository OWNER/REPO [--local FILE]
+       ci-guard firewall OPTIONS [--server URL]
 
 validate checks policy files. Without a file it checks .github/ci-policy.yml.
 
@@ -33,6 +34,11 @@ explain prints the policy that a job would get, and where each part came from.
   --job-workflow-ref the reusable workflow, if the job is in one
   --event            what started the workflow; default push
   --local FILE       the repository's own policy; default .github/ci-policy.yml
+
+firewall prints the rules for GitHub's own firewall, for
+` + policy.FirewallFile + `. Its options are those of explain and:
+
+  --server URL       the policy server, which jobs must be able to reach
 `
 
 func main() {
@@ -51,6 +57,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return validate(args[1:], stdout, stderr)
 	case "explain":
 		return explain(args[1:], stdout, stderr)
+	case "firewall":
+		return firewall(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

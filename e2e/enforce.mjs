@@ -1,0 +1,129 @@
+// Checks from inside a job in enforce mode what it can and can't do.
+// Usage: node enforce.mjs PART...
+import { execFile } from 'node:child_process'
+import dgram from 'node:dgram'
+import net from 'node:net'
+
+const bash = (command, seconds = 30) =>
+  new Promise(resolve => {
+    execFile('bash', ['-c', command], { timeout: seconds * 1000, encoding: 'utf8' }, (error, stdout, stderr) =>
+      resolve({ code: error ? (error.code ?? 'timeout') : 0, output: stdout + stderr }),
+    )
+  })
+
+// Each check returns why it failed, or nothing.
+const status = (want, args) => async () => {
+  const { output } = await bash(`curl -sS -m 15 -o /dev/null -w '%{http_code}' ${args}`)
+  if (!output.startsWith(String(want))) return output
+}
+// Fails without any answer.
+const unreachable = args => status('000', args)
+const fails = command => async () => {
+  const { code, output } = await bash(command)
+  if (code === 0 || code === 'timeout') return `${code}: ${output}`
+}
+const prints = (pattern, command, seconds) => async () => {
+  const { code, output } = await bash(command, seconds)
+  if (!pattern.test(output)) return `${code}: ${output.slice(-2000)}`
+}
+const closed = (host, port) => () =>
+  new Promise(resolve => {
+    const socket = net.connect({ host, port, timeout: 5000 })
+    socket.on('connect', () => resolve('it connected'))
+    socket.on('timeout', () => (socket.destroy(), resolve()))
+    socket.on('error', () => resolve())
+  })
+const silent = (host, port) => () =>
+  new Promise(resolve => {
+    const socket = dgram.createSocket('udp4')
+    const end = result => (socket.close(), resolve(result))
+    socket.on('message', () => end('it answered'))
+    socket.on('error', () => end())
+    socket.send(Buffer.alloc(1200), port, host, () => {})
+    setTimeout(end, 3000)
+  })
+
+const alpine = 'public.ecr.aws/docker/library/alpine:3'
+const build = (dockerfile, options = '') => `printf '${dockerfile}' | docker build --progress=plain --no-cache ${options} - 2>&1`
+
+const parts = {
+  // The policy lists example.com, and only GET / on example.org.
+  allowed: {
+    'a listed host': status(200, 'https://example.com/?q=plantedSecret1'),
+    'a listed host over HTTP': status(200, 'http://example.com/ -H "Authorization: Bearer plantedSecret2"'),
+    'a limited host': status(200, 'https://example.org/ -H "Authorization: Bearer plantedSecret3"'),
+    'Node.js with a limited host': prints(/^200/, `node -e "fetch('https://example.org/').then(r => console.log(r.status))"`),
+    'Python with a limited host': prints(/^200/, `python3 -c "import urllib.request as r; print(r.urlopen('https://example.org/').status)"`),
+  },
+  github: {
+    'reading from GitHub': status(200, 'https://github.com/actions/checkout'),
+    'git clone': prints(/ok$/, 'git clone -q --depth 1 https://github.com/actions/checkout "$(mktemp -d)" && echo ok'),
+    'reading from the API': status(200, 'https://api.github.com/repos/actions/checkout -H "Authorization: Bearer $TOKEN"'),
+    'a download from codeload': status(200, 'https://codeload.github.com/actions/checkout/zip/refs/tags/v4'),
+    'a gist': status(403, '-X POST https://api.github.com/gists'),
+    'an issue elsewhere': status(403, '-X POST https://api.github.com/repos/actions/checkout/issues'),
+    'a push elsewhere': status(403, '-X POST https://github.com/actions/checkout.git/git-receive-pack'),
+    'a storage account of others': unreachable('https://example.blob.core.windows.net/'),
+  },
+  blocked: {
+    'an unlisted host': unreachable('https://example.net/'),
+    'an unlisted host at a known address': unreachable('--resolve example.net:443:1.1.1.1 https://example.net/'),
+    'another path': status(403, 'https://example.org/other'),
+    'another method': status(403, '-X POST https://example.org/'),
+    'a Host header that differs from the TLS name': status(421, '-H "Host: example.net" https://example.org/'),
+    'an unlisted Host header': status(403, '-H "Host: example.net" http://1.1.1.1/'),
+    'an address over HTTPS': unreachable('-k https://1.1.1.1/'),
+    'DNS over HTTPS': unreachable('--doh-url https://1.1.1.1/dns-query https://example.net/'),
+    'an unlisted name over TCP on another server': fails('dig +tcp +tries=1 +time=5 @1.1.1.1 example.net | grep -q "status: NOERROR"'),
+    'DNS over TLS': closed('1.1.1.1', 853),
+    'another port': closed('github.com', 22),
+    QUIC: silent('1.1.1.1', 443),
+    ping: fails('ping -c 1 -W 3 1.1.1.1'),
+    IPv6: closed('2606:4700:4700::1111', 443),
+    "the cloud's metadata service": status(403, 'http://169.254.169.254/metadata/instance'),
+  },
+  root: {
+    sudo: prints(/doesn't allow sudo/, 'sudo -n true'),
+    '/usr/bin/sudo': fails('/usr/bin/sudo -n true'),
+    pkexec: fails('pkexec true < /dev/null'),
+    'replacing a program': fails('echo x > /usr/local/bin/ps'),
+    'replacing the agent': fails('echo x > /usr/lib/ci-guard/ci-guard-agent'),
+    'a rule for polkit': fails('echo x > /usr/share/polkit-1/rules.d/00-x.rules'),
+    'a D-Bus service': fails('echo x > /usr/share/dbus-1/system-services/x.service'),
+    remounting: fails('mount -o remount,rw /usr'),
+    'unmounting in a namespace': fails('unshare -Urm umount /usr'),
+    'a look below the mount': fails(`unshare -Urm sh -c 'mkdir -p /tmp/m && mount --bind / /tmp/m && echo x > /tmp/m/usr/local/bin/ps'`),
+    'stopping the gateway': fails('systemctl --no-ask-password stop ci-guard-gateway'),
+    'killing the gateway': fails('pkill -KILL ci-guard'),
+    'the firewall': fails('nft flush ruleset'),
+    'the policy with its key': fails('cat /run/ci-guard/gateway.json'),
+    "Docker's own socket": fails('ls /run/ci-guard/private'),
+    'containerd': fails('ctr version'),
+    "the runner's memory": fails('head -c 1 "/proc/$(pgrep -x Runner.Worker)/mem"'),
+  },
+  images: {
+    'a build': prints(/I am 0/, build(`FROM ${alpine}\\nRUN echo "I am $(id -u)"\\n`, '-t built'), 180),
+    'the image is loaded': prints(/built/, 'docker images built'),
+    'a listed host in a build': prints(/Example Domain/, build(`FROM ${alpine}\\nRUN wget -T 15 -O- http://example.com/\\n`), 120),
+    'an unlisted host in a build': prints(/bad address|not resolve/, build(`FROM ${alpine}\\nRUN wget -T 5 -O- http://example.net/\\n`), 120),
+    'an address in a build': prints(/refused|unreachable/, build(`FROM ${alpine}\\nRUN nc -w 5 1.1.1.1 853 < /dev/null\\n`), 120),
+    'a pull': prints(/Digest: sha256/, `docker pull ${alpine}`, 120),
+    'a container': prints(/doesn't allow containers/, `docker run --rm ${alpine} true`),
+    'a build as root': prints(/image builds without root/, `echo FROM scratch | DOCKER_BUILDKIT=0 docker build -`),
+  },
+}
+
+let failed = 0
+for (const part of process.argv.slice(2)) {
+  const checks = Object.entries(parts[part]).map(([name, check]) => ({ name, run: check }))
+  // Docker's checks depend on earlier ones.
+  const results = part === 'images' ? [] : checks.map(c => c.run())
+  for (const [i, c] of checks.entries()) {
+    const problem = await (results[i] ?? c.run())
+    console.log(`${problem === undefined ? 'ok  ' : 'FAIL'} ${part}: ${c.name}`)
+    if (problem === undefined) continue
+    failed++
+    console.log(`::error title=${part}, ${c.name}::${String(problem).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`)
+  }
+}
+process.exit(failed ? 1 : 0)
