@@ -33,11 +33,29 @@ func (r *Report) Markdown() string {
 	b.WriteString("Monitor only: nothing was blocked.")
 	external := 0
 	for _, c := range r.Connections {
-		if !c.Internal && (c.Source == SourceStep || c.Source == SourceContainer || c.Source == SourceDocker) {
+		if !c.Internal && c.fromJob() {
 			external++
 		}
 	}
 	fmt.Fprintf(&b, " Steps reached %s on the internet and raised %s.\n\n", count(external, "destination"), count(len(r.Alerts), "alert"))
+
+	if p := r.Policy; p != nil {
+		name := "the strict default"
+		if p.Name != "" {
+			name = code(p.Name)
+			if p.Version != "" {
+				name += " at version " + code(shortVersion(p.Version))
+			}
+		}
+		fmt.Fprintf(&b, "Policy: %s, %s mode.", name, text(string(p.Mode)))
+		if p.Reason != "" {
+			b.WriteString(" " + text(p.Reason))
+		}
+		if p.Mode == policy.ModeEnforce {
+			b.WriteString(" This version doesn't block yet.")
+		}
+		b.WriteString("\n\n")
+	}
 
 	if len(r.Gaps) > 0 {
 		b.WriteString("> [!WARNING]\n> **This report is incomplete.**\n")
@@ -65,7 +83,7 @@ func (r *Report) Markdown() string {
 
 	var jobs, rest []ReportConnection
 	for _, c := range r.Connections {
-		if c.Source == SourceStep || c.Source == SourceContainer || c.Source == SourceDocker {
+		if c.fromJob() {
 			jobs = append(jobs, c)
 		} else {
 			rest = append(rest, c)
@@ -87,6 +105,8 @@ func (r *Report) Markdown() string {
 		b.WriteString("\n")
 	}
 
+	r.lookupTables(&b)
+
 	if len(rest) > 0 {
 		fmt.Fprintf(&b, "<details><summary>GitHub runner and VM services (%d)</summary>\n\n| Program | Destination |\n| --- | --- |\n", len(rest))
 		for i, c := range rest {
@@ -102,7 +122,8 @@ func (r *Report) Markdown() string {
 	b.WriteString("<details><summary>What this report covers</summary>\n\n")
 	fmt.Fprintf(&b, "- Monitoring started at %s. Earlier activity, such as starting service containers, is not included.\n", r.Started.UTC().Format("15:04:05 UTC"))
 	b.WriteString("- Connections to `127.0.0.1` are left out.\n")
-	b.WriteString("- Hostnames are not recorded yet, only addresses.\n")
+	b.WriteString("- A hostname is one that the same program or step looked up for that address. A program can still connect for a different name.\n")
+	b.WriteString("- Lookups that a program encrypts, such as DNS over HTTPS, are not recorded.\n")
 	b.WriteString("- A step marked “likely” was matched by time, not by its processes.\n")
 	b.WriteString("- Any step that can use `sudo` or Docker could switch monitoring off, so treat this as visibility, not protection.\n\n</details>\n")
 
@@ -110,6 +131,82 @@ func (r *Report) Markdown() string {
 		return "## ci-guard: network activity\n\nThe report is too large to show here.\n"
 	}
 	return b.String()
+}
+
+// lookupTables lists the names that need attention: those that the policy
+// doesn't list, and those that were looked up without connecting. The other
+// names are in the table of connections.
+func (r *Report) lookupTables(b *strings.Builder) {
+	type group struct {
+		ReportOrigin
+		names []string
+	}
+	table := func(title, note string, include func(ReportLookup) bool) {
+		var groups []*group
+		index := make(map[string]*group)
+		for _, l := range r.Lookups {
+			if !l.fromJob() || !include(l) {
+				continue
+			}
+			k := strings.Join([]string{stepsKey(l.Steps), l.Container, l.Program, string(l.Source)}, "/")
+			if index[k] == nil {
+				index[k] = &group{ReportOrigin: l.ReportOrigin}
+				index[k].Args = "" // the names can come from several runs
+				groups = append(groups, index[k])
+			}
+			name := l.Name
+			if name == "" {
+				name = "unreadable query"
+			}
+			if !slices.Contains(index[k].names, name) {
+				index[k].names = append(index[k].names, name)
+			}
+		}
+		if len(groups) == 0 {
+			return
+		}
+		slices.SortStableFunc(groups, func(a, b *group) int { return slices.Compare(a.Steps, b.Steps) })
+		fmt.Fprintf(b, "### %s\n\n%s\n\n| Step | Program | Names |\n| --- | --- | --- |\n", title, note)
+		for i, g := range groups {
+			if i == maxRows || b.Len() > maxSummary*3/4 {
+				fmt.Fprintf(b, "\n%s not shown.\n", count(len(groups)-i, "more row"))
+				break
+			}
+			fmt.Fprintf(b, "| %s | %s | %s |\n", r.stepNames(g.ReportOrigin), where(g.ReportOrigin), names(g.names, 30))
+		}
+		b.WriteString("\n")
+	}
+
+	table("Names outside the policy", "The policy doesn't list these names. Enforce mode would block them.", func(l ReportLookup) bool {
+		return l.Allowed != nil && !*l.Allowed
+	})
+	connected := make(map[string]bool)
+	for _, c := range r.Connections {
+		for _, h := range c.Hosts {
+			connected[h] = true
+		}
+	}
+	table("Names looked up without a connection", "A lookup can carry data by itself, so check any that look unusual.", func(l ReportLookup) bool {
+		return !connected[l.Name]
+	})
+}
+
+func names(list []string, limit int) string {
+	var out []string
+	for i, n := range list {
+		if i == limit {
+			out = append(out, fmt.Sprintf("and %d more", len(list)-limit))
+			break
+		}
+		out = append(out, code(n))
+	}
+	return strings.Join(out, ", ")
+}
+
+// shortVersion cuts a commit ID to its usual length.
+func shortVersion(s string) string {
+	s = strings.TrimPrefix(s, "sha256:")
+	return s[:min(len(s), 12)]
 }
 
 func (r *Report) stepNames(o ReportOrigin) string {
@@ -153,6 +250,9 @@ func destination(c ReportConnection) string {
 		d = net.JoinHostPort(c.Address, strconv.Itoa(int(c.Port)))
 	}
 	s := code(d)
+	if len(c.Hosts) > 0 {
+		s = names(c.Hosts, 3) + " " + s
+	}
 	if c.Protocol != "tcp" {
 		s += " " + text(strings.ToUpper(c.Protocol))
 	}

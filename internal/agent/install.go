@@ -25,7 +25,7 @@ const unit = "ci-guard-agent"
 // Install sets up the agent and Tetragon on this VM, starts them as a system
 // service, and waits until they are healthy. root is the VM's root folder,
 // which is not "/" when a helper container does this.
-func Install(ctx context.Context, root string) (*Health, error) {
+func Install(ctx context.Context, root string, id *Identity) (*Health, error) {
 	if root != "/" {
 		if err := errors.Join(syscall.Chroot(root), os.Chdir("/")); err != nil {
 			return nil, fmt.Errorf("entering the VM's files: %w", err)
@@ -49,10 +49,19 @@ func Install(ctx context.Context, root string) (*Health, error) {
 	if err := tetragon.Install(ctx, runtime.GOARCH, filepath.Join(Dir, "tetragon")); err != nil {
 		return nil, err
 	}
+	if id != nil {
+		if err := writeIdentity(id); err != nil {
+			return nil, err
+		}
+		defer os.Remove(identityFile)
+	}
 	// A system service isn't a child of this step, so the runner doesn't kill
 	// it when the step ends.
 	out, err := exec.CommandContext(ctx, "systemd-run", "--unit="+unit, "--collect",
-		"--description=ci-guard agent", "--property=KillMode=mixed", bin, "run").CombinedOutput()
+		"--description=ci-guard agent", "--property=KillMode=mixed",
+		// Runs even if the agent is killed.
+		"--property=ExecStopPost="+bin+" cleanup",
+		bin, "run").CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("starting the service: %w: %s", err, bytes.TrimSpace(out))
 	}

@@ -62,6 +62,14 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 	// Redact before anything is kept.
 	chain[0].Args = redact.Args(chain[0].Binary, k.GetProcess().GetArguments())
 
+	if k.GetPolicyName() == dnsPolicy {
+		if s := arg(args, 0).GetSockArg(); s != nil {
+			h.dnsSend(t, chain, "tcp", s.GetSaddr(), s.GetSport(), s.GetDaddr(), s.GetDport())
+		} else if s := arg(args, 0).GetSkbArg(); s != nil && protocolName(s.GetProtocol()) == "udp" {
+			h.dnsSend(t, chain, "udp", s.GetSaddr(), s.GetSport(), s.GetDaddr(), s.GetDport())
+		}
+		return
+	}
 	switch k.GetFunctionName() {
 	case "tcp_connect":
 		if s := arg(args, 0).GetSockArg(); s != nil {
@@ -92,6 +100,19 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 	case "security_socket_connect":
 		h.Monitor.DockerClient(t, chain)
 	}
+}
+
+func (h *Handler) dnsSend(t time.Time, chain monitor.Chain, protocol, from string, fromPort uint32, to string, toPort uint32) {
+	client, err1 := netip.ParseAddr(from)
+	server, err2 := netip.ParseAddr(to)
+	if err1 != nil || err2 != nil {
+		return
+	}
+	h.Monitor.DNSSend(t, chain, monitor.Flow{
+		Protocol: protocol,
+		Client:   netip.AddrPortFrom(client.Unmap().WithZone(""), uint16(fromPort)),
+		Server:   netip.AddrPortFrom(server.Unmap().WithZone(""), uint16(toPort)),
+	})
 }
 
 func (h *Handler) connect(t time.Time, chain monitor.Chain, protocol, address string, port uint32) {

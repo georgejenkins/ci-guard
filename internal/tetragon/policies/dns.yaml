@@ -1,0 +1,39 @@
+# Shows which process sent each DNS query. The resolver sees the queries
+# themselves. Unlike the connections policy, this one includes 127.0.0.53, where
+# most programs send queries, and reports every packet. Nothing here blocks.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "ci-guard-dns"
+spec:
+  kprobes:
+  - call: "tcp_connect"
+    syscall: false
+    args:
+    - index: 0
+      type: "sock"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "DPort"
+        values: ["53"]
+  - call: "ip_send_skb"
+    syscall: false
+    args:
+    - index: 1
+      type: "skb"
+    selectors:
+    - matchArgs:
+      - index: 1
+        operator: "DPort"
+        values: ["53"]
+  - call: "ip6_send_skb"
+    syscall: false
+    args:
+    - index: 0
+      type: "skb"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "DPort"
+        values: ["53"]

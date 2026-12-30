@@ -8,7 +8,7 @@ async function post(): Promise<void> {
   try {
     const report = JSON.parse(await read('/report')) as Report
     await writeSummary(await read('/summary'))
-    info(`Connections: ${report.connections.length}. Alerts: ${report.alerts.length}. See the job summary.`)
+    info(`Connections: ${report.connections.length}. Names looked up: ${report.lookups.length}. Alerts: ${report.alerts.length}. See the job summary.`)
     for (const line of alertWarnings(report)) warning(line)
     if (report.gaps.length > 0) warning(`The report is incomplete: ${report.gaps.join(' ')}`)
   } catch (e) {

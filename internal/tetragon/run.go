@@ -146,7 +146,7 @@ func (t *Tetragon) CheckPolicies(ctx context.Context) error {
 			err = errors.Join(err, fmt.Errorf("policy %s is %s: %s", p.GetName(), p.GetState(), p.GetError()))
 		}
 	}
-	for _, name := range []string{connectionsPolicy, secretsPolicy, attributionPolicy} {
+	for _, name := range []string{connectionsPolicy, dnsPolicy, secretsPolicy, attributionPolicy} {
 		if !enabled[name] {
 			err = errors.Join(err, fmt.Errorf("policy %s is not enabled", name))
 		}

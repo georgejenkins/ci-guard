@@ -148,3 +148,18 @@ func FuzzArgs(f *testing.F) {
 		}
 	})
 }
+
+func TestHostname(t *testing.T) {
+	token := "ghp_" + strings.Repeat("a1B2", 9)
+	for name, want := range map[string]string{
+		"registry.npmjs.org":                           "registry.npmjs.org",
+		token + ".example.org":                         "***.example.org",
+		"x." + token + ".example.org":                  "x.***.example.org",
+		"productionresultssa0.blob.example.net":        "productionresultssa0.blob.example.net",
+		"e3b0c44298fc1c149afbf4c8996fb924.example.org": "e3b0c44298fc1c149afbf4c8996fb924.example.org",
+	} {
+		if got := Hostname(name); got != want {
+			t.Errorf("%s: got %s, want %s", name, got, want)
+		}
+	}
+}

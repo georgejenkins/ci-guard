@@ -342,3 +342,13 @@ func truncate(s string) string {
 	}
 	return string(r[:MaxLength-1]) + "…"
 }
+
+// Hostname removes tokens with a known format from a hostname. Unlike Text it
+// keeps other long labels, which are common in the names of cloud services.
+func Hostname(s string) string {
+	return foldedToken.ReplaceAllString(s, mask)
+}
+
+// foldedToken is knownToken for text in lower case, as DNS names are. It leaves
+// out prefixes that begin ordinary words.
+var foldedToken = regexp.MustCompile(`(?i)\b(?:gh[a-z]_|github_pat_|glpat-|npm_|pypi-|xox[a-z]-|AKIA|ASIA|AIza|dop_v1_|shp[a-z]{2}_)[a-z0-9_-]{12,}`)

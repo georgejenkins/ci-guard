@@ -120,16 +120,17 @@ async function run(self, entrypoint, hostConfig, socket, timeout) {
     }
 }
 /** Installs the agent on the VM. This needs full access to the VM, like sudo does. */
-async function installOnHost(agent, socket = exports.dockerSocket) {
+async function installOnHost(agent, identity, socket = exports.dockerSocket) {
     const self = await findSelf(socket);
-    const file = path.posix.join('/host', hostPath(self, agent));
+    const onHost = (file) => path.posix.join('/host', hostPath(self, file));
+    const command = [onHost(agent), 'install', '--root', '/host', ...(identity ? ['--identity', onHost(identity)] : [])];
     const hostConfig = {
         Privileged: true,
         PidMode: 'host',
         NetworkMode: 'host',
         Mounts: [{ Type: 'bind', Source: '/', Target: '/host' }],
     };
-    return run(self, [file, 'install', '/host'], hostConfig, socket, 180_000);
+    return run(self, command, hostConfig, socket, 180_000);
 }
 /** Reads one resource from the agent on the VM, with no special access. */
 async function getFromHost(resource, socket = exports.dockerSocket) {

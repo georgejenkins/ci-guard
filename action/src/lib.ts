@@ -9,11 +9,27 @@ import { dockerSocket, getFromHost, installOnHost } from './docker.ts'
 
 export const agentSocket = '/run/ci-guard/agent.sock'
 
+export interface Policy {
+  name: string
+  mode: string
+  reason?: string
+}
+
 export interface Health {
   healthy: boolean
   started: string
   tetragon: string
   problems: string[]
+  policy: Policy | null
+}
+
+/** What the agent needs to get this job's policy. */
+export interface Identity {
+  server: string
+  /** Empty if this job can't have a token. */
+  token: string
+  /** Why GitHub gave no token, although the job may have one. */
+  error: string
 }
 
 export interface Alert {
@@ -26,6 +42,7 @@ export interface Alert {
 export interface Report {
   steps: { index: number; name: string }[]
   connections: unknown[]
+  lookups: unknown[]
   alerts: Alert[]
   gaps: string[]
 }
@@ -46,6 +63,44 @@ export function info(message: string): void {
 
 export function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
+}
+
+/** Describes the policy for the log. */
+export function describePolicy(policy: Policy | null): string {
+  if (!policy) return ''
+  return ` Policy: ${policy.name || 'strict default'}, ${policy.mode} mode.${policy.reason ? ` ${policy.reason}` : ''}`
+}
+
+/** Reads the policy server's address, which ships with this action. */
+export async function readServer(dist: string): Promise<string> {
+  const { server } = JSON.parse(await fs.readFile(path.join(dist, '..', 'config.json'), 'utf8')) as { server?: unknown }
+  if (typeof server !== 'string') throw new Error('config.json has no server')
+  return server
+}
+
+/** Gets a token that proves to the policy server which job this is. */
+export async function getIdentity(server: string, env = process.env, wait = 1000): Promise<Identity> {
+  const url = env['ACTIONS_ID_TOKEN_REQUEST_URL']
+  const secret = env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']
+  if (!url || !secret) return { server, token: '', error: '' }
+  let error = ''
+  for (let i = 0; i < 4; i++) {
+    if (i > 0) await new Promise(resolve => setTimeout(resolve, wait * 2 ** (i - 1)))
+    try {
+      const res = await fetch(`${url}&audience=${encodeURIComponent(server)}`, {
+        headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json; api-version=2.0' },
+        signal: AbortSignal.timeout(15_000),
+      })
+      if (!res.ok) throw new Error(`GitHub returned status ${res.status}`)
+      const { value } = (await res.json()) as { value?: unknown }
+      if (typeof value !== 'string' || value === '') throw new Error("GitHub's answer has no token")
+      process.stdout.write(`::add-mask::${escapeData(value)}\n`)
+      return { server, token: value, error: '' }
+    } catch (e) {
+      error = `GitHub gave no identity token (${errorMessage(e)})`
+    }
+  }
+  return { server, token: '', error }
 }
 
 /** Keeps a value for this action's later hooks. */
@@ -118,19 +173,26 @@ export async function unpackAgent(dist: string, dir: string): Promise<string> {
 }
 
 /** Installs and starts the agent, with the runner's passwordless sudo or Docker. */
-export async function install(dist: string): Promise<Health> {
+export async function install(dist: string, identity?: Identity): Promise<Health> {
   const dir = await fs.mkdtemp(path.join(process.env['RUNNER_TEMP'] || os.tmpdir(), 'ci-guard-'))
   try {
     const agent = await unpackAgent(dist, dir)
-    return JSON.parse(await ((await inContainer()) ? installOnHost(agent) : installWithSudo(agent))) as Health
+    let file: string | undefined
+    if (identity) {
+      // An argument would be visible to every process.
+      file = path.join(dir, 'identity.json')
+      await fs.writeFile(file, JSON.stringify(identity), { mode: 0o600 })
+    }
+    return JSON.parse(await ((await inContainer()) ? installOnHost(agent, file) : installWithSudo(agent, file))) as Health
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }
 }
 
-function installWithSudo(agent: string): Promise<string> {
+function installWithSudo(agent: string, identity?: string): Promise<string> {
+  const args = ['-n', agent, 'install', ...(identity ? ['--identity', identity] : [])]
   return new Promise((resolve, reject) => {
-    execFile('sudo', ['-n', agent, 'install'], { timeout: 180_000 }, (err, stdout, stderr) => {
+    execFile('sudo', args, { timeout: 180_000 }, (err, stdout, stderr) => {
       if (err) reject(new Error(stderr.trim() || err.message))
       else resolve(stdout)
     })

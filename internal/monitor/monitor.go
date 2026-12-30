@@ -54,6 +54,7 @@ type Container struct {
 	Image   string
 	Created time.Time
 	Started time.Time
+	Addrs   []netip.Addr
 }
 
 // dockerClient is a process that connected to the Docker daemon.
@@ -105,6 +106,9 @@ type Monitor struct {
 	clients     map[string]*dockerClient // by exec ID
 	lineages    map[int]lineage          // by process ID
 	tails       map[string]Chain         // shared by lineages, by exec ID
+	dns         lookups
+	policy      *ReportPolicy
+	allows      func(host string) bool
 	dropped     int
 	gaps        []string
 }
@@ -122,6 +126,7 @@ func New(log *runnerlog.Log, start time.Time, runner []int) *Monitor {
 		clients:     make(map[string]*dockerClient),
 		lineages:    make(map[int]lineage),
 		tails:       make(map[string]Chain),
+		dns:         newLookups(),
 	}
 }
 
@@ -249,10 +254,22 @@ func (m *Monitor) AddContainer(c Container) {
 	if !c.Created.IsZero() {
 		old.Created = c.Created
 	}
+	for _, a := range c.Addrs {
+		if !slices.Contains(old.Addrs, a) {
+			old.Addrs = append(old.Addrs, a)
+		}
+	}
 	// Keep the first start: a restart begins no new step.
 	if old.Started.IsZero() {
 		old.Started = c.Started
 	}
+}
+
+// SetPolicy records the job's policy. allows reports whether it lists a host.
+func (m *Monitor) SetPolicy(p ReportPolicy, allows func(host string) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.policy, m.allows = &p, allows
 }
 
 // Gap records a reason why the report may be incomplete.

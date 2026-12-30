@@ -9,7 +9,7 @@ async function post() {
     try {
         const report = JSON.parse(await (0, lib_ts_1.read)('/report'));
         await (0, lib_ts_1.writeSummary)(await (0, lib_ts_1.read)('/summary'));
-        (0, lib_ts_1.info)(`Connections: ${report.connections.length}. Alerts: ${report.alerts.length}. See the job summary.`);
+        (0, lib_ts_1.info)(`Connections: ${report.connections.length}. Names looked up: ${report.lookups.length}. Alerts: ${report.alerts.length}. See the job summary.`);
         for (const line of (0, lib_ts_1.alertWarnings)(report))
             (0, lib_ts_1.warning)(line);
         if (report.gaps.length > 0)

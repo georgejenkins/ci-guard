@@ -13,6 +13,7 @@ var policyFiles embed.FS
 
 const (
 	connectionsPolicy = "ci-guard-connections"
+	dnsPolicy         = "ci-guard-dns"
 	secretsPolicy     = "ci-guard-protect-secrets"
 	attributionPolicy = "ci-guard-attribution"
 )
@@ -26,6 +27,7 @@ func policies(runnerRoot string) (map[string]string, error) {
 	out := make(map[string]string)
 	for name, file := range map[string]string{
 		connectionsPolicy: "connections",
+		dnsPolicy:         "dns",
 		secretsPolicy:     "protect-secrets",
 		attributionPolicy: "attribution",
 	} {

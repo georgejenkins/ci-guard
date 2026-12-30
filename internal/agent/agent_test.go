@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -70,11 +71,13 @@ func TestDockerContainers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	inspected := 0
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		w.(http.Flusher).Flush()
 		time.Sleep(50 * time.Millisecond)
 		fmt.Fprintf(w, `{"Action":"create","Actor":{"ID":"%s","Attributes":{"image":"app","name":"new","password":"hunter2"}},"timeNano":%d}`+"\n", created, time.Now().UnixNano())
+		fmt.Fprintf(w, `{"Type":"network","Action":"connect","Actor":{"ID":"net","Attributes":{"container":"%s"}},"timeNano":1}`+"\n", existing)
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	})
@@ -86,7 +89,11 @@ func TestDockerContainers(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		fmt.Fprint(w, `{"Name":"/web","Created":"2026-01-02T10:00:00Z","State":{"StartedAt":"2026-01-02T10:00:01Z"},"Config":{"Image":"nginx","Env":["TOKEN=hunter2"]}}`)
+		address := "172.18.0.2"
+		if inspected++; inspected > 1 {
+			address = "172.19.0.2"
+		}
+		fmt.Fprintf(w, `{"NetworkSettings":{"Networks":{"a":{"IPAddress":"%s","GlobalIPv6Address":""}}},"Name":"/web","Created":"2026-01-02T10:00:00Z","State":{"StartedAt":"2026-01-02T10:00:01Z"},"Config":{"Image":"nginx","Env":["TOKEN=hunter2"]}}`, address)
 	})
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(l)
@@ -109,7 +116,19 @@ func TestDockerContainers(t *testing.T) {
 	for id := range map[string]bool{existing: true, created: true} {
 		m.Connect(time.Now(), monitor.Chain{{ExecID: id, Binary: "/x", Start: time.Now(), Container: id[:31]}}, "tcp", netip.MustParseAddrPort("198.51.100.1:443"))
 	}
+	// Both addresses belong to the container, so lookups from them do too.
+	now := time.Now()
+	for i, address := range []string{"172.18.0.2", "172.19.0.2"} {
+		m.DNSSend(now, monitor.Chain{{ExecID: existing, Binary: "/x", Start: now, Container: existing[:31]}}, monitor.Flow{Protocol: "udp", Client: netip.MustParseAddrPort("127.0.0.1:1"), Server: netip.MustParseAddrPort("127.0.0.11:53")})
+		m.DNSSend(now, monitor.Chain{{ExecID: "other", Binary: "/y", Start: now, Container: created[:31]}}, monitor.Flow{Protocol: "udp", Client: netip.MustParseAddrPort("127.0.0.1:1"), Server: netip.MustParseAddrPort("127.0.0.11:53")})
+		f := monitor.Flow{Protocol: "udp", Client: netip.AddrPortFrom(netip.MustParseAddr(address), 7), Server: netip.MustParseAddrPort("8.8.8.8:53")}
+		m.DNSSend(now, monitor.Chain{{ExecID: "d", Binary: "/usr/bin/dockerd", Start: now}}, f)
+		m.Lookup(monitor.Lookup{Time: now, Flow: f, Name: fmt.Sprint(i, ".example"), Type: "A"})
+	}
 	r := m.Report(time.Now())
+	if len(r.Lookups) != 2 || r.Lookups[0].Container != "web" || r.Lookups[1].Container != "web" {
+		t.Errorf("got %+v", r.Lookups)
+	}
 	var got []string
 	for _, c := range r.Connections {
 		got = append(got, c.Container+" "+c.Image)
@@ -120,5 +139,16 @@ func TestDockerContainers(t *testing.T) {
 	}
 	if b, _ := json.Marshal(r); strings.Contains(string(b), "hunter2") {
 		t.Error("the report contains a container's environment or labels")
+	}
+}
+
+// The report must not wait for a health check that is still waiting itself.
+func TestCanaryBusy(t *testing.T) {
+	a := &agent{canary: make(chan struct{}, 1), canaryBusy: make(chan struct{}, 1)}
+	a.canaryBusy <- struct{}{}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := a.sendCanary(ctx); !errors.Is(err, errLate) {
+		t.Errorf("got %v", err)
 	}
 }

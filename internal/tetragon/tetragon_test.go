@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -148,7 +149,7 @@ func TestPoliciesOnlyObserve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ps) != 3 {
+	if len(ps) != 4 {
 		t.Errorf("got %d policies", len(ps))
 	}
 	for name, text := range ps {
@@ -277,5 +278,50 @@ tetragon_observer_ringbuf_queue_events_lost_total 0
 	}
 	if _, err := parseLost(strings.NewReader("other 1\n")); err == nil {
 		t.Error("missing metrics must be an error, not zero")
+	}
+}
+
+func TestDNSEvents(t *testing.T) {
+	m := monitor.New(runnerlog.New(), time.Now(), nil)
+	h := &Handler{Monitor: m, Self: []int{agentPID}}
+	send := func(call string, p *tetragon.Process, arg *tetragon.KprobeArgument) {
+		ev := event(call, p, arg)
+		ev.GetProcessKprobe().PolicyName = dnsPolicy
+		h.Handle(ev)
+	}
+	const server = "127.0.0.53"
+	udp := skb("IPPROTO_UDP", server, 53)
+	udp.GetSkbArg().Saddr, udp.GetSkbArg().Sport = "127.0.0.1", 4001
+	send("ip_send_skb", process(100, "/usr/bin/dig", ""), udp)
+	tcp := sock("::ffff:"+server, 53)
+	tcp.GetSockArg().Saddr, tcp.GetSockArg().Sport = "::ffff:127.0.0.1", 4001
+	send("tcp_connect", process(101, "/usr/bin/kdig", ""), tcp)
+	own := skb("IPPROTO_UDP", server, 53)
+	own.GetSkbArg().Saddr, own.GetSkbArg().Sport = "127.0.0.1", 4002
+	send("ip_send_skb", process(agentPID, "/agent", ""), own)
+
+	for i, tt := range []struct {
+		protocol, client, want string
+	}{{"udp", "127.0.0.1:4001", "/usr/bin/dig"}, {"tcp", "127.0.0.1:4001", "/usr/bin/kdig"}, {"udp", "127.0.0.1:4002", ""}} {
+		name := fmt.Sprintf("%d.example", i)
+		m.Lookup(monitor.Lookup{Time: time.Now(), Name: name, Type: "A", Flow: monitor.Flow{
+			Protocol: tt.protocol, Client: netip.MustParseAddrPort(tt.client), Server: netip.MustParseAddrPort(server + ":53"),
+		}})
+		found := false
+		for _, l := range m.Report(time.Now()).Lookups {
+			if l.Name == name {
+				found = true
+				if l.Program != tt.want {
+					t.Errorf("%s from %s was sent by %q, want %q", tt.protocol, tt.client, l.Program, tt.want)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s is missing", name)
+		}
+	}
+	// These events are for matching only.
+	if n := len(m.Report(time.Now()).Connections); n != 0 {
+		t.Errorf("%d connections were recorded", n)
 	}
 }

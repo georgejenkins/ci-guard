@@ -6,7 +6,19 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { alertWarnings, escapeData, get, info, unpackAgent, unsupported, warning, type Report } from './lib.ts'
+import {
+  alertWarnings,
+  describePolicy,
+  escapeData,
+  get,
+  getIdentity,
+  info,
+  readServer,
+  unpackAgent,
+  unsupported,
+  warning,
+  type Report,
+} from './lib.ts'
 
 async function tempDir(t: TestContext): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ci-guard-test-'))
@@ -91,8 +103,59 @@ test('only high-confidence alerts become warnings, once each', () => {
       { index: 1, name: 'Build' },
     ],
     connections: [],
+    lookups: [],
     gaps: [],
     alerts: [a, a, { ...a, steps: [] }, { ...a, name: 'raw-socket', high: false }],
   }
   assert.deepEqual(alertWarnings(report), ['runner-memory-access by head in step Build', 'runner-memory-access by head'])
+})
+
+test('an identity token is requested for the policy server only', async t => {
+  let status = [500, 200]
+  const requests: string[] = []
+  const server = http.createServer((req, res) => {
+    requests.push(`${req.url} ${req.headers.authorization}`)
+    res.statusCode = status.shift() ?? 500
+    res.end('{"value": "the-token"}')
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const { port } = server.address() as { port: number }
+  const env = { ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${port}/token?v=2`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret' }
+  const policyServer = 'https://policy.example.com'
+  let out = ''
+  // The test runner writes its results, as bytes, to the same place.
+  const write = process.stdout.write.bind(process.stdout)
+  const mock = t.mock.method(process.stdout, 'write', (s: string | Uint8Array) => (typeof s === 'string' ? ((out += s), true) : write(s)))
+
+  const good = await getIdentity(policyServer, env, 1)
+  const printed = out
+  status = []
+  const failed = await getIdentity(policyServer, env, 1)
+  const none = await getIdentity(policyServer, {}, 1)
+  mock.mock.restore()
+
+  assert.deepEqual(good, { server: policyServer, token: 'the-token', error: '' })
+  assert.equal(requests[0], '/token?v=2&audience=https%3A%2F%2Fpolicy.example.com Bearer secret')
+  assert.equal(printed, '::add-mask::the-token\n')
+  assert.equal(failed.token, '')
+  assert.match(failed.error, /status 500/)
+  assert.equal(requests.length, 6)
+  // Pull requests from forks can't have a token. That isn't an error.
+  assert.deepEqual(none, { server: policyServer, token: '', error: '' })
+})
+
+test('the policy server comes from the release', async t => {
+  const dir = await tempDir(t)
+  const config = path.join(dir, 'config.json')
+  await fs.writeFile(config, '{"server": "https://policy.example.com"}')
+  assert.equal(await readServer(path.join(dir, 'dist')), 'https://policy.example.com')
+  await fs.writeFile(config, '{}')
+  await assert.rejects(readServer(path.join(dir, 'dist')), /no server/)
+})
+
+test('the policy is described', () => {
+  assert.equal(describePolicy(null), '')
+  assert.equal(describePolicy({ name: 'build.yml', mode: 'monitor' }), ' Policy: build.yml, monitor mode.')
+  assert.equal(describePolicy({ name: '', mode: 'enforce', reason: 'Why.' }), ' Policy: strict default, enforce mode. Why.')
 })

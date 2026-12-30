@@ -38,6 +38,9 @@ exports.escapeData = escapeData;
 exports.warning = warning;
 exports.info = info;
 exports.errorMessage = errorMessage;
+exports.describePolicy = describePolicy;
+exports.readServer = readServer;
+exports.getIdentity = getIdentity;
 exports.saveState = saveState;
 exports.getState = getState;
 exports.read = read;
@@ -70,6 +73,48 @@ function info(message) {
 }
 function errorMessage(e) {
     return e instanceof Error ? e.message : String(e);
+}
+/** Describes the policy for the log. */
+function describePolicy(policy) {
+    if (!policy)
+        return '';
+    return ` Policy: ${policy.name || 'strict default'}, ${policy.mode} mode.${policy.reason ? ` ${policy.reason}` : ''}`;
+}
+/** Reads the policy server's address, which ships with this action. */
+async function readServer(dist) {
+    const { server } = JSON.parse(await fs.readFile(path.join(dist, '..', 'config.json'), 'utf8'));
+    if (typeof server !== 'string')
+        throw new Error('config.json has no server');
+    return server;
+}
+/** Gets a token that proves to the policy server which job this is. */
+async function getIdentity(server, env = process.env, wait = 1000) {
+    const url = env['ACTIONS_ID_TOKEN_REQUEST_URL'];
+    const secret = env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'];
+    if (!url || !secret)
+        return { server, token: '', error: '' };
+    let error = '';
+    for (let i = 0; i < 4; i++) {
+        if (i > 0)
+            await new Promise(resolve => setTimeout(resolve, wait * 2 ** (i - 1)));
+        try {
+            const res = await fetch(`${url}&audience=${encodeURIComponent(server)}`, {
+                headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json; api-version=2.0' },
+                signal: AbortSignal.timeout(15_000),
+            });
+            if (!res.ok)
+                throw new Error(`GitHub returned status ${res.status}`);
+            const { value } = (await res.json());
+            if (typeof value !== 'string' || value === '')
+                throw new Error("GitHub's answer has no token");
+            process.stdout.write(`::add-mask::${escapeData(value)}\n`);
+            return { server, token: value, error: '' };
+        }
+        catch (e) {
+            error = `GitHub gave no identity token (${errorMessage(e)})`;
+        }
+    }
+    return { server, token: '', error };
 }
 /** Keeps a value for this action's later hooks. */
 async function saveState(name, value) {
@@ -137,19 +182,26 @@ async function unpackAgent(dist, dir) {
     return file;
 }
 /** Installs and starts the agent, with the runner's passwordless sudo or Docker. */
-async function install(dist) {
+async function install(dist, identity) {
     const dir = await fs.mkdtemp(path.join(process.env['RUNNER_TEMP'] || os.tmpdir(), 'ci-guard-'));
     try {
         const agent = await unpackAgent(dist, dir);
-        return JSON.parse(await ((await inContainer()) ? (0, docker_ts_1.installOnHost)(agent) : installWithSudo(agent)));
+        let file;
+        if (identity) {
+            // An argument would be visible to every process.
+            file = path.join(dir, 'identity.json');
+            await fs.writeFile(file, JSON.stringify(identity), { mode: 0o600 });
+        }
+        return JSON.parse(await ((await inContainer()) ? (0, docker_ts_1.installOnHost)(agent, file) : installWithSudo(agent, file)));
     }
     finally {
         await fs.rm(dir, { recursive: true, force: true });
     }
 }
-function installWithSudo(agent) {
+function installWithSudo(agent, identity) {
+    const args = ['-n', agent, 'install', ...(identity ? ['--identity', identity] : [])];
     return new Promise((resolve, reject) => {
-        (0, node_child_process_1.execFile)('sudo', ['-n', agent, 'install'], { timeout: 180_000 }, (err, stdout, stderr) => {
+        (0, node_child_process_1.execFile)('sudo', args, { timeout: 180_000 }, (err, stdout, stderr) => {
             if (err)
                 reject(new Error(stderr.trim() || err.message));
             else

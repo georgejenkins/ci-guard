@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -15,8 +16,9 @@ import (
 	"github.com/georgejenkins/musical-spork/internal/redact"
 )
 
-// docker reads container names and start times from the Docker daemon. It never
-// reads container environments or labels, which can hold secrets.
+// docker reads container names, addresses and start times from the Docker
+// daemon. It never reads container environments or labels, which can hold
+// secrets.
 type docker struct {
 	client  *http.Client
 	monitor *monitor.Monitor
@@ -54,12 +56,14 @@ func (d *docker) get(ctx context.Context, path string, query url.Values) (*http.
 }
 
 type dockerEvent struct {
+	Type   string
 	Action string
 	Actor  struct {
 		ID         string
 		Attributes struct {
-			Image string `json:"image"`
-			Name  string `json:"name"`
+			Image     string `json:"image"`
+			Name      string `json:"name"`
+			Container string `json:"container"`
 		}
 	}
 	TimeNano int64 `json:"timeNano"`
@@ -68,7 +72,7 @@ type dockerEvent struct {
 // watch records containers until ctx ends or the connection to Docker breaks.
 func (d *docker) watch(ctx context.Context, ready chan<- struct{}) error {
 	// Subscribe before listing, so that no container falls in between.
-	res, err := d.get(ctx, "/events", url.Values{"filters": {`{"type":["container"],"event":["create","start"]}`}})
+	res, err := d.get(ctx, "/events", url.Values{"filters": {`{"type":["container","network"],"event":["create","start","connect"]}`}})
 	if err != nil {
 		return err
 	}
@@ -86,6 +90,15 @@ func (d *docker) watch(ctx context.Context, ready chan<- struct{}) error {
 				return nil
 			}
 			return errors.New("lost the connection to Docker")
+		}
+		if ev.Type == "network" {
+			// The container has an address on this network now.
+			if ev.Action == "connect" {
+				if err := d.inspect(ctx, ev.Actor.Attributes.Container); err != nil {
+					return err
+				}
+			}
+			continue
 		}
 		c := monitor.Container{
 			ID:    ev.Actor.ID,
@@ -134,11 +147,27 @@ func (d *docker) inspect(ctx context.Context, id string) error {
 		Created time.Time
 		State   struct{ StartedAt time.Time }
 		Config  struct{ Image string }
+
+		NetworkSettings struct {
+			Networks map[string]struct {
+				IPAddress         string
+				GlobalIPv6Address string
+			}
+		}
 	}
 	if err := json.NewDecoder(res.Body).Decode(&c); err != nil {
 		return err
 	}
+	var addrs []netip.Addr
+	for _, n := range c.NetworkSettings.Networks {
+		for _, s := range []string{n.IPAddress, n.GlobalIPv6Address} {
+			if a, err := netip.ParseAddr(s); err == nil {
+				addrs = append(addrs, a)
+			}
+		}
+	}
 	d.monitor.AddContainer(monitor.Container{
+		Addrs:   addrs,
 		ID:      id,
 		Name:    redact.Text(strings.TrimPrefix(c.Name, "/")),
 		Image:   redact.Text(c.Config.Image),

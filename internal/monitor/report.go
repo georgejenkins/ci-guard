@@ -19,10 +19,38 @@ type Report struct {
 	Finished time.Time `json:"finished"`
 	// Gaps say what the report may be missing. Empty means that nothing is
 	// known to be missing since Started.
-	Gaps        []string           `json:"gaps"`
-	Steps       []ReportStep       `json:"steps"`
+	Gaps  []string     `json:"gaps"`
+	Steps []ReportStep `json:"steps"`
+	// Policy is null if the job has none.
+	Policy      *ReportPolicy      `json:"policy"`
+	Lookups     []ReportLookup     `json:"lookups"`
 	Connections []ReportConnection `json:"connections"`
 	Alerts      []ReportAlert      `json:"alerts"`
+}
+
+// ReportPolicy is the policy that the job was given.
+type ReportPolicy struct {
+	// Name is the central policy's file, or empty for the strict default.
+	Name    string      `json:"name"`
+	Version string      `json:"version,omitempty"`
+	Mode    policy.Mode `json:"mode"`
+	// Reason says why the strict default applies, if it does.
+	Reason string `json:"reason,omitempty"`
+}
+
+// ReportLookup is one or more DNS lookups of a name by the same program in the
+// same step.
+type ReportLookup struct {
+	ReportOrigin
+	Name   string    `json:"name"`
+	Types  []string  `json:"types"`
+	Result string    `json:"result"`
+	Found  bool      `json:"found"` // it has an address
+	Count  int       `json:"count"`
+	First  time.Time `json:"first"`
+	// Allowed is null if the job has no policy, or if the name was looked up
+	// by the GitHub runner or the VM itself.
+	Allowed *bool `json:"allowed"`
 }
 
 // ReportStep is a workflow step.
@@ -47,9 +75,12 @@ type ReportOrigin struct {
 // step to the same place.
 type ReportConnection struct {
 	ReportOrigin
-	Protocol string    `json:"protocol"`
-	Address  string    `json:"address"`
-	Port     uint16    `json:"port,omitempty"`
+	Protocol string `json:"protocol"`
+	Address  string `json:"address"`
+	Port     uint16 `json:"port,omitempty"`
+	// Hosts are names that the same program or step looked up and that have
+	// this address. A program can still connect for a different name.
+	Hosts    []string  `json:"hosts"`
 	Internal bool      `json:"internal"`
 	Count    int       `json:"count"`
 	First    time.Time `json:"first"`
@@ -78,11 +109,13 @@ func (m *Monitor) Report(now time.Time) *Report {
 		Finished:    now,
 		Gaps:        slices.Clone(m.gaps),
 		Steps:       []ReportStep{},
+		Policy:      m.policy,
+		Lookups:     []ReportLookup{},
 		Connections: []ReportConnection{},
 		Alerts:      []ReportAlert{},
 	}
 	if m.dropped > 0 {
-		r.Gaps = append(r.Gaps, "The agent's memory limit was reached, so later connections or alerts were not recorded.")
+		r.Gaps = append(r.Gaps, "The agent's memory limit was reached, so later activity was not recorded.")
 	}
 	if len(steps) == 0 {
 		r.Gaps = append(r.Gaps, "The runner's log could not be read, so activity can't be matched to steps.")
@@ -92,6 +125,15 @@ func (m *Monitor) Report(now time.Time) *Report {
 	}
 	for _, s := range steps {
 		r.Steps = append(r.Steps, ReportStep{s.Index, s.Name, s.Start})
+	}
+
+	m.sweep(now, true)
+	names := m.reportLookups(r)
+	for i := range r.Lookups {
+		if l := &r.Lookups[i]; m.allows != nil && l.fromJob() {
+			allowed := l.Name != "" && m.allows(l.Name)
+			l.Allowed = &allowed
+		}
 	}
 
 	type key struct {
@@ -110,8 +152,14 @@ func (m *Monitor) Report(now time.Time) *Report {
 	for _, c := range conns {
 		o := m.reportOrigin(c.First, c.Chain)
 		k := key{stepsKey(o.Steps), o.Container, o.Program, c.Protocol, o.Source, c.Dest}
+		hosts := names.find(c.Chain[0].ExecID, originKey(o), c.Dest.Addr())
 		if i, ok := index[k]; ok {
 			r.Connections[i].Count += c.Count
+			for _, h := range hosts {
+				if !slices.Contains(r.Connections[i].Hosts, h) {
+					r.Connections[i].Hosts = append(r.Connections[i].Hosts, h)
+				}
+			}
 			continue
 		}
 		index[k] = len(r.Connections)
@@ -120,6 +168,7 @@ func (m *Monitor) Report(now time.Time) *Report {
 			Protocol:     c.Protocol,
 			Address:      c.Dest.Addr().String(),
 			Port:         c.Dest.Port(),
+			Hosts:        append([]string{}, hosts...),
 			Internal:     internal(c.Dest.Addr()),
 			Count:        c.Count,
 			First:        c.First,
@@ -166,6 +215,12 @@ func (m *Monitor) reportOrigin(t time.Time, chain Chain) ReportOrigin {
 		r.Container, r.Image = o.Container.Name, o.Container.Image
 	}
 	return r
+}
+
+// fromJob reports whether a step is responsible, rather than the GitHub runner
+// or the VM.
+func (o ReportOrigin) fromJob() bool {
+	return o.Source == SourceStep || o.Source == SourceContainer || o.Source == SourceDocker
 }
 
 // relevant drops alerts for things the VM's own services do as part of their

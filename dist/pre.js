@@ -9,9 +9,10 @@ async function pre() {
         return;
     }
     try {
-        const health = await (0, lib_ts_1.install)(__dirname);
+        const server = await (0, lib_ts_1.readServer)(__dirname);
+        const health = await (0, lib_ts_1.install)(__dirname, server ? await (0, lib_ts_1.getIdentity)(server) : undefined);
         await (0, lib_ts_1.saveState)('started', 'true');
-        (0, lib_ts_1.info)(`Monitoring since ${health.started} with Tetragon ${health.tetragon}. Nothing is blocked.`);
+        (0, lib_ts_1.info)(`Monitoring since ${health.started} with Tetragon ${health.tetragon}. Nothing is blocked.${(0, lib_ts_1.describePolicy)(health.policy)}`);
         for (const p of health.problems)
             (0, lib_ts_1.warning)(p);
     }

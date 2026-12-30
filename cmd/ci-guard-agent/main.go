@@ -7,13 +7,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/georgejenkins/musical-spork/internal/agent"
+	"github.com/georgejenkins/musical-spork/internal/resolver"
 )
 
 func main() {
@@ -26,32 +29,48 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	command, arg := "", ""
-	switch len(args) {
-	case 2:
-		arg = args[1]
-		fallthrough
-	case 1:
-		command = args[0]
+	usage := errors.New("usage: ci-guard-agent install [--root DIR] [--identity FILE] | run | cleanup | get RESOURCE")
+	if len(args) == 0 {
+		return usage
 	}
-	switch {
+	switch command, args := args[0], args[1:]; {
 	case command == "install":
-		if arg == "" {
-			arg = "/"
+		fs := flag.NewFlagSet("install", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		root := fs.String("root", "/", "")
+		identity := fs.String("identity", "", "")
+		if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+			return usage
 		}
-		ctx, cancel := context.WithTimeout(ctx, 150*time.Second)
+		return install(ctx, *root, *identity)
+	case command == "run" && len(args) == 0:
+		return agent.Run(ctx, os.Stderr)
+	case command == "cleanup" && len(args) == 0:
+		return resolver.Forget()
+	case command == "get" && len(args) == 1:
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		h, err := agent.Install(ctx, arg)
+		return agent.Get(ctx, args[0], os.Stdout)
+	}
+	return usage
+}
+
+func install(ctx context.Context, root, identity string) error {
+	var id *agent.Identity
+	if identity != "" {
+		data, err := os.ReadFile(identity)
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(os.Stdout).Encode(h)
-	case command == "run" && arg == "":
-		return agent.Run(ctx, os.Stderr)
-	case command == "get" && arg != "":
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		return agent.Get(ctx, arg, os.Stdout)
+		if err := json.Unmarshal(data, &id); err != nil {
+			return errors.New("the identity file isn't valid")
+		}
 	}
-	return errors.New("usage: ci-guard-agent install [ROOT] | run | get RESOURCE")
+	ctx, cancel := context.WithTimeout(ctx, 150*time.Second)
+	defer cancel()
+	h, err := agent.Install(ctx, root, id)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(h)
 }
