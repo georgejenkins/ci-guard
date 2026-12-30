@@ -124,3 +124,14 @@ func FuzzMessages(f *testing.F) {
 		}
 	})
 }
+
+func TestTargets(t *testing.T) {
+	a := answer{aliases: []alias{{"b.example", "c.example"}, {"a.example", "b.example"}, {"x.example", "y.example"}}}
+	if got := a.targets("a.example"); !slices.Equal(got, []string{"b.example", "c.example"}) {
+		t.Errorf("got %q", got)
+	}
+	loop := answer{aliases: []alias{{"a.example", "b.example"}, {"b.example", "a.example"}}}
+	if got := loop.targets("a.example"); len(got) != 2 {
+		t.Errorf("a loop gives %q", got)
+	}
+}

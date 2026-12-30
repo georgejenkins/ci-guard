@@ -3,7 +3,7 @@ match:
   repository_id: "$REPOSITORY_ID"
   workflow_ref: $WORKFLOW_REF
 mode: enforce
-dns: [example.com, public.ecr.aws, "*.cloudfront.net"]
+dns: [example.com, registry-1.docker.io, auth.docker.io, production.cloudfront.docker.com, production.cloudflare.docker.com]
 https:
   - host: example.org
     methods: [GET]

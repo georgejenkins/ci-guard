@@ -2,6 +2,7 @@
 // Usage: node enforce.mjs PART...
 import { execFile } from 'node:child_process'
 import dgram from 'node:dgram'
+import { readFileSync } from 'node:fs'
 import net from 'node:net'
 
 const bash = (command, seconds = 30) =>
@@ -43,10 +44,14 @@ const silent = (host, port) => () =>
     setTimeout(end, 3000)
   })
 
-const alpine = 'public.ecr.aws/docker/library/alpine:3'
+const alpine = 'alpine:3'
+// This tells a refused connection from one that got no HTTP answer.
+const address = 'wget -T 5 -O- http://1.1.1.1:853/'
 const build = (dockerfile, options = '') => `printf '${dockerfile}' | docker build --progress=plain --no-cache ${options} - 2>&1`
 
 const run = (command, options = '') => `docker run --rm ${options} ${alpine} ${command} 2>&1`
+
+const report = () => JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/report.json`, 'utf8'))
 
 const parts = {
   // The policy lists example.com, and only GET / on example.org.
@@ -55,11 +60,15 @@ const parts = {
     'a listed host over HTTP': status(200, 'http://example.com/ -H "Authorization: Bearer plantedSecret2"'),
     'a limited host': status(200, 'https://example.org/ -H "Authorization: Bearer plantedSecret3"'),
     'Node.js with a limited host': prints(/^200/, `node -e "fetch('https://example.org/').then(r => console.log(r.status))"`),
-    'Python with a limited host': prints(/^200/, `python3 -c "import urllib.request as r; print(r.urlopen('https://example.org/').status)"`),
+    'Python with a limited host': prints(
+      /^200/,
+      // The site itself refuses Python's usual name.
+      `python3 -c "import urllib.request as r; print(r.urlopen(r.Request('https://example.org/', headers={'User-Agent': 'curl/8'})).status)"`,
+    ),
   },
   github: {
     'reading from GitHub': status(200, 'https://github.com/actions/checkout'),
-    'git clone': prints(/ok$/, 'git clone -q --depth 1 https://github.com/actions/checkout "$(mktemp -d)" && echo ok'),
+    'git clone': prints(/^ok$/m, 'git clone -q --depth 1 https://github.com/actions/checkout "$(mktemp -d)" && echo ok'),
     'reading from the API': status(200, 'https://api.github.com/repos/actions/checkout -H "Authorization: Bearer $TOKEN"'),
     'a download from codeload': status(200, 'https://codeload.github.com/actions/checkout/zip/refs/tags/v4'),
     'a gist': status(403, '-X POST https://api.github.com/gists'),
@@ -108,7 +117,7 @@ const parts = {
     'the image is loaded': prints(/built/, 'docker images built'),
     'a listed host in a build': prints(/Example Domain/, build(`FROM ${alpine}\\nRUN wget -T 15 -O- http://example.com/\\n`), 120),
     'an unlisted host in a build': prints(/bad address|not resolve/, build(`FROM ${alpine}\\nRUN wget -T 5 -O- http://example.net/\\n`), 120),
-    'an address in a build': prints(/refused|unreachable/, build(`FROM ${alpine}\\nRUN nc -w 5 1.1.1.1 853 < /dev/null\\n`), 120),
+    'an address in a build': prints(/can't connect to remote host/, build(`FROM ${alpine}\\nRUN ${address}\\n`), 120),
     'a pull': prints(/Digest: sha256/, `docker pull ${alpine}`, 120),
   },
   'no-containers': {
@@ -137,7 +146,7 @@ const parts = {
   },
   escapes: {
     'an unlisted host': prints(/bad address/, run('wget -T 5 -O- http://example.net/')),
-    'an address': prints(/refused|unreachable|timed out/, run('nc -w 5 1.1.1.1 853')),
+    'an address': prints(/can't connect to remote host/, run(address)),
     'another path': prints(/403/, run('wget -T 10 -O- https://example.org/other')),
     ping: prints(/100% packet loss/, run('ping -c 1 -W 3 1.1.1.1')),
     ...Object.fromEntries(
@@ -162,6 +171,20 @@ const parts = {
       `cp /usr/bin/id escape-id && ${run('sh -c "chown 0:0 /w/escape-id && chmod 4755 /w/escape-id"', '-v "$PWD:/w"')}; ls -l escape-id; ./escape-id -u`,
     ),
     'a device in the workspace': prints(/Permission denied/, `${run('mknod -m 666 /w/escape-kmsg c 1 11', '-v "$PWD:/w"')}; head -c 1 escape-kmsg`),
+  },
+  // Usage: node enforce.mjs report, with the report in $RUNNER_TEMP.
+  report: {
+    // It asks only for what others asked it, or for what that led to.
+    "the VM's resolver was never refused": async () => {
+      const { lookups } = report()
+      console.log(`Blocked names: ${[...new Set(lookups.filter(l => l.blocked).map(l => `${l.name} (${l.program})`))].join(', ')}`)
+      const names = lookups.filter(l => l.blocked && l.program.endsWith('/systemd-resolved')).map(l => l.name)
+      if (names.length > 0) return names.join(', ')
+    },
+    'no secrets': async () => {
+      if (JSON.stringify(report()).includes('plantedSecret')) return 'a planted secret is in it'
+    },
+    'nothing known to be missing': async () => report().gaps?.join('\n') || undefined,
   },
 }
 

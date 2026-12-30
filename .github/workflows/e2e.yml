@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 10
     services:
       web:
-        image: public.ecr.aws/docker/library/nginx:alpine
+        image: nginx:alpine
     steps:
       - uses: georgejenkins/musical-spork@claude/github-actions-egress-control-65keke
       - uses: actions/checkout@v4
@@ -54,14 +54,14 @@ jobs:
       - name: Raw socket
         run: sudo python3 -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_RAW, 1)"
       - name: Container
-        run: docker run --rm public.ecr.aws/docker/library/alpine:3 wget -qO /dev/null http://example.net
+        run: docker run --rm alpine:3 wget -qO /dev/null http://example.net
       - name: Container on its own network
         run: |
           docker network create e2e
-          docker run --rm --network e2e public.ecr.aws/docker/library/alpine:3 wget -qO /dev/null http://example.org
+          docker run --rm --network e2e alpine:3 wget -qO /dev/null http://example.org
       - name: Image build
         run: |
-          printf 'FROM public.ecr.aws/docker/library/alpine:3\nRUN wget -qO /dev/null http://example.com:80/\n' | docker build --no-cache -t e2e -
+          printf 'FROM alpine:3\nRUN wget -qO /dev/null http://example.com:80/\n' | docker build --no-cache -t e2e -
       - name: Exec in a service container
         run: docker exec "${{ job.services.web.id }}" wget -qO /dev/null http://example.com
       - name: Runner memory
@@ -170,7 +170,7 @@ jobs:
         if: always()
         run: |
           curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
-          if grep -q plantedSecret "$RUNNER_TEMP/report.json"; then echo "::error::a secret is in the report"; exit 1; fi
+          node e2e/enforce.mjs report
           STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js"
 
   # Without a policy server and without a policy in the repository, only the
@@ -211,7 +211,7 @@ jobs:
   container-job:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    container: public.ecr.aws/docker/library/node:24-slim
+    container: node:24-slim
     steps:
       - uses: georgejenkins/musical-spork@claude/github-actions-egress-control-65keke
       - uses: actions/checkout@v4

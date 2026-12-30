@@ -56,7 +56,10 @@ func startGateway(ctx context.Context, c *gateway.Config, enforce bool) error {
 		"--property=LimitNOFILE=65536", "--property=OOMScoreAdjust=-900", "--property=TimeoutStartSec=60",
 	}
 	if enforce {
-		args = append(args, "--property=Restart=always", "--property=RestartSec=200ms", "--property=StartLimitIntervalSec=0")
+		args = append(args, "--property=Restart=always", "--property=RestartSec=200ms", "--property=StartLimitIntervalSec=0",
+			// This makes the VM's own resolver forget the names that it knows.
+			// The gateway has to see which of them are aliases for others.
+			"--property=ExecStartPost=+-/usr/bin/systemctl kill --signal=USR2 systemd-resolved.service")
 	} else {
 		// The kernel removes the rules with the process. This clears what it
 		// remembers about connections, even if the gateway is killed.

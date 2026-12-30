@@ -122,6 +122,9 @@ func (g *gateway) start(ctx context.Context) error {
 			}
 			return !c.Policy.AllowsHost(name) && name != "localhost" && !strings.EqualFold(name, self)
 		}
+		if c.enforce() {
+			o.Alias = func(name string) bool { return !c.Policy.Blocks(name) }
+		}
 	}
 	var err error
 	if g.resolver, err = resolver.New(o); err != nil {

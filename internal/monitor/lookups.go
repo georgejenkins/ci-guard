@@ -26,7 +26,7 @@ type lookup struct {
 	chain Chain // empty if no process was seen
 	// askers are processes that had just asked Docker's own DNS server, which
 	// passes queries on from the container's address. One for each container.
-	askers []Chain
+	askers []send
 	addrs  map[netip.Addr]bool
 }
 
@@ -39,6 +39,7 @@ const (
 	maxLookups  = 50000
 	maxLookupIP = 256
 	askerAge    = 5 * time.Second
+	maxRecent   = 200
 )
 
 // dockerDNS is where containers on their own Docker network send queries.
@@ -47,6 +48,7 @@ var dockerDNS = netip.AddrFrom4([4]byte{127, 0, 0, 11})
 // lookups holds DNS queries and who made them.
 type lookups struct {
 	askers map[string]send // the last query to dockerDNS, by container
+	recent []*lookup       // the last ones that the Docker daemon made
 	done   map[lookupKey]*lookup
 }
 
@@ -64,6 +66,10 @@ func (m *Monitor) DNSSend(t time.Time, chain Chain, flow Flow) {
 	s := send{t, m.repair(chain)}
 	if flow.Server.Addr() == dockerDNS {
 		m.dns.askers[containerOf(chain)] = s
+		// The daemon's lookup may have been seen first.
+		for _, l := range m.dns.recent {
+			l.askedBy(s)
+		}
 		return
 	}
 	m.flows.send(flow, s)
@@ -101,10 +107,12 @@ func (m *Monitor) addLookup(l Lookup, chain Chain) {
 		d = &lookup{Lookup: l, chain: chain, addrs: make(map[netip.Addr]bool)}
 		if len(chain) > 0 && isDaemon(chain[0]) {
 			for _, s := range m.dns.askers {
-				if gap := l.Time.Sub(s.time); gap > -clockSlack && gap < askerAge {
-					d.askers = append(d.askers, s.chain)
-				}
+				d.askedBy(s)
 			}
+			if len(m.dns.recent) >= maxRecent {
+				m.dns.recent = slices.Delete(m.dns.recent, 0, maxRecent/2)
+			}
+			m.dns.recent = append(m.dns.recent, d)
 		}
 		m.dns.done[key] = d
 	}
@@ -119,18 +127,32 @@ func (m *Monitor) addLookup(l Lookup, chain Chain) {
 	}
 }
 
+// askedBy records a process that may be behind a lookup by the Docker daemon.
+func (l *lookup) askedBy(s send) {
+	if gap := l.Time.Sub(s.time); gap <= -clockSlack || gap >= askerAge {
+		return
+	}
+	id := containerOf(s.chain)
+	i := slices.IndexFunc(l.askers, func(old send) bool { return containerOf(old.chain) == id })
+	if i < 0 {
+		l.askers = append(l.askers, s)
+	} else if !s.time.After(l.Time) {
+		l.askers[i] = s
+	}
+}
+
 // asker returns the process behind a lookup.
 func (m *Monitor) asker(l *lookup) Chain {
 	if len(l.askers) == 0 {
 		return l.chain
 	}
-	for _, chain := range l.askers {
-		if c := m.container(containerOf(chain)); c != nil && slices.Contains(c.Addrs, l.Flow.Client.Addr()) {
-			return chain
+	for _, s := range l.askers {
+		if c := m.container(containerOf(s.chain)); c != nil && slices.Contains(c.Addrs, l.Flow.Client.Addr()) {
+			return s.chain
 		}
 	}
-	if len(l.askers) == 1 {
-		return l.askers[0]
+	if len(l.askers) == 1 && !l.askers[0].time.After(l.Time) {
+		return l.askers[0].chain
 	}
 	return l.chain
 }

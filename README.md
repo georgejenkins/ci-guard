@@ -19,7 +19,7 @@ steps:
   - run: npm ci
 ```
 
-While this repository is private, your other private repositories can use the action only if you allow it under **Settings > Actions > General > Access**.
+If your copy of the action is in a private repository, allow your other private repositories to use it under **Settings > Actions > General > Access**.
 
 The job summary then lists, for each step, the programs that connected to something, where they connected, the names they looked up, what was blocked, and any alerts.
 
@@ -69,7 +69,7 @@ If the platform team has a [blocklist](#central-blocklist), connections to ports
 
 ### What is allowed
 
-- **Names** that the policy lists, and those that GitHub's runner needs. Other lookups get "no such name".
+- **Names** that the policy lists, those that GitHub's runner needs, and the names that these are an alias for. Other lookups get "no such name".
 - **Connections to ports 80 and 443** for those names. The proxy reads the name from the request and resolves it itself, so a program can't pair an allowed name with another address.
 - **Requests** that match a method and path, for hosts under `https`. The proxy decrypts these with a certificate that is made for the job. It never decrypts other hosts.
 - **GitHub**: reading anything, and writing only to the job's own repository, unless the policy says otherwise. This stops a build from pushing secrets to someone else's repository or gist.

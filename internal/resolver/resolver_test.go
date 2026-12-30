@@ -600,6 +600,69 @@ func TestBlockedNames(t *testing.T) {
 	})
 }
 
+// The VM's own resolver may look up an alias and its target separately.
+func TestAliases(t *testing.T) {
+	if !inNamespace(t) {
+		return
+	}
+	targets := map[string]string{
+		"www.allowed.example.":  "cdn.other.example.",
+		"cdn.other.example.":    "pop.other.example.",
+		"bad.allowed.example.":  "listed.example.",
+		"secret.other.example.": "secret2.other.example.",
+	}
+	pc, err := net.ListenPacket("udp", "127.0.0.53:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			var m dnsmessage.Message
+			if err := m.Unpack(buf[:n]); err != nil {
+				t.Error(err)
+				return
+			}
+			m.Response = true
+			name := m.Questions[0].Name.String()
+			if to := targets[name]; to != "" {
+				m.Answers = append(m.Answers, dnsmessage.Resource{Header: header(name, dnsmessage.TypeCNAME), Body: &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(to)}})
+			}
+			// This one has nothing to do with the question.
+			m.Answers = append(m.Answers, dnsmessage.Resource{Header: header("x.example.", dnsmessage.TypeCNAME), Body: &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName("unrelated.example.")}})
+			pc.WriteTo(pack(t, m), from)
+		}
+	}()
+	_, stop := start(t, Options{
+		Log: func(Query) {}, Strict: true,
+		Blocked: func(name string) bool { return !strings.HasSuffix(name, "allowed.example") },
+		Alias:   func(name string) bool { return name != "listed.example" },
+	})
+	defer stop()
+	conn := dial(t, "udp", "127.0.0.53:53")
+	for i, c := range []struct{ name, want string }{
+		{"cdn.other.example.", "NXDOMAIN"}, // nothing led to it yet
+		{"www.allowed.example.", "NOERROR"},
+		{"cdn.other.example.", "NOERROR"},
+		{"pop.other.example.", "NOERROR"},
+		{"secret.cdn.other.example.", "NXDOMAIN"},
+		{"secret.other.example.", "NXDOMAIN"},
+		{"secret2.other.example.", "NXDOMAIN"},
+		{"unrelated.example.", "NXDOMAIN"},
+		{"bad.allowed.example.", "NOERROR"},
+		{"listed.example.", "NXDOMAIN"},
+	} {
+		if a := exchange(t, conn, ask(t, uint16(i+1), c.name, dnsmessage.TypeA)); a.result != c.want {
+			t.Errorf("%d: %s: got %s, want %s", i, c.name, a.result, c.want)
+		}
+	}
+}
+
 // addAddress gives the loopback device another address, under a label.
 func addAddress(t *testing.T, label, address string) {
 	t.Helper()

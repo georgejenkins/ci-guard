@@ -139,6 +139,10 @@ func TestLookupsThroughDocker(t *testing.T) {
 	forward(33.01, "127.0.0.1:7004", "only.example")
 	// The daemon's own lookups, such as for an image pull.
 	forward(39.5, "127.0.0.1:7005", "registry.example")
+	ask(39.9, container(appID, 602, 39.9))
+	// The kernel's event about the container can come last.
+	forward(45.01, "172.18.0.2:7006", "late.example")
+	ask(45, container(webID, 501, 45))
 
 	expect(t, lines(m.Report(sec(50))),
 		"web.example container [0] wget web",
@@ -146,6 +150,7 @@ func TestLookupsThroughDocker(t *testing.T) {
 		"unclear.example docker [1] dockerd",
 		"only.example container [3] wget app",
 		"registry.example docker [3] dockerd",
+		"late.example container [3] wget web",
 	)
 }
 

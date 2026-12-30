@@ -46,6 +46,10 @@ type Options struct {
 	// Blocked reports whether a name may not be looked up. If it is nil, every
 	// name may.
 	Blocked func(name string) bool
+	// Alias reports whether a blocked name may be looked up after all because
+	// a name that isn't blocked is an alias for it. The VM's own resolver
+	// sometimes looks up the two separately. If it is nil, none may.
+	Alias func(name string) bool
 	// Strict leaves a build no other way to send data. Queries go only to the
 	// VM's own servers, with only a name and a type.
 	Strict bool
@@ -53,6 +57,7 @@ type Options struct {
 
 const (
 	maxInFlight = 2000
+	maxKnown    = 10000 // aliases
 	udpTimeout  = 10 * time.Second
 	tcpIdle     = 2 * time.Minute
 	maxMessage  = 64 << 10
@@ -74,6 +79,7 @@ type Resolver struct {
 	checks sync.Map // name -> chan struct{}
 
 	mu      sync.Mutex
+	aliases map[string]bool // the names that answers led to
 	dropped int
 	err     error // the last failure to find where a query was going
 }
@@ -146,7 +152,7 @@ func (r *Resolver) decide(msg []byte, q query) (forward, answer []byte, blocked 
 		return nil, q.failure(), true
 	}
 	for _, question := range q.questions {
-		if r.Blocked != nil && r.Blocked(question.name) {
+		if r.Blocked != nil && r.Blocked(question.name) && !r.isAlias(question.name) {
 			return nil, q.reply(dnsmessage.RCodeNameError), true
 		}
 	}
@@ -157,6 +163,30 @@ func (r *Resolver) decide(msg []byte, q query) (forward, answer []byte, blocked 
 		return q.clean(), nil, false
 	}
 	return msg, nil, false
+}
+
+// learn remembers which names the answer to an allowed query led to.
+func (r *Resolver) learn(q query, a answer) {
+	if r.Alias == nil || len(q.questions) != 1 {
+		return
+	}
+	for _, name := range a.targets(q.questions[0].name) {
+		if !r.Alias(name) {
+			return
+		}
+		r.mu.Lock()
+		if r.aliases == nil || len(r.aliases) >= maxKnown {
+			r.aliases = make(map[string]bool)
+		}
+		r.aliases[name] = true
+		r.mu.Unlock()
+	}
+}
+
+func (r *Resolver) isAlias(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.aliases[name]
 }
 
 // listen opens the same port for UDP and TCP, on IPv4 and IPv6 if it is there.
@@ -320,6 +350,9 @@ func (r *Resolver) handleUDP(msg []byte, client, local netip.AddrPort) []byte {
 		}
 	}
 	reply := readAnswer(answer)
+	if forward != nil {
+		r.learn(q, reply)
+	}
 	r.record(now, "udp", source, server, q, reply, blocked)
 	return reply.stripped(answer)
 }
@@ -436,6 +469,7 @@ func (r *Resolver) handleTCP(conn net.Conn) {
 			q := waiting[messageID(msg)]
 			delete(waiting, messageID(msg))
 			reply := readAnswer(msg)
+			r.learn(q, reply)
 			err = writeFrame(conn, reply.stripped(msg))
 			left := len(waiting)
 			mu.Unlock()

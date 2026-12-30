@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -145,12 +146,19 @@ func (q query) reply(code dnsmessage.RCode) []byte {
 
 // answer is what a program was told.
 type answer struct {
-	result string
-	addrs  []netip.Addr
-	remove bool // it holds records to remove
+	result  string
+	addrs   []netip.Addr
+	aliases []alias
+	remove  bool // it holds records to remove
 }
 
-const maxAddrs = 64
+// alias says that name is another name for target.
+type alias struct{ name, target string }
+
+const (
+	maxAddrs   = 64
+	maxAliases = 16 // in one answer
+)
 
 func readAnswer(msg []byte) answer {
 	var p dnsmessage.Parser
@@ -182,6 +190,15 @@ func readAnswer(msg []byte) answer {
 			}
 			a.add(netip.AddrFrom16(body.AAAA).Unmap())
 			continue
+		case dnsmessage.TypeCNAME:
+			body, err := p.CNAMEResource()
+			if err != nil {
+				return a
+			}
+			if len(a.aliases) < maxAliases {
+				a.aliases = append(a.aliases, alias{hostname(r.Name), hostname(body.CNAME)})
+			}
+			continue
 		case typeSVCB, typeHTTPS:
 			a.remove = true
 		}
@@ -208,6 +225,19 @@ func (a *answer) add(addr netip.Addr) {
 	if len(a.addrs) < maxAddrs {
 		a.addrs = append(a.addrs, addr)
 	}
+}
+
+// targets returns the names that a name leads to.
+func (a answer) targets(name string) (out []string) {
+	for range a.aliases {
+		i := slices.IndexFunc(a.aliases, func(x alias) bool { return x.name == name })
+		if i < 0 {
+			break
+		}
+		name = a.aliases[i].target
+		out = append(out, name)
+	}
+	return out
 }
 
 // stripped returns the message without SVCB and HTTPS records. Any other
