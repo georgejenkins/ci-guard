@@ -161,7 +161,7 @@ func (r *Report) policyText(b *strings.Builder) {
 		fmt.Fprintf(b, "> [!WARNING]\n> %s\n\n", text(p.Advisory))
 	}
 	if len(p.NotApplied) > 0 {
-		b.WriteString("Requested in this repository's own policy, not applied because the central policy doesn't allow it:\n\n")
+		b.WriteString("Requested in this repository's own policy, but not applied:\n\n")
 		for i, s := range p.NotApplied {
 			if i == 30 {
 				fmt.Fprintf(b, "- and %d more\n", len(p.NotApplied)-i)

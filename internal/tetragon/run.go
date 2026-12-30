@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -54,14 +55,23 @@ func Start(ctx context.Context, dir, runDir string, log io.Writer) (*Tetragon, e
 	cmd.Stdout, cmd.Stderr = log, log
 	// Tetragon must not outlive the agent, which would leave it unwatched.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
-	if err := cmd.Start(); err != nil {
+	t := &Tetragon{cmd: cmd, exited: make(chan struct{})}
+	started := make(chan error)
+	go func() {
+		// The signal comes when the thread that started Tetragon ends, so keep
+		// that thread.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		err := cmd.Start()
+		started <- err
+		if err == nil {
+			cmd.Wait()
+			close(t.exited)
+		}
+	}()
+	if err := <-started; err != nil {
 		return nil, err
 	}
-	t := &Tetragon{cmd: cmd, exited: make(chan struct{})}
-	go func() {
-		cmd.Wait()
-		close(t.exited)
-	}()
 
 	conn, err := grpc.NewClient("unix://"+socket, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {

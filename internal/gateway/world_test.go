@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +31,8 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
+
+	"github.com/georgejenkins/musical-spork/internal/netfilter"
 )
 
 // These tests use three networks: the VM, the internet and a container.
@@ -43,6 +47,8 @@ const (
 	evilAddress6  = "2001:db8::66"
 	containerIP   = "10.9.0.2"
 	containerSide = "10.9.0.1"
+	evilPrivate   = "10.77.0.66" // on a private network behind the VM's own
+	sitePrivate   = "10.77.0.10"
 	roleEnv       = "CI_GUARD_TEST_ROLE"
 )
 
@@ -176,6 +182,10 @@ func newWorld(t *testing.T) *world {
 	w := &world{internet: startHelper(t, "internet"), container: startHelper(t, "container")}
 	pid, inside := w.internet.cmd.Process.Pid, w.container.cmd.Process.Pid
 	os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0)
+	// Some systems drop forged packets themselves.
+	for _, name := range []string{"all", "default"} {
+		os.WriteFile("/proc/sys/net/ipv4/conf/"+name+"/rp_filter", []byte("0"), 0)
+	}
 	ip(t, "link set lo up")
 	ip(t, "link add wan type veth peer name eth0 netns %d", pid)
 	ip(t, "link add ci0 type veth peer name eth0 netns %d", inside)
@@ -184,6 +194,7 @@ func newWorld(t *testing.T) *world {
 	ip(t, "link set wan up")
 	ip(t, "link set ci0 up")
 	ip(t, "route add default via 198.51.100.1")
+	ip(t, "route add 10.77.0.0/24 via 198.51.100.1")
 	if hasIPv6() {
 		os.WriteFile("/proc/sys/net/ipv6/conf/all/forwarding", []byte("1"), 0)
 		ip(t, "address add %s/64 dev wan nodad", vmAddress6)
@@ -242,7 +253,7 @@ func newTestAuthority(t *testing.T, dir string) (certFile, keyFile string) {
 // addresses are where the internet's names lead.
 var addresses = map[string]string{
 	"rebind.example.": "127.0.0.1", "metadata.example.": "169.254.169.254",
-	"evil.example.": evilAddress, "blocked.wild.example.": evilAddress,
+	"intranet.wild.example.": sitePrivate, "evil.example.": evilAddress, "blocked.wild.example.": evilAddress,
 }
 
 // internet runs every server, and prints whatever reaches one that a job must
@@ -256,14 +267,16 @@ func internet() {
 		if err := errors.Join(runIP("link set lo up"), runIP("link set eth0 up"), runIP("address add 198.51.100.1/24 dev eth0")); err != nil {
 			return err
 		}
-		evil := []string{evilAddress}
-		for _, a := range []string{dnsAddress, siteAddress, evilAddress} {
+		evil := []string{evilAddress, evilPrivate}
+		for _, a := range []string{dnsAddress, siteAddress, sitePrivate, evilAddress, evilPrivate} {
 			if err := runIP("address add %s/24 dev eth0", a); err != nil {
 				return err
 			}
 		}
-		if err := runIP("route add 10.9.0.0/24 via %s", vmAddress); err != nil {
-			return err
+		for _, network := range []string{"10.9.0.0/24", "10.20.0.0/16"} {
+			if err := runIP("route add %s via %s", network, vmAddress); err != nil {
+				return err
+			}
 		}
 		if hasIPv6() {
 			if err := runIP("address add %s/64 dev eth0 nodad", evilAddress6); err != nil {
@@ -435,12 +448,12 @@ func site(authority tls.Certificate) error {
 			json.NewEncoder(w).Encode(echo{r.Proto, r.Method, r.Host, r.RequestURI, r.Header, string(body)})
 		}
 	})
-	for _, port := range []string{"80", "443"} {
-		l, err := net.Listen("tcp", net.JoinHostPort(siteAddress, port))
+	for _, address := range []string{siteAddress + ":80", siteAddress + ":443", sitePrivate + ":80", sitePrivate + ":443"} {
+		l, err := net.Listen("tcp", address)
 		if err != nil {
 			return err
 		}
-		if port == "443" {
+		if strings.HasSuffix(address, ":443") {
 			l = tls.NewListener(l, &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, NextProtos: []string{"h2", "http/1.1"}})
 		}
 		go http.Serve(l, handler)
@@ -464,6 +477,14 @@ func commands(up func() error) {
 			answer(errors.Join(runIP("link set lo up"), runIP("link set eth0 up"), runIP("address add %s dev eth0", f[1]), runIP("route add default via %s", f[2])), "ok")
 		case "dial": // network address data
 			answer(nil, attempt(f[1], f[2], f[3]))
+		case "marked": // as dial, with the mark of the gateway's own connections
+			dialer.Control = netfilter.SetMark
+			answer(nil, attempt(f[1], f[2], f[3]))
+			dialer.Control = nil
+		case "forge": // sender, receiver, data
+			answer(forge(netip.MustParseAddrPort(f[1]), netip.MustParseAddrPort(f[2]), f[3]), "ok")
+		case "listen": // address
+			answer(trap(f[1]), "ok")
 		case "https": // name, authority file
 			text, err := fetch(f[1], f[2])
 			answer(err, text)
@@ -471,9 +492,27 @@ func commands(up func() error) {
 	}
 }
 
+// forge sends a UDP packet with a sender of its choice.
+func forge(from, to netip.AddrPort, data string) error {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_RAW, unix.IPPROTO_RAW)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	size := 28 + len(data)
+	p := []byte{0x45, 0, byte(size >> 8), byte(size), 0, 0, 0, 0, 64, unix.IPPROTO_UDP, 0, 0}
+	p = append(append(p, from.Addr().AsSlice()...), to.Addr().AsSlice()...)
+	for _, n := range []uint16{from.Port(), to.Port(), uint16(size - 20), 0} {
+		p = binary.BigEndian.AppendUint16(p, n)
+	}
+	return unix.Sendto(fd, append(p, data...), 0, &unix.SockaddrInet4{Addr: to.Addr().As4()})
+}
+
+var dialer = net.Dialer{Timeout: 500 * time.Millisecond}
+
 // attempt sends data and says what came back.
 func attempt(network, address, data string) string {
-	c, err := net.DialTimeout(network, address, 500*time.Millisecond)
+	c, err := dialer.Dial(network, address)
 	if err != nil {
 		return "no connection"
 	}

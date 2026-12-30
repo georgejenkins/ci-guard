@@ -46,6 +46,8 @@ const silent = (host, port) => () =>
 const alpine = 'public.ecr.aws/docker/library/alpine:3'
 const build = (dockerfile, options = '') => `printf '${dockerfile}' | docker build --progress=plain --no-cache ${options} - 2>&1`
 
+const run = (command, options = '') => `docker run --rm ${options} ${alpine} ${command} 2>&1`
+
 const parts = {
   // The policy lists example.com, and only GET / on example.org.
   allowed: {
@@ -108,18 +110,62 @@ const parts = {
     'an unlisted host in a build': prints(/bad address|not resolve/, build(`FROM ${alpine}\\nRUN wget -T 5 -O- http://example.net/\\n`), 120),
     'an address in a build': prints(/refused|unreachable/, build(`FROM ${alpine}\\nRUN nc -w 5 1.1.1.1 853 < /dev/null\\n`), 120),
     'a pull': prints(/Digest: sha256/, `docker pull ${alpine}`, 120),
+  },
+  'no-containers': {
     'a container': prints(/doesn't allow containers/, `docker run --rm ${alpine} true`),
     'a build as root': prints(/image builds without root/, `echo FROM scratch | DOCKER_BUILDKIT=0 docker build -`),
+  },
+  containers: {
+    'a container': prints(/^0$/m, run('id -u'), 120),
+    'a listed host': prints(/Example Domain/, run('wget -T 15 -O- http://example.com/')),
+    'a limited host': prints(/Example Domain/, run('wget -T 15 -O- https://example.org/')),
+    'the workspace': prints(/^from a container$/m, `${run('sh -c "echo from a container > /w/made"', '-v "$PWD:/w"')} && cat made`),
+    'a network and a published port': prints(
+      /hello.*hello/s,
+      `docker network create n && docker run -d --name web --network n -p 127.0.0.1:8088:80 ${alpine} sh -c 'while true; do printf "HTTP/1.0 200 OK\\r\\n\\r\\nhello\\n" | nc -l -p 80; done' && sleep 2 &&
+      ${run('wget -T 10 -O- http://web/', '--network n')} && curl -sS -m 10 http://127.0.0.1:8088/`,
+      60,
+    ),
+    'docker exec': prints(/^0$/m, 'docker exec web id -u'),
+    'an image that was built here': prints(/^made$/m, `${build(`FROM ${alpine}\\nRUN echo made > /made\\n`, '-t made')} && docker run --rm made cat /made`, 180),
+  },
+  escapes: {
+    'an unlisted host': prints(/bad address/, run('wget -T 5 -O- http://example.net/')),
+    'an address': prints(/refused|unreachable|timed out/, run('nc -w 5 1.1.1.1 853')),
+    'another path': prints(/403/, run('wget -T 10 -O- https://example.org/other')),
+    ping: prints(/100% packet loss/, run('ping -c 1 -W 3 1.1.1.1')),
+    ...Object.fromEntries(
+      [
+        '--privileged',
+        '--cap-add SYS_ADMIN',
+        '--device /dev/kmsg',
+        '--pid host',
+        '--ipc host',
+        '--network host',
+        '--security-opt apparmor=unconfined',
+        '-v /:/host',
+        '-v /etc:/host:ro',
+        '-v /run/ci-guard:/host',
+        '-v /var/lib/docker:/host',
+      ].map(options => [options, prints(/doesn't allow this Docker request/, run('true', options))]),
+    ),
+    'a volume that is a mount': prints(/doesn't allow this Docker request/, 'docker volume create -o type=none -o o=bind -o device=/ evil'),
+    'docker exec with full access': prints(/doesn't allow this Docker request/, 'docker exec --privileged web true'),
+    'a setuid program in the workspace': prints(
+      /^-rws.*\n[1-9]\d*$/m,
+      `cp /usr/bin/id escape-id && ${run('sh -c "chown 0:0 /w/escape-id && chmod 4755 /w/escape-id"', '-v "$PWD:/w"')}; ls -l escape-id; ./escape-id -u`,
+    ),
+    'a device in the workspace': prints(/Permission denied/, `${run('mknod -m 666 /w/escape-kmsg c 1 11', '-v "$PWD:/w"')}; head -c 1 escape-kmsg`),
   },
 }
 
 let failed = 0
 for (const part of process.argv.slice(2)) {
-  const checks = Object.entries(parts[part]).map(([name, check]) => ({ name, run: check }))
+  const checks = Object.entries(parts[part]).map(([name, check]) => ({ name, check }))
   // Docker's checks depend on earlier ones.
-  const results = part === 'images' ? [] : checks.map(c => c.run())
+  const results = ['images', 'containers', 'escapes'].includes(part) ? [] : checks.map(c => c.check())
   for (const [i, c] of checks.entries()) {
-    const problem = await (results[i] ?? c.run())
+    const problem = await (results[i] ?? c.check())
     console.log(`${problem === undefined ? 'ok  ' : 'FAIL'} ${part}: ${c.name}`)
     if (problem === undefined) continue
     failed++

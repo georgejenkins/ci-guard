@@ -181,7 +181,8 @@ export function getState(name: string): string {
 
 /** Reads one resource from the agent, wherever this job runs. */
 export async function read(resource: string): Promise<string> {
-  return (await inContainer()) ? getFromHost(resource) : get(resource)
+  // In enforce mode, the agent gives its socket to the job's container.
+  return (await inContainer()) && !(await exists(agentSocket)) ? getFromHost(resource) : get(resource)
 }
 
 /** Reads one resource from the agent's socket. */

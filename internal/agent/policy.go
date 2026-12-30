@@ -197,20 +197,17 @@ func (b *binder) unlisted(s *policy.Settings, why string) *jobPolicy {
 	return &jobPolicy{policy: &e, report: monitor.ReportPolicy{Mode: e.Mode, Reason: strings.TrimSpace(why + " " + when)}}
 }
 
-// adjust changes to monitor mode what this version can't enforce yet, and says
-// so. Only a central policy can cause this.
+// adjust says so if the policy lets steps switch the rules off.
 func (b *binder) adjust(j *jobPolicy) {
-	e := j.policy
-	if e.Mode != policy.ModeEnforce {
-		return
+	var allows []string
+	if j.policy.Sudo {
+		allows = append(allows, "sudo")
 	}
-	if e.Docker == policy.DockerRestricted || e.Docker == policy.DockerFull {
-		e.Mode, j.report.Mode = policy.ModeMonitor, policy.ModeMonitor
-		j.report.Reason = strings.TrimSpace(j.report.Reason + " The policy says enforce, but this version can't do that yet for jobs that run containers.")
-		return
+	if j.policy.Docker == policy.DockerFull {
+		allows = append(allows, "docker: full")
 	}
-	if e.Sudo {
-		j.report.Advisory = "This policy allows sudo, so any step can switch the rules off."
+	if j.policy.Mode == policy.ModeEnforce && len(allows) > 0 {
+		j.report.Advisory = "This policy allows " + strings.Join(allows, " and ") + ", so any step can switch the rules off."
 	}
 }
 

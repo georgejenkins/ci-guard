@@ -76,13 +76,15 @@ If the platform team has a [blocklist](#central-blocklist), connections to ports
 
 Everything else is refused at once: other ports, connections to IP addresses, QUIC and other UDP, IPv6, ping, and DNS over TLS or HTTPS. Services on `127.0.0.1` still work.
 
+For a host that isn't decrypted, the proxy sees only the name in the TLS handshake. If that host shares its servers with others, as on some CDNs, a program could ask it for one of those instead. List such a host under `https`, so that the proxy also checks the name inside.
+
 ### What a step can no longer do
 
 | | |
 | --- | --- |
 | `sudo` | Doesn't work, unless a central policy sets `privileges: { sudo: true }`. Any step can then switch the rules off, and the summary says so. |
 | Writing to `/usr` and `/opt` | Refused, except for tool folders such as `/opt/hostedtoolcache`. `npm install -g` installs into the home folder instead. |
-| Running containers | Refused with `docker: build`, the default, and `docker: none`. **A job whose policy has `docker: restricted` or `docker: full` runs in monitor mode for now**, and its summary says so. |
+| Running containers | Refused with `docker: build`, the default, and `docker: none`. See [Containers](#containers). |
 | `docker build` | Works, with BuildKit as a normal user. Remove `docker/setup-buildx-action` and `docker/setup-qemu-action`. |
 | `docker pull`, `push`, `tag`, `load`, `images` | Work. |
 
@@ -91,6 +93,25 @@ Programs with their own certificate list, such as Java's, don't trust the proxy,
 `RUN` steps in a Dockerfile don't trust it either, so `RUN git clone https://github.com/...` fails. Use `ADD https://github.com/...` instead, or set `build_proxy: true` in a central policy. That prints the URLs that steps request, with their query strings, to the job log.
 
 `methods: [GET]` doesn't include `HEAD`, which `docker pull` and others use.
+
+### Containers
+
+A central policy with `privileges: { docker: restricted }` lets a job run containers, including `docker compose`, service containers and jobs with `container:`. They get the same names, hosts and paths as steps. They can also reach each other and the VM.
+
+A filter in front of Docker refuses what would give a container more access to the VM:
+
+| | |
+| --- | --- |
+| Mounts | Only from the job's folders under the home folder, its own folders in `/tmp`, tool folders such as `/opt/hostedtoolcache`, and Docker's socket. Read-only also from `/usr` and `/opt`. |
+| Options | No `--privileged`, `--cap-add`, `--device`, `--gpus`, `--security-opt`, `--cgroup-parent` or `--runtime`, and no `host` value for `--network`, `--pid`, `--ipc`, `--uts` or `--userns`. |
+| Networks and volumes | Only bridge networks with private addresses, and volumes without driver options. |
+| Everything else | No plugins, swarm or builds by Docker itself. `docker build` uses BuildKit. |
+
+The error message of a refused request names the option. A job whose service containers need more than this fails at the start.
+
+- **`docker: full`** allows every request, so a step can start a container that switches the rules off. The summary says so.
+- Containers get the proxy's certificate in `/etc/ci-guard`, and variables such as `SSL_CERT_FILE` that lead to it. A program that ignores those fails for hosts that are limited by method or path.
+- Service containers start before the action, so they don't get the certificate, and their traffic is open until the action has started.
 
 ### When something stops
 
@@ -227,7 +248,7 @@ $ go run ./cmd/ci-guard explain --policies examples/central --repository example
 
 | | |
 | --- | --- |
-| `go test ./...` | Go tests. Some need root: `go test -exec sudo ./internal/resolver ./internal/gateway ./internal/lockdown`. |
+| `go test ./...` | Go tests. Some need root: `go test -exec sudo ./internal/agent ./internal/docker ./internal/gateway ./internal/lockdown ./internal/resolver`. |
 | `npm ci && npm test` in `action/` | Action tests |
 | `scripts/build-dist.sh` | Rebuilds `dist/`, which the action runs. Commit the result; CI checks that it matches the source. |
 

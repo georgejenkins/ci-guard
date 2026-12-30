@@ -5,6 +5,9 @@ import (
 	"encoding/binary"
 	"io"
 	"net/netip"
+	"os"
+	"slices"
+	"strings"
 
 	"github.com/google/nftables/binaryutil"
 	"github.com/google/nftables/expr"
@@ -22,11 +25,17 @@ type Rules struct {
 	// Interface connects to containers that may use the network in enforce
 	// mode, or is empty if there are none. In monitor mode all of them may.
 	Interface string
+	// Containers lets Docker's containers use the network in enforce mode, with
+	// the same limits as other programs. They can also reach each other and
+	// this VM.
+	Containers bool
 	// Enforce drops everything else that would leave the VM. The rules then
 	// stay when this process ends, so the VM has no network until it is back.
 	// Otherwise the kernel removes them, and the VM works as if they had never
 	// been there.
 	Enforce bool
+
+	uplinks []string // the devices that lead out of the VM
 }
 
 const (
@@ -38,6 +47,8 @@ const (
 	// natPriority runs before Docker's own rules, which use -100.
 	natPriority    = -110
 	filterPriority = 0
+	// earlyPriority runs before the kernel matches packets to connections.
+	earlyPriority = -300
 
 	accept = 1 // NF_ACCEPT
 	drop   = 0 // NF_DROP
@@ -58,6 +69,7 @@ func Apply(r Rules) (io.Closer, error) {
 		unix.Close(fd)
 		b.family = unix.NFPROTO_INET
 	}
+	r.uplinks = uplinks("/proc/net/route", "/proc/net/ipv6_route")
 	r.write(b)
 	if err := b.send(conn); err != nil {
 		conn.Close()
@@ -83,14 +95,8 @@ func (r *Rules) write(b *batch) {
 	// Packets on the loopback interface have already been through the output
 	// chain.
 	b.rule("nat-prerouting", from("lo"), verdict(expr.VerdictReturn))
-	for _, chain := range []string{"nat-output", "nat-prerouting"} {
-		var source []expr.Any
-		if chain == "nat-prerouting" && r.Enforce {
-			if r.Interface == "" {
-				continue
-			}
-			source = from(r.Interface)
-		}
+	for _, c := range r.sources() {
+		chain, source := c.chain, c.match
 		b.rule(chain, source, protocol(unix.IPPROTO_UDP), port(53), redirect(r.DNS))
 		b.rule(chain, source, protocol(unix.IPPROTO_TCP), port(53), redirect(r.DNS))
 		if r.Proxy == 0 {
@@ -98,15 +104,22 @@ func (r *Rules) write(b *batch) {
 		}
 		// Programs may talk to services on this VM.
 		b.rule(chain, toLocal(), verdict(expr.VerdictReturn))
-		if r.Enforce {
-			if chain == "nat-output" {
-				r.platform(b, chain, expr.VerdictReturn)
+		if r.Enforce && chain == "nat-output" {
+			r.platform(b, chain, expr.VerdictReturn)
+			if r.Containers {
+				b.rule(chain, intoBridge(), verdict(expr.VerdictReturn))
 			}
-		} else {
-			// Only names are blocked in monitor mode, and services on private
-			// networks, such as containers, rarely have one.
+		}
+		if c.private && r.Enforce {
+			// Allowed names can have private addresses too.
+			for _, device := range r.uplinks {
+				b.rule(chain, source, leaves(device), protocol(unix.IPPROTO_TCP), port(80), redirect(r.Proxy))
+				b.rule(chain, source, leaves(device), protocol(unix.IPPROTO_TCP), port(443), redirect(r.Proxy))
+			}
+		}
+		if c.private {
 			for _, p := range private {
-				b.rule(chain, to(b.family, p), verdict(expr.VerdictReturn))
+				b.rule(chain, source, to(b.family, p), verdict(expr.VerdictReturn))
 			}
 		}
 		b.rule(chain, source, protocol(unix.IPPROTO_TCP), port(80), redirect(r.Proxy))
@@ -117,10 +130,51 @@ func (r *Rules) write(b *batch) {
 	}
 }
 
+// source is where connections come from that get redirected.
+type source struct {
+	chain string
+	match []expr.Any // nil for everything in the chain
+	// private leaves connections to private networks alone.
+	private bool
+}
+
+func (r *Rules) sources() []source {
+	if !r.Enforce {
+		// Only names are blocked in monitor mode, and services on private
+		// networks, such as containers, rarely have one.
+		return []source{{"nat-output", nil, true}, {"nat-prerouting", nil, true}}
+	}
+	list := []source{{chain: "nat-output"}}
+	if r.Interface != "" {
+		list = append(list, source{chain: "nat-prerouting", match: from(r.Interface)})
+	}
+	if r.Containers {
+		// Apart from the devices that lead out, private networks are those of
+		// other containers.
+		list = append(list, source{"nat-prerouting", fromBridge(), true})
+	}
+	return list
+}
+
 // filter closes the VM's network. Whatever the chains above redirected now has
 // a local address.
 func (r *Rules) filter(b *batch) {
+	// A container's root user can send any packet, such as a false answer to
+	// the gateway. Its sender must be on the network that it comes from.
+	b.chain("sender", "filter", unix.NF_INET_PRE_ROUTING, earlyPriority, accept)
+	if r.Interface != "" {
+		b.rule("sender", from(r.Interface), elsewhere(), verdict(expr.VerdictDrop))
+	}
+	if r.Containers {
+		b.rule("sender", fromBridge(), elsewhere(), verdict(expr.VerdictDrop))
+	}
+
 	b.chain("output", "filter", unix.NF_INET_LOCAL_OUT, filterPriority, drop)
+	if r.Containers {
+		// A job chooses the addresses of its networks. It could answer the
+		// gateway in place of a server that has a private address.
+		b.rule("output", own(), intoBridge(), verdict(expr.VerdictDrop))
+	}
 	b.rule("output", own(), verdict(expr.VerdictAccept))
 	b.rule("output", toLocal(), verdict(expr.VerdictAccept))
 	b.rule("output", state(expr.CtStateBitESTABLISHED), verdict(expr.VerdictAccept))
@@ -128,11 +182,18 @@ func (r *Rules) filter(b *batch) {
 		// These are refusals by the rules below.
 		b.rule("output", into(r.Interface), state(expr.CtStateBitRELATED), verdict(expr.VerdictAccept))
 	}
+	if r.Containers {
+		b.rule("output", intoBridge(), verdict(expr.VerdictAccept))
+	}
 	r.platform(b, "output", expr.VerdictAccept)
 	addressing(b, "output")
 	reject(b, "output")
 
 	b.chain("forward", "filter", unix.NF_INET_FORWARD, filterPriority, drop)
+	if r.Containers {
+		// Docker's own rules still keep its networks apart.
+		b.rule("forward", fromBridge(), intoBridge(), verdict(expr.VerdictAccept))
+	}
 	reject(b, "forward")
 
 	// An answer to a connection from outside would count as established.
@@ -142,6 +203,9 @@ func (r *Rules) filter(b *batch) {
 	if r.Interface != "" {
 		b.rule("input", from(r.Interface), redirected(), verdict(expr.VerdictAccept))
 		reject(b, "input", from(r.Interface)...)
+	}
+	if r.Containers {
+		b.rule("input", fromBridge(), verdict(expr.VerdictAccept))
 	}
 	addressing(b, "input")
 }
@@ -221,6 +285,16 @@ func root() []expr.Any { return meta(expr.MetaKeySKUID, binaryutil.NativeEndian.
 func from(device string) []expr.Any { return meta(expr.MetaKeyIIFNAME, deviceName(device)) }
 func into(device string) []expr.Any { return meta(expr.MetaKeyOIFNAME, deviceName(device)) }
 
+// Containers are the only things that use bridges on a runner.
+func fromBridge() []expr.Any { return meta(metaKeyIIFKIND, deviceName("bridge")) }
+func intoBridge() []expr.Any { return meta(metaKeyOIFKIND, deviceName("bridge")) }
+
+// The nftables package doesn't have these.
+const (
+	metaKeyIIFKIND expr.MetaKey = 26 // NFT_META_IIFKIND
+	metaKeyOIFKIND expr.MetaKey = 27 // NFT_META_OIFKIND
+)
+
 func deviceName(s string) []byte {
 	name := make([]byte, unix.IFNAMSIZ)
 	copy(name, s)
@@ -244,6 +318,43 @@ func toLocal() []expr.Any {
 		&expr.Fib{Register: 1, FlagDADDR: true, ResultADDRTYPE: true},
 		equal(binaryutil.NativeEndian.PutUint32(unix.RTN_LOCAL)),
 	}
+}
+
+// leaves matches packets that the VM would send on through a device. It works
+// before the kernel has chosen one.
+func leaves(device string) []expr.Any {
+	return []expr.Any{&expr.Fib{Register: 1, FlagDADDR: true, ResultOIFNAME: true}, equal(deviceName(device))}
+}
+
+// elsewhere matches packets with a sender that the VM wouldn't reach through
+// the device that they came in on.
+func elsewhere() []expr.Any {
+	return []expr.Any{&expr.Fib{Register: 1, FlagSADDR: true, FlagIIF: true, ResultOIF: true}, equal(make([]byte, 4))}
+}
+
+// uplinks reads the devices of the kernel's default routes.
+func uplinks(v4, v6 string) (out []string) {
+	add := func(file string, find func(f []string) string) {
+		data, _ := os.ReadFile(file) // there may be no IPv6
+		for line := range strings.Lines(string(data)) {
+			if device := find(strings.Fields(line)); device != "" && device != "lo" && !slices.Contains(out, device) {
+				out = append(out, device)
+			}
+		}
+	}
+	add(v4, func(f []string) string {
+		if len(f) < 8 || f[1] != "00000000" || f[7] != "00000000" {
+			return ""
+		}
+		return f[0]
+	})
+	add(v6, func(f []string) string {
+		if len(f) != 10 || strings.Trim(f[0], "0") != "" || f[1] != "00" {
+			return ""
+		}
+		return f[9]
+	})
+	return out
 }
 
 // to matches a destination. A rule for IPv6 never applies in an IPv4 table.

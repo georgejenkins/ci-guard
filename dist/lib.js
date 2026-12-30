@@ -176,7 +176,8 @@ function getState(name) {
 }
 /** Reads one resource from the agent, wherever this job runs. */
 async function read(resource) {
-    return (await inContainer()) ? (0, docker_ts_1.getFromHost)(resource) : get(resource);
+    // In enforce mode, the agent gives its socket to the job's container.
+    return (await inContainer()) && !(await exists(exports.agentSocket)) ? (0, docker_ts_1.getFromHost)(resource) : get(resource);
 }
 /** Reads one resource from the agent's socket. */
 function get(resource, socketPath = exports.agentSocket, timeout = 30_000) {

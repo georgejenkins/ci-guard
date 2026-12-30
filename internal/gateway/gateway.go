@@ -31,6 +31,8 @@ type Config struct {
 	Authority *Authority `json:"authority"`
 	// Interface connects to the image builder, or is empty.
 	Interface string `json:"interface"`
+	// Containers means that the job may run containers.
+	Containers bool `json:"containers"`
 }
 
 func (c *Config) enforce() bool { return c.Policy != nil && c.Policy.Mode == policy.ModeEnforce }
@@ -125,7 +127,7 @@ func (g *gateway) start(ctx context.Context) error {
 	if g.resolver, err = resolver.New(o); err != nil {
 		return fmt.Errorf("starting the resolver: %w", err)
 	}
-	r := netfilter.Rules{DNS: g.resolver.Port(), Interface: c.Interface, Enforce: c.enforce()}
+	r := netfilter.Rules{DNS: g.resolver.Port(), Interface: c.Interface, Containers: c.Containers, Enforce: c.enforce()}
 	// Without anything to block, connections are best left alone.
 	if c.enforce() || (c.Policy != nil && len(c.Policy.Blocklist) > 0) {
 		if g.proxy, err = newProxy(c.Policy, c.Authority, func(r Request) { g.add(Event{Request: &r}) }); err != nil {

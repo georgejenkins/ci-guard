@@ -52,6 +52,7 @@ func Check(ctx context.Context, program string, u User, installer int) error {
 // process.
 func rootPrograms(except int) []string {
 	var list []string
+	namespace := func(pid string) string { s, _ := os.Readlink("/proc/" + pid + "/ns/pid"); return s }
 	files, _ := filepath.Glob("/proc/[0-9]*/exe")
 	for _, f := range files {
 		if filepath.Base(filepath.Dir(f)) == strconv.Itoa(except) {
@@ -60,6 +61,9 @@ func rootPrograms(except int) []string {
 		info, err := os.Stat(filepath.Dir(f))
 		if err != nil || info.Sys().(*syscall.Stat_t).Uid != 0 {
 			continue
+		}
+		if namespace(filepath.Base(filepath.Dir(f))) != namespace("self") {
+			continue // it is in a container, where paths mean something else
 		}
 		if exe, err := os.Readlink(f); err == nil && !slices.Contains(list, exe) {
 			list = append(list, exe)

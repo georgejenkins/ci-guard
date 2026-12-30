@@ -40,6 +40,9 @@ var writable = []string{
 	"/usr/local/share/vcpkg", "/usr/local/lib/android", "/usr/local/.ghcup",
 }
 
+// ToolFolders returns the folders of tools that a job can change.
+func ToolFolders() []string { return slices.Clone(writable) }
+
 // setuid are programs that need root for a moment and are safe to leave. They
 // let steps run containers without root.
 var setuid = []string{"/usr/bin/newuidmap", "/usr/bin/newgidmap", "/usr/bin/fusermount3"}
@@ -223,11 +226,16 @@ func closeMounts(User) error {
 		return err
 	}
 	for _, m := range parseMounts(mounts) {
-		if m.flags&unix.MS_NOSUID != 0 {
+		// This includes installed snaps, which can bring their own sudo. A
+		// container's root user can create devices in folders that it shares.
+		want := m.flags | unix.MS_NOSUID
+		if m.path != "/dev" && !strings.HasPrefix(m.path, "/dev/") {
+			want |= unix.MS_NODEV
+		}
+		if m.flags == want {
 			continue
 		}
-		// This includes installed snaps, which can bring their own sudo.
-		err := unix.Mount("", m.path, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_NOSUID|m.flags, "")
+		err := unix.Mount("", m.path, "", unix.MS_REMOUNT|unix.MS_BIND|want, "")
 		if err != nil && !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.EINVAL) {
 			return fmt.Errorf("changing the mount %s: %w", m.path, err)
 		}
@@ -257,16 +265,16 @@ func closeMounts(User) error {
 			defer unix.Close(fd)
 			fds[w] = fd
 		}
-		if err := bind(path, unix.MS_RDONLY|unix.MS_NOSUID); err != nil {
+		if err := bind(path, unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV); err != nil {
 			return err
 		}
 		for w, fd := range fds {
 			if err := unix.MoveMount(fd, "", unix.AT_FDCWD, w, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
 				return fmt.Errorf("mounting %s: %w", w, err)
 			}
-			flags := uintptr(unix.MS_NOSUID)
+			flags := uintptr(unix.MS_NOSUID | unix.MS_NODEV)
 			if slices.Contains(setuid, w) {
-				flags = unix.MS_RDONLY
+				flags = unix.MS_RDONLY | unix.MS_NODEV
 			}
 			if err := unix.Mount("", w, "", unix.MS_REMOUNT|unix.MS_BIND|flags, ""); err != nil {
 				return fmt.Errorf("mounting %s: %w", w, err)

@@ -3,23 +3,17 @@ package agent
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"syscall"
 
 	"github.com/georgejenkins/musical-spork/internal/builder"
-	"github.com/georgejenkins/musical-spork/internal/docker"
 	"github.com/georgejenkins/musical-spork/internal/gateway"
 	"github.com/georgejenkins/musical-spork/internal/lockdown"
-	"github.com/georgejenkins/musical-spork/internal/policy"
 )
 
 const (
@@ -87,22 +81,17 @@ func (a *agent) lock(ctx, startCtx context.Context, c *gateway.Config, installer
 	if err != nil {
 		return err
 	}
+	// A job with container: runs its steps in a container, and so does the
+	// action.
+	inContainer := containerOf(installer) != ""
 	var errs []error
-	if a.hasDocker {
-		// The runner started these before the agent, without any limits.
-		names, err := newDocker(daemonSocket, nil).running(startCtx)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("listing the running containers: %w", err))
-		} else if len(names) > 0 {
-			errs = append(errs, fmt.Errorf("this job started containers (%s), but its policy says docker: %s. Set docker: restricted in the central policy. This version then runs the job in monitor mode", join(names, 3), p.Docker))
-		}
-	}
 	// Fast Open sends data without the call that the monitor watches.
 	errs = append(errs, os.WriteFile("/proc/sys/net/ipv4/tcp_fastopen", []byte("0"), 0))
 	env, err := trust(startCtx, c.Authority.Certificate)
-	errs = append(errs, err)
+	errs = append(errs, err, writeCertificates(c.Authority.Certificate))
+	var containers []runningContainer
 	if a.hasDocker {
-		if err := a.limitDocker(ctx, startCtx, p); err != nil {
+		if containers, err = a.limitDocker(ctx, startCtx, p, user, env, installer); err != nil {
 			errs = append(errs, fmt.Errorf("limiting Docker: %w", err))
 		}
 	}
@@ -112,17 +101,26 @@ func (a *agent) lock(ctx, startCtx context.Context, c *gateway.Config, installer
 		}
 		errs = append(errs, lockdown.Check(startCtx, filepath.Join(Dir, agentUnit), user, installer))
 	}
-	if c.Interface != "" {
-		if err := startBuilder(startCtx, user, p.BuildProxy); err != nil {
+	if inContainer {
+		env = containerEnv()
+	}
+	builds := c.Interface != ""
+	if builds {
+		if err := startBuilder(startCtx, user, p.BuildProxy, inContainer); err != nil {
 			errs = append(errs, fmt.Errorf("preparing BuildKit: %w", err))
+			builds = false
 		} else if env != nil {
 			env["BUILDX_BUILDER"] = builderName
+			if inContainer {
+				env["BUILDX_CONFIG"] = builderConfig
+			}
 		}
 	}
+	errs = append(errs, shareWith(containers, builds))
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.health.Env = env
-	if !p.Sudo {
+	if !p.Sudo && !inContainer {
 		a.health.Path = []string{filepath.Join(lockdown.NPMPrefix(user.Home), "bin")}
 	}
 	return errors.Join(errs...)
@@ -133,15 +131,23 @@ const (
 	builderDir    = "/var/lib/ci-guard/buildkit"
 	builderSocket = RunDir + "/buildkit.sock"
 	builderName   = "ci-guard" // for docker buildx
+	// builderConfig describes the builder to steps in containers.
+	builderConfig = RunDir + "/buildx"
 )
 
 // startBuilder prepares image builds without root. BuildKit itself starts when
 // the first build connects, because most jobs don't build images.
-func startBuilder(ctx context.Context, user lockdown.User, proxy bool) error {
+func startBuilder(ctx context.Context, user lockdown.User, proxy, inContainer bool) error {
 	// This contacts the builder, and would start it if its socket existed. It
 	// writes to the home folder of the job's user, so it runs as that user.
 	cmd := exec.CommandContext(ctx, "docker", "buildx", "create", "--name="+builderName, "--driver=remote", "--driver-opt=default-load=true", "unix://"+builderSocket)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=" + user.Home}
+	if inContainer {
+		if err := errors.Join(os.MkdirAll(builderConfig, 0o755), os.Chown(builderConfig, int(user.UID), int(user.GID))); err != nil {
+			return err
+		}
+		cmd.Env = append(cmd.Env, "BUILDX_CONFIG="+builderConfig)
+	}
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: &syscall.Credential{Uid: user.UID, Gid: user.GID, Groups: user.Groups}}
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -170,88 +176,4 @@ func RunBuilder(ctx context.Context, proxy bool) error {
 // RunBuilderInside is the first process that has the image builder's limits.
 func RunBuilderInside(ctx context.Context, proxy bool) error {
 	return builder.Inside(ctx, builderDir, proxy)
-}
-
-func join(list []string, most int) string {
-	var b bytes.Buffer
-	for i, s := range list {
-		if i == most {
-			fmt.Fprintf(&b, " and %d more", len(list)-most)
-			break
-		}
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		b.WriteString(s)
-	}
-	return b.String()
-}
-
-// limitDocker puts a filter in front of Docker, or takes it away.
-func (a *agent) limitDocker(ctx, startCtx context.Context, p *policy.Effective) error {
-	info, err := os.Stat(dockerSocket)
-	if err != nil {
-		return err
-	}
-	// The daemon trusts what the system trusted when it started. It has no
-	// containers that a restart could stop.
-	if limitsRegistries(p) {
-		if out, err := exec.CommandContext(startCtx, "systemctl", "restart", "docker.service").CombinedOutput(); err != nil {
-			return fmt.Errorf("restarting it: %w: %s", err, bytes.TrimSpace(out))
-		}
-		if _, err := linkDocker(); err != nil {
-			return err
-		}
-	}
-	if err := os.Remove(dockerSocket); err != nil {
-		return err
-	}
-	if p.Docker == policy.DockerNone {
-		return nil
-	}
-	l, err := net.Listen("unix", dockerSocket)
-	if err != nil {
-		return err
-	}
-	if err := errors.Join(os.Chown(dockerSocket, 0, int(gidOf(info))), os.Chmod(dockerSocket, 0o660)); err != nil {
-		return err
-	}
-	go func() {
-		err := docker.Serve(ctx, l, daemonSocket, func(method, path string) {
-			fmt.Fprintf(a.log, "docker: refused %s %q\n", method, path)
-		})
-		if err != nil {
-			a.problem("The filter in front of Docker stopped, so Docker can't be used.")
-			fmt.Fprintln(a.log, "docker:", err)
-		}
-	}()
-	return nil
-}
-
-// limitsRegistries reports whether the policy limits hosts other than GitHub's.
-// Their traffic is decrypted, and image registries may be among them.
-func limitsRegistries(p *policy.Effective) bool {
-	return slices.ContainsFunc(p.HTTPS, func(r policy.HTTPSRule) bool { return r.Host != "github.com" && r.Host != "api.github.com" })
-}
-
-// running returns the names of the containers that are running.
-func (d *dockerClient) running(ctx context.Context) ([]string, error) {
-	res, err := d.get(ctx, "/containers/json", url.Values{})
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	var list []struct{ Names []string }
-	if err := json.NewDecoder(res.Body).Decode(&list); err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, c := range list {
-		name := "unnamed"
-		if len(c.Names) > 0 {
-			name = c.Names[0]
-		}
-		names = append(names, name)
-	}
-	return names, nil
 }

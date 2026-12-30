@@ -188,27 +188,24 @@ func TestServerPolicy(t *testing.T) {
 }
 
 func TestAdjust(t *testing.T) {
-	enforce, monitoring := policy.ModeEnforce, policy.ModeMonitor
 	for _, tt := range []struct {
-		mode     policy.Mode
-		docker   policy.DockerAccess
-		sudo     bool
-		want     policy.Mode
-		reason   string
-		advisory string
+		mode   policy.Mode
+		docker policy.DockerAccess
+		sudo   bool
+		want   string // the advisory
 	}{
-		{enforce, policy.DockerBuild, false, enforce, "", ""},
-		{enforce, policy.DockerNone, true, enforce, "", "sudo"},
-		{enforce, policy.DockerRestricted, false, monitoring, "run containers", ""},
-		{enforce, policy.DockerFull, false, monitoring, "run containers", ""},
-		{monitoring, policy.DockerFull, true, monitoring, "", ""},
+		{policy.ModeEnforce, policy.DockerBuild, false, ""},
+		{policy.ModeEnforce, policy.DockerRestricted, false, ""},
+		{policy.ModeEnforce, policy.DockerNone, true, "This policy allows sudo, so any step can switch the rules off."},
+		{policy.ModeEnforce, policy.DockerFull, false, "This policy allows docker: full, so any step can switch the rules off."},
+		{policy.ModeEnforce, policy.DockerFull, true, "This policy allows sudo and docker: full, so any step can switch the rules off."},
+		{policy.ModeMonitor, policy.DockerFull, true, ""},
 	} {
 		e := policy.StrictDefault()
 		e.Mode, e.Docker, e.Sudo = tt.mode, tt.docker, tt.sudo
-		j := &jobPolicy{policy: &e, report: monitor.ReportPolicy{Mode: tt.mode}}
+		j := &jobPolicy{policy: &e}
 		new(binder).adjust(j)
-		if e.Mode != tt.want || j.report.Mode != tt.want || !strings.Contains(j.report.Reason, tt.reason) || (tt.reason == "") != (j.report.Reason == "") ||
-			!strings.Contains(j.report.Advisory, tt.advisory) || (tt.advisory == "") != (j.report.Advisory == "") {
+		if e.Mode != tt.mode || j.report.Advisory != tt.want {
 			t.Errorf("%+v: got %+v", tt, j.report)
 		}
 	}

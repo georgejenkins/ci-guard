@@ -115,7 +115,7 @@ build_proxy: true
 			name: "ask for more", local: "mode: monitor\nprivileges: {sudo: true, docker: full}",
 			check: func(e Effective) bool { return e.Sudo && e.Docker == DockerRestricted },
 			notApplied: []string{
-				"privileges: docker: full, because the central policy allows only restricted",
+				"privileges: docker: full, because the platform team's policy allows only restricted",
 			},
 		},
 	}

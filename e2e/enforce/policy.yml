@@ -8,3 +8,4 @@ https:
   - host: example.org
     methods: [GET]
     paths: ["/"]
+privileges: {docker: $DOCKER}

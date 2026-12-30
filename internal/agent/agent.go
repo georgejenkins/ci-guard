@@ -243,8 +243,8 @@ func (a *agent) startNetwork(ctx context.Context, setup *Setup) (*gateway.Config
 	c := &gateway.Config{Policy: j.policy}
 	enforce := j.policy != nil && j.policy.Mode == policy.ModeEnforce
 	if enforce {
-		if a.hasDocker && c.Policy.Docker == policy.DockerBuild {
-			c.Interface = builder.Interface
+		if a.hasDocker && c.Policy.Docker != policy.DockerNone {
+			c.Interface, c.Containers = builder.Interface, allowsContainers(c.Policy)
 			p := *c.Policy
 			p.HTTPS = append(slices.Clone(p.HTTPS), builder.Download())
 			c.Policy = &p

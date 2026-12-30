@@ -118,6 +118,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-26.04]
+        docker: [build, restricted]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     permissions:
@@ -135,6 +136,7 @@ jobs:
           REPOSITORY_ID: ${{ github.repository_id }}
           OWNER_ID: ${{ github.repository_owner_id }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
+          DOCKER: ${{ matrix.docker }}
         run: |
           mkdir "$RUNNER_TEMP/policies"
           envsubst < e2e/enforce/policy.yml | tee "$RUNNER_TEMP/policies/enforce.yml"
@@ -155,11 +157,14 @@ jobs:
       - name: Images
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: node e2e/enforce.mjs images
+      - name: Containers
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/enforce.mjs ${{ matrix.docker == 'restricted' && 'containers escapes' || 'no-containers' }}
       # These need GitHub's own services, such as its storage accounts.
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         with:
-          name: enforce-${{ matrix.os }}
+          name: enforce-${{ matrix.os }}-${{ matrix.docker }}
           path: e2e/enforce.mjs
       - name: Report
         if: always()

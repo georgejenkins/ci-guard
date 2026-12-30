@@ -23,7 +23,7 @@ func Merge(central Effective, local *Policy) (merged Effective, notApplied []str
 		if *local.Mode == ModeEnforce {
 			merged.Mode = ModeEnforce
 		} else if central.Mode == ModeEnforce {
-			refuse("mode: monitor, because the central policy uses enforce")
+			refuse("mode: monitor, because the platform team's policy uses enforce")
 		}
 	}
 	merged.Tetragon = union(central.Tetragon, local.Tetragon)
@@ -35,14 +35,14 @@ func Merge(central Effective, local *Policy) (merged Effective, notApplied []str
 		if p.Sudo != nil {
 			merged.Sudo = central.Sudo && *p.Sudo
 			if *p.Sudo && !central.Sudo {
-				refuse("privileges: sudo: true, because the central policy doesn't allow it")
+				refuse("privileges: sudo: true, because the platform team's policy doesn't allow it")
 			}
 		}
 		if p.Docker != nil {
 			if slices.Index(dockerOrder, *p.Docker) < slices.Index(dockerOrder, central.Docker) {
 				merged.Docker = *p.Docker
 			} else if *p.Docker != central.Docker {
-				refuse("privileges: docker: %s, because the central policy allows only %s", *p.Docker, central.Docker)
+				refuse("privileges: docker: %s, because the platform team's policy allows only %s", *p.Docker, central.Docker)
 			}
 		}
 	}
@@ -204,9 +204,9 @@ func refusedNames(central, merged *Effective, local *Policy) (out []string) {
 			}
 		}
 		if len(some) > 0 {
-			out = append(out, fmt.Sprintf("%s: %s, except %s, because the central policy doesn't allow the rest", field, host, strings.Join(some, ", ")))
+			out = append(out, fmt.Sprintf("%s: %s, except %s, because the platform team's policy doesn't allow the rest", field, host, strings.Join(some, ", ")))
 		} else {
-			out = append(out, fmt.Sprintf("%s: %s, because the central policy doesn't allow it", field, host))
+			out = append(out, fmt.Sprintf("%s: %s, because the platform team's policy doesn't allow it", field, host))
 		}
 		return true
 	}
@@ -231,7 +231,7 @@ func refusedNames(central, merged *Effective, local *Policy) (out []string) {
 				if !slices.ContainsFunc(rules, func(m HTTPSRule) bool {
 					return got(m) == nil || slices.ContainsFunc(*got(m), func(g string) bool { return covers(g, w) })
 				}) {
-					out = append(out, fmt.Sprintf("https: %s: %s: %s, because the central policy doesn't allow it", r.Host, field, w))
+					out = append(out, fmt.Sprintf("https: %s: %s: %s, because the platform team's policy doesn't allow it", r.Host, field, w))
 				}
 			}
 		}

@@ -15,7 +15,7 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
-      - run: go test -race -exec sudo ./internal/resolver ./internal/gateway ./internal/lockdown
+      - run: go test -race -exec sudo ./internal/agent ./internal/docker ./internal/gateway ./internal/lockdown ./internal/resolver
       - run: go test ./internal/resolver -run '^$' -fuzz FuzzMessages -fuzztime 20s -fuzzminimizetime 1x
       - run: go test ./internal/policy -run '^$' -fuzz FuzzParse -fuzztime 20s -fuzzminimizetime 1x
       - run: go test ./internal/redact -run '^$' -fuzz FuzzArgs -fuzztime 20s -fuzzminimizetime 1x

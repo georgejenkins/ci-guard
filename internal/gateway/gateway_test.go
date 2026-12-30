@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/georgejenkins/musical-spork/internal/netfilter"
 	"github.com/georgejenkins/musical-spork/internal/policy"
 )
 
@@ -502,6 +503,118 @@ func testOtherMachines(t *testing.T, w *world, r *running) {
 }
 
 // The image builder has its own network, which leads only to the gateway.
+func TestContainers(t *testing.T) {
+	w := newWorld(t)
+	if w == nil {
+		return
+	}
+	// Two networks as Docker makes them, with three containers.
+	containers := make(map[string]*helper)
+	for i, address := range []string{"10.20.0.2", "10.20.0.3", "10.20.1.2"} {
+		h := startHelper(t, "container")
+		network, side := address[:strings.LastIndex(address, ".")], fmt.Sprintf("veth%d", i)
+		if !strings.HasSuffix(address, ".3") {
+			ip(t, "link add br-%s type bridge", network)
+			ip(t, "address add %s.1/24 dev br-%s", network, network)
+			ip(t, "link set br-%s up", network)
+		}
+		ip(t, "link add %s type veth peer name eth0 netns %d", side, h.cmd.Process.Pid)
+		ip(t, "link set %s master br-%s up", side, network)
+		if a := h.do(t, "net %s/24 %s.1", address, network); a != "ok" {
+			t.Fatal(a)
+		}
+		if a := h.do(t, "listen %s:80", address); a != "ok" {
+			t.Fatal(a)
+		}
+		containers[address] = h
+	}
+	r := startGateway(t, &Config{Policy: testPolicy(policy.ModeEnforce), Interface: "ci0", Containers: true})
+	defer r.stop()
+	c := containers["10.20.0.2"]
+	file := filepath.Join(t.TempDir(), "roots.pem")
+	internet, _ := os.ReadFile(os.Getenv("SSL_CERT_FILE"))
+	os.WriteFile(file, append(internet, r.authority.Certificate...), 0o600)
+	for url, want := range map[string]string{
+		"https://open.example/": "200 OK", "https://api.example/repos/example-org/x": "200 OK", "https://api.example/repos/evil/x": "403 Forbidden",
+		"https://intranet.wild.example/": "200 OK",
+	} {
+		if got := c.do(t, "https %s %s", url, file); got != want {
+			t.Errorf("%s: %s", url, got)
+		}
+	}
+
+	// Containers, and services on this VM, can reach each other.
+	l, err := net.Listen("tcp", "10.20.0.1:8000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			io.WriteString(c, "hello from the VM")
+			c.Close()
+		}
+	}()
+	for address, want := range map[string]string{"10.20.0.3:80": "220 evil", "10.20.1.2:80": "220 evil", "10.20.0.1:8000": "hello from the VM"} {
+		if got := c.do(t, "dial tcp %s x", address); !strings.Contains(got, want) {
+			t.Errorf("container to %s: %s", address, got)
+		}
+	}
+	if got := attempt("tcp", "10.20.0.2:80", "x"); !strings.Contains(got, "220 evil") {
+		t.Errorf("VM to container: %s", got)
+	}
+
+	// A container can't stand in for a server that the gateway asks.
+	marked := net.Dialer{Timeout: time.Second, Control: netfilter.SetMark}
+	if conn, err := marked.Dial("tcp", "10.20.0.2:80"); err == nil {
+		conn.Close()
+		t.Error("the gateway's own traffic reached a container")
+	}
+
+	// Nor can it forge an answer from one.
+	for name, h := range map[string]*helper{"container": c, "build": w.container} {
+		conn, err := marked.Dial("udp", dnsAddress+":53")
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(conn, "?") // the kernel expects an answer now
+		if a := h.do(t, "forge %s:53 %s forged", dnsAddress, conn.LocalAddr()); a != "ok" {
+			t.Errorf("%s: %s", name, a)
+		}
+		conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		buf := make([]byte, 10)
+		if n, _ := conn.Read(buf); n > 0 {
+			t.Errorf("a %s forged an answer: %q", name, buf[:n])
+		}
+		conn.Close()
+	}
+
+	// Nothing gets out, not even with the mark of the gateway's own traffic.
+	for _, address := range []string{evilAddress, evilPrivate} {
+		for _, port := range []string{"22", "53", "80", "443", "8443"} {
+			for _, network := range []string{"tcp", "udp"} {
+				for _, how := range []string{"dial", "marked"} {
+					if got := c.do(t, "%s %s %s:%s %s", how, network, address, port, secret); strings.Contains(got, "evil") {
+						t.Errorf("%s: reached %s %s port %s: %s", how, address, network, port, got)
+					}
+				}
+			}
+		}
+	}
+	for _, line := range w.internet.seen() {
+		if !strings.HasPrefix(line, "dns ") || strings.Contains(line, "evil") {
+			t.Errorf("reached %s", line)
+		}
+	}
+	if start := time.Now(); c.do(t, "dial tcp %s:22 %s", evilAddress, secret) != "no connection" || time.Since(start) > time.Second/4 {
+		t.Errorf("a refused connection took %s", time.Since(start))
+	}
+}
+
 func TestInterface(t *testing.T) {
 	w := newWorld(t)
 	if w == nil {
