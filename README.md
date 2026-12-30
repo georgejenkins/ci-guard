@@ -102,7 +102,7 @@ A filter in front of Docker refuses what would give a container more access to t
 
 | | |
 | --- | --- |
-| Mounts | Only from the job's folders under the home folder, its own folders in `/tmp`, tool folders such as `/opt/hostedtoolcache`, and Docker's socket. Read-only also from `/usr` and `/opt`. |
+| Mounts | Only from the job's folders under the home folder, its own folders in `/tmp`, tool folders such as `/opt/hostedtoolcache`, and Docker's socket. Read-only also from `/usr`, and single files that everyone can read. |
 | Options | No `--privileged`, `--cap-add`, `--device`, `--gpus`, `--security-opt`, `--cgroup-parent` or `--runtime`, and no `host` value for `--network`, `--pid`, `--ipc`, `--uts` or `--userns`. |
 | Networks and volumes | Only bridge networks with private addresses, and volumes without driver options. |
 | Everything else | No plugins, swarm or builds by Docker itself. `docker build` uses BuildKit. |

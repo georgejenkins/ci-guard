@@ -126,6 +126,12 @@ const parts = {
       ${run('wget -T 10 -O- http://web/', '--network n')} && curl -sS -m 10 http://127.0.0.1:8088/`,
       60,
     ),
+    'docker compose': prints(
+      /hello/,
+      `mkdir -p compose && cd compose && printf '%s\\n' 'services:' '  web: {image: "${alpine}", command: nc -lk -p 80 -e echo hello}' '  client: {image: "${alpine}", command: nc -w 5 web 80, depends_on: [web]}' > compose.yml &&
+      docker compose run --rm client; docker compose down`,
+      60,
+    ),
     'docker exec': prints(/^0$/m, 'docker exec web id -u'),
     'an image that was built here': prints(/^made$/m, `${build(`FROM ${alpine}\\nRUN echo made > /made\\n`, '-t made')} && docker run --rm made cat /made`, 180),
   },

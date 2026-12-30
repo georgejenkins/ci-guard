@@ -1,0 +1,10 @@
+# A workflow that runs containers, such as a database for its tests.
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/integration.yml@refs/heads/main
+mode: enforce
+# Pulling an image needs its registry, and the hosts that serve its layers.
+dns: [registry.npmjs.org, ghcr.io, pkg-containers.githubusercontent.com]
+tetragon: [proxy-only-egress, protect-secrets]
+privileges: { sudo: false, docker: restricted }

@@ -150,10 +150,10 @@ func (a *agent) limitDocker(ctx, startCtx context.Context, p *policy.Effective, 
 	if err != nil {
 		return nil, err
 	}
-	direct := newDocker(daemonSocket, nil)
-	before, err := direct.running(startCtx, installer)
+	var errs []error
+	before, err := newDocker(daemonSocket, nil).running(startCtx, installer)
 	if err != nil {
-		return nil, fmt.Errorf("listing the running containers: %w", err)
+		errs = append(errs, fmt.Errorf("listing the running containers: %w", err))
 	}
 	f := &docker.Filter{
 		Socket: daemonSocket, Containers: p.Docker == policy.DockerRestricted, Everything: p.Docker == policy.DockerFull,
@@ -161,7 +161,7 @@ func (a *agent) limitDocker(ctx, startCtx context.Context, p *policy.Effective, 
 		Pin: (&docker.Pins{
 			Dir: filepath.Join(privateDir, "mounts"), UID: user.UID, GID: user.GID,
 			Folders: append([]string{user.Home}, lockdown.ToolFolders()...), Temp: "/tmp",
-			Readable: []string{"/usr", "/opt", "/etc/ssl/certs"},
+			Readable: []string{"/usr", "/etc/ssl/certs"},
 			Sockets:  []string{dockerSocket, Socket},
 		}).Pin,
 		Blocked: func(method, path string, reason error) {
@@ -169,7 +169,6 @@ func (a *agent) limitDocker(ctx, startCtx context.Context, p *policy.Effective, 
 		},
 	}
 	f.Prepare()
-	var errs []error
 	for _, c := range before {
 		var reason error
 		switch p.Docker {
@@ -184,11 +183,7 @@ func (a *agent) limitDocker(ctx, startCtx context.Context, p *policy.Effective, 
 			continue
 		}
 		errs = append(errs, fmt.Errorf("this job started the container %s, which its policy doesn't allow: %w", c.name, reason))
-		time.AfterFunc(stopDelay, func() {
-			if err := direct.kill(ctx, c.id); err != nil {
-				fmt.Fprintf(a.log, "docker: stopping %s: %v\n", c.name, err)
-			}
-		})
+		a.stopLater(ctx, c)
 	}
 	if err := trustRegistries(startCtx, p, len(before) == 0 && containerOf(installer) == ""); err != nil {
 		errs = append(errs, err)
@@ -211,6 +206,15 @@ func (a *agent) limitDocker(ctx, startCtx context.Context, p *policy.Effective, 
 		}
 	}()
 	return stay, errors.Join(errs...)
+}
+
+// stopLater ends a container that could switch the rules off.
+func (a *agent) stopLater(ctx context.Context, c runningContainer) {
+	time.AfterFunc(stopDelay, func() {
+		if err := newDocker(daemonSocket, nil).kill(ctx, c.id); err != nil {
+			fmt.Fprintf(a.log, "docker: stopping %s: %v\n", c.name, err)
+		}
+	})
 }
 
 // trustRegistries makes Docker accept the gateway's certificates for the hosts
@@ -255,7 +259,8 @@ type share struct {
 // shareWith replaces Docker's own socket in containers that the runner started
 // with it, as it does for a job's container. It also gives them what the steps
 // inside need.
-func shareWith(list []runningContainer, builds bool) error {
+func (a *agent) shareWith(ctx context.Context, list []runningContainer, builds bool) error {
+	var errs []error
 	for _, c := range list {
 		if len(c.sockets) == 0 {
 			continue
@@ -268,10 +273,11 @@ func shareWith(list []runningContainer, builds bool) error {
 			shares = append(shares, share{source: dockerSocket, target: s, replace: true})
 		}
 		if err := mountInto(c.pid, shares); err != nil {
-			return fmt.Errorf("replacing Docker's socket in the container %s: %w", c.name, err)
+			errs = append(errs, fmt.Errorf("replacing Docker's socket in the container %s: %w", c.name, err))
+			a.stopLater(ctx, c)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // mountInto mounts files of the VM in the container that a process is in.

@@ -116,7 +116,7 @@ func (a *agent) lock(ctx, startCtx context.Context, c *gateway.Config, installer
 			}
 		}
 	}
-	errs = append(errs, shareWith(containers, builds))
+	errs = append(errs, a.shareWith(ctx, containers, builds))
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.health.Env = env
