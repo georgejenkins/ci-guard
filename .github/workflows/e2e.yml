@@ -36,6 +36,13 @@ jobs:
                   socket.create_connection(("example.org", 443))
               os._exit(0)
           PY
+      - name: Names
+        run: |
+          dig +short +tcp over-tcp.example.org
+          dig +short HTTPS example.org
+          dig +short "ghp_$(printf 'a%.0s' $(seq 36)).example.org"
+          getent hosts missing.invalid || true
+          for i in $(seq 200); do echo "n$i.example.org"; done | xargs -P 20 -n 1 getent hosts || true
       - name: UDP without connect
         run: |
           python3 - <<'PY'
@@ -48,6 +55,10 @@ jobs:
         run: sudo python3 -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_RAW, 1)"
       - name: Container
         run: docker run --rm public.ecr.aws/docker/library/alpine:3 wget -qO /dev/null http://example.net
+      - name: Container on its own network
+        run: |
+          docker network create e2e
+          docker run --rm --network e2e public.ecr.aws/docker/library/alpine:3 wget -qO /dev/null http://example.org
       - name: Image build
         run: |
           printf 'FROM public.ecr.aws/docker/library/alpine:3\nRUN wget -qO /dev/null http://example.com:80/\n' | docker build --no-cache -t e2e -
@@ -65,13 +76,56 @@ jobs:
       - name: Check the report
         run: node e2e/check.mjs
 
+  # Tests the policy server with GitHub's real identity tokens. The server runs
+  # in the job itself, so it can't be reached before the first step, and the
+  # action isn't used here.
+  identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Start the policy server
+        env:
+          REPOSITORY_ID: ${{ github.repository_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          mkdir policies
+          printf 'version: 1\nmatch:\n  repository_id: "%s"\n  workflow_ref: %s\nmode: monitor\ndns: [registry.npmjs.org]\n' \
+            "$REPOSITORY_ID" "$WORKFLOW_REF" | tee policies/e2e.yml
+          go build -o server ./cmd/ci-guard-server
+          ./server --audience https://policy.example.com --owner-id "$OWNER_ID" --data data --policy-dir policies \
+            --no-app --listen 127.0.0.1:8080 > server.log 2>&1 &
+          for i in $(seq 50); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 0.2; done
+      - name: Get a policy
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+        run: node e2e/bind.mjs
+      - name: Server log
+        if: always()
+        run: cat server.log
+
   # Monitoring problems must never fail a job in this version.
   agent-stopped:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: georgejenkins/musical-spork@claude/github-actions-egress-control-65keke
-      - run: sudo systemctl kill --signal=KILL ci-guard-agent
+      - name: Kill the agent, then look up names
+        run: |
+          names() { for i in $(seq 500); do echo "$1$i.example.org"; done; }
+          names before | xargs -P 20 -n 1 dig +short +tries=1 > /dev/null
+          sudo systemctl kill --signal=KILL ci-guard-agent
+          sleep 2
+          # The names don't exist, but every query must get an answer.
+          names after | xargs -P 20 -n 1 dig +noall +comments +tries=1 | grep -c "status: N" | tee /tmp/answered
+          test "$(cat /tmp/answered)" = 500
   container-job:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -80,6 +134,7 @@ jobs:
       - uses: georgejenkins/musical-spork@claude/github-actions-egress-control-65keke
       - uses: actions/checkout@v4
       - name: Connect from the job container
-        run: node -e "fetch('https://example.com').then(r => console.log(r.status))"
+        run: |
+          node -e "fetch('https://example.com').then(r => console.log(r.status))"
       - name: Check the report
         run: node e2e/check-container.mjs

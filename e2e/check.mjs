@@ -27,10 +27,12 @@ const summary = await get('/summary')
 const report = JSON.parse(raw)
 const stepsOf = x => x.steps.map(i => report.steps[i].name).join(' or ')
 const short = x =>
-  `${stepsOf(x)} | ${x.source}/${x.method} | ${x.image ?? ''} | ${x.program} ${x.args ?? ''} | ${x.name ?? `${x.protocol} ${x.address}:${x.port}`} x${x.count}`
+  `${stepsOf(x)} | ${x.source}/${x.method} | ${x.image ?? ''} | ${x.program} ${x.args ?? ''} | ` +
+  `${x.name ?? `${x.protocol} ${x.address}:${x.port} ${x.hosts}`} ${x.types ? `${x.types} ${x.result}` : ''} x${x.count}`
 
 console.log(report.steps.map(s => `${s.index} ${s.start} ${s.name}`).join('\n'))
 console.log(report.connections.map(short).join('\n'))
+console.log(report.lookups.filter(l => !/^n\d+\./.test(l.name)).map(short).join('\n'))
 console.log(report.alerts.map(short).join('\n'))
 
 const connection = (name, want) => {
@@ -42,21 +44,44 @@ const connection = (name, want) => {
       c.program.includes(want.program) &&
       c.port === want.port &&
       c.protocol === (want.protocol ?? 'tcp') &&
+      (want.host === undefined || c.hosts.includes(want.host)) &&
       (want.address === undefined || c.address === want.address) &&
       (want.image === undefined || (c.image ?? '').includes(want.image)),
   )
   check(name, ok, `want ${JSON.stringify(want)}\nin that step:\n${inStep.map(short).join('\n')}`)
 }
-connection('direct connection', { step: 'Direct connection', source: 'step', method: 'process', program: '/curl', port: 443 })
+connection('direct connection', { step: 'Direct connection', source: 'step', method: 'process', program: '/curl', port: 443, host: 'example.com' })
 const left = { step: 'Leave processes running', source: 'step', method: 'process' }
-connection('process left running, started by nohup', { ...left, program: '/curl', port: 443 })
+connection('process left running, started by nohup', { ...left, program: '/curl', port: 443, host: 'example.org' })
 connection('process left running, started by a subshell', { ...left, program: '/curl', port: 80 })
-connection('process left running, daemon', { ...left, program: '/python3', port: 443 })
+connection('process left running, daemon', { ...left, program: '/python3', port: 443, host: 'example.org' })
 connection('unconnected UDP', { step: 'UDP without connect', source: 'step', method: 'process', program: '', port: 9999, protocol: 'udp', address: '192.0.2.7' })
-connection('container', { step: 'Container', source: 'container', method: 'client', program: '', port: 80, image: 'alpine' })
+connection('container', { step: 'Container', source: 'container', method: 'client', program: '', port: 80, image: 'alpine', host: 'example.net' })
+const ownNetwork = { step: 'Container on its own network', source: 'container', method: 'client', program: '', image: 'alpine' }
+connection('container on its own network', { ...ownNetwork, port: 80, host: 'example.org' })
 connection('image pull', { step: 'Container', source: 'docker', method: 'client', program: '', port: 443 })
-connection('image build', { step: 'Image build', source: 'docker', method: 'client', program: '', port: 80 })
-connection('docker exec', { step: 'Exec in a service container', source: 'container', method: 'client', program: '', port: 80, image: 'nginx' })
+connection('image build', { step: 'Image build', source: 'docker', method: 'client', program: '', port: 80, host: 'example.com' })
+connection('docker exec', { step: 'Exec in a service container', source: 'container', method: 'client', program: '', port: 80, image: 'nginx', host: 'example.com' })
+
+const lookup = (name, want) => {
+  const inStep = report.lookups.filter(l => stepsOf(l) === want.step)
+  const ok = inStep.some(
+    l =>
+      l.name === want.name &&
+      l.source === (want.source ?? 'step') &&
+      l.program.includes(want.program) &&
+      (want.type === undefined || l.types.includes(want.type)) &&
+      (want.found === undefined || l.found === want.found),
+  )
+  check(name, ok, `want ${JSON.stringify(want)}\nin that step:\n${inStep.map(short).join('\n')}`)
+}
+lookup('lookup over TCP', { step: 'Names', name: 'over-tcp.example.org', program: '/dig', type: 'A' })
+lookup('lookup of an HTTPS record gets none', { step: 'Names', name: 'example.org', program: '/dig', type: 'HTTPS', found: false })
+lookup('lookup of a name that does not exist', { step: 'Names', name: 'missing.invalid', program: '/getent', found: false })
+lookup('token in a name is hidden', { step: 'Names', name: '***.example.org', program: '/dig' })
+lookup('lookup from a container on its own network', { ...ownNetwork, name: 'example.org' })
+const many = report.lookups.filter(l => stepsOf(l) === 'Names' && /^n\d+\.example\.org$/.test(l.name))
+check('200 lookups at the same time', many.length === 200, `${many.length} were matched to the step`)
 
 const alerts = report.alerts.map(short).join('\n')
 const alert = (name, step) => check(name, report.alerts.some(a => a.name === name && stepsOf(a) === step), alerts)
@@ -76,9 +101,12 @@ for (const [place, { secret, port }] of planted) {
     check(`secret in ${place} is not in the ${where}`, !data.includes(secret), secret)
   }
 }
+for (const [where, data] of Object.entries({ report: raw, summary, journal, files })) {
+  check(`token in a name is not in the ${where}`, !data.toLowerCase().includes('ghp_aaaa'))
+}
 
 check('nothing known to be missing', report.gaps.length === 0, report.gaps.join('\n'))
-check('all steps are listed', report.steps.length >= 14, JSON.stringify(report.steps))
+check('all steps are listed', report.steps.length >= 16, JSON.stringify(report.steps))
 if (failed) {
   console.log(journal.split('\n').slice(-60).join('\n'))
   process.exit(1)
