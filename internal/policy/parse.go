@@ -1,0 +1,451 @@
+package policy
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// MaxFileSize is the largest policy file accepted.
+const MaxFileSize = 256 << 10
+
+// Problem is an error or warning at a place in a policy file.
+type Problem struct {
+	Line    int
+	Column  int
+	Warning bool
+	Message string
+}
+
+func (p Problem) String() string {
+	level := "error"
+	if p.Warning {
+		level = "warning"
+	}
+	if p.Line == 0 {
+		return level + ": " + p.Message
+	}
+	return fmt.Sprintf("%d:%d: %s: %s", p.Line, p.Column, level, p.Message)
+}
+
+// HasErrors reports whether any problem makes the file invalid.
+func HasErrors(problems []Problem) bool {
+	return slices.ContainsFunc(problems, func(p Problem) bool { return !p.Warning })
+}
+
+// Parse reads and validates a policy file. It reports every problem it finds,
+// in file order. The policy is nil if any of them is an error.
+func Parse(data []byte, kind Kind) (*Policy, []Problem) {
+	p := &parser{kind: kind}
+	pol := p.document(data)
+	slices.SortStableFunc(p.problems, func(a, b Problem) int {
+		if a.Line != b.Line {
+			return a.Line - b.Line
+		}
+		return a.Column - b.Column
+	})
+	if HasErrors(p.problems) {
+		return nil, p.problems
+	}
+	return pol, p.problems
+}
+
+type parser struct {
+	kind     Kind
+	problems []Problem
+}
+
+func (p *parser) errorf(n *yaml.Node, format string, args ...any) {
+	p.add(n, false, format, args...)
+}
+
+func (p *parser) warnf(n *yaml.Node, format string, args ...any) {
+	p.add(n, true, format, args...)
+}
+
+func (p *parser) add(n *yaml.Node, warning bool, format string, args ...any) {
+	pr := Problem{Warning: warning, Message: fmt.Sprintf(format, args...)}
+	if n != nil {
+		pr.Line, pr.Column = n.Line, n.Column
+	}
+	p.problems = append(p.problems, pr)
+}
+
+func (p *parser) document(data []byte) *Policy {
+	if len(data) > MaxFileSize {
+		p.errorf(nil, "file is larger than %d KiB", MaxFileSize>>10)
+		return nil
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
+		if errors.Is(err, io.EOF) {
+			p.errorf(nil, "file is empty; it needs at least version: 1")
+		} else {
+			p.errorf(nil, "%s", strings.TrimPrefix(err.Error(), "yaml: "))
+		}
+		return nil
+	}
+	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		p.errorf(nil, "file must contain a single YAML document")
+		return nil
+	}
+	if len(doc.Content) != 1 {
+		p.errorf(nil, "file is empty; it needs at least version: 1")
+		return nil
+	}
+	return p.policy(doc.Content[0])
+}
+
+func (p *parser) policy(root *yaml.Node) *Policy {
+	pol := &Policy{}
+	fields, ok := p.mapping(root, "the policy", "version", "match", "mode", "dns", "https",
+		"tetragon", "privileges", "build_proxy", "kill_on", "tls_visibility")
+	if !ok {
+		return pol
+	}
+
+	if n := fields["version"]; n == nil {
+		p.errorf(root, "version is missing; add version: 1")
+	} else if n.Kind != yaml.ScalarNode || n.Tag != "!!int" || n.Value != "1" {
+		p.errorf(n, "version must be 1")
+	} else {
+		pol.Version = 1
+	}
+
+	switch n := fields["match"]; {
+	case n == nil && p.kind == Central:
+		p.errorf(root, "match is missing; a central policy must say which jobs it covers")
+	case n != nil && p.kind == Local:
+		p.errorf(n, "match is only allowed in a central policy")
+	case n != nil:
+		pol.Match = p.match(n)
+	}
+
+	if n := fields["mode"]; n != nil {
+		if s, ok := p.enum(n, "mode", string(ModeMonitor), string(ModeEnforce)); ok {
+			m := Mode(s)
+			pol.Mode = &m
+		}
+	}
+
+	var httpsHosts []string
+	if n := fields["https"]; n != nil {
+		pol.HTTPS = p.https(n)
+		if pol.HTTPS != nil {
+			for _, r := range *pol.HTTPS {
+				httpsHosts = append(httpsHosts, r.Host)
+			}
+		}
+	}
+	if n := fields["dns"]; n != nil {
+		pol.DNS = p.dns(n, httpsHosts)
+	}
+	if n := fields["tetragon"]; n != nil {
+		pol.Tetragon = p.enumList(n, "tetragon", TetragonPolicies)
+	}
+	if n := fields["privileges"]; n != nil {
+		pol.Privileges = p.privileges(n)
+	}
+	if n := fields["build_proxy"]; n != nil {
+		pol.BuildProxy = p.boolean(n, "build_proxy")
+		if p.kind == Local && pol.BuildProxy != nil && *pol.BuildProxy {
+			p.errorf(n, "build_proxy can only be turned on in a central policy")
+		}
+	}
+	if n := fields["kill_on"]; n != nil {
+		pol.KillOn = p.enumList(n, "kill_on", Alerts)
+	}
+	if n := fields["tls_visibility"]; n != nil {
+		pol.TLSVisibility = p.boolean(n, "tls_visibility")
+		if p.kind == Local {
+			p.errorf(n, "tls_visibility is only allowed in a central policy")
+		}
+	}
+	return pol
+}
+
+var eventName = regexp.MustCompile(`^[a-z][a-z_]*$`)
+
+func (p *parser) match(n *yaml.Node) *Match {
+	fields, ok := p.mapping(n, "match", "repository_id", "workflow_ref", "job_workflow_ref", "event_name")
+	if !ok {
+		return nil
+	}
+	m := &Match{}
+	if len(fields) == 0 {
+		p.errorf(n, "match is empty and would cover every job")
+	}
+	if f := fields["repository_id"]; f != nil {
+		// GitHub sends this claim as a string, and an unquoted number could be
+		// read as something else, such as 0123 or 1_000.
+		if s, ok := p.str(f, "repository_id"); ok {
+			if !allDigits(s) {
+				p.errorf(f, "repository_id must be the repository's numeric ID, not its name")
+			}
+			m.RepositoryID = s
+		}
+	}
+	for name, dst := range map[string]*string{"workflow_ref": &m.WorkflowRef, "job_workflow_ref": &m.JobWorkflowRef} {
+		if f := fields[name]; f != nil {
+			if s, ok := p.str(f, name); ok {
+				if err := checkWorkflowRef(s); err != nil {
+					p.errorf(f, "%s %v", name, err)
+				}
+				*dst = s
+			}
+		}
+	}
+	if f := fields["event_name"]; f != nil {
+		names, items, ok := p.strList(f, "event_name")
+		if ok && len(names) == 0 {
+			p.errorf(f, "event_name is empty, so the policy would never match")
+		}
+		for i, s := range names {
+			if !eventName.MatchString(s) {
+				p.errorf(items[i], "%q isn't a GitHub event name", s)
+			}
+		}
+		m.EventName = names
+	}
+	if fields["repository_id"] == nil && len(fields) > 0 {
+		p.warnf(n, "add repository_id: a repository's name can be reused after it is renamed or deleted, but its ID can't")
+	}
+	return m
+}
+
+// sharedDomains are places where anyone can create a hostname, so a wildcard
+// allows sending data to an attacker.
+var sharedDomains = []string{
+	"amazonaws.com", "azureedge.net", "azurewebsites.net", "cloudapp.azure.com", "cloudflarestorage.com",
+	"cloudfront.net", "core.windows.net", "fastly.net", "firebaseio.com", "github.io", "githubusercontent.com",
+	"googleapis.com", "herokuapp.com", "netlify.app", "ngrok.io", "ngrok-free.app", "pages.dev", "r2.dev",
+	"run.app", "s3.amazonaws.com", "trycloudflare.com", "vercel.app", "web.app", "workers.dev",
+}
+
+func (p *parser) host(n *yaml.Node, s string) bool {
+	if err := checkHost(s); err != nil {
+		p.errorf(n, "%s: %v", s, err)
+		return false
+	}
+	if base, ok := strings.CutPrefix(s, "*."); ok {
+		for _, d := range sharedDomains {
+			if base == d || strings.HasSuffix(base, "."+d) || strings.HasSuffix(d, "."+base) {
+				p.warnf(n, "%s: anyone can create names under %s, so a build could send data to an attacker", s, d)
+				break
+			}
+		}
+	}
+	return true
+}
+
+func (p *parser) dns(n *yaml.Node, httpsHosts []string) *[]string {
+	hosts, items, ok := p.strList(n, "dns")
+	if !ok {
+		return nil
+	}
+	for i, h := range hosts {
+		if !p.host(items[i], h) {
+			continue
+		}
+		if slices.Index(hosts, h) < i {
+			p.warnf(items[i], "%s is listed twice", h)
+		}
+		for _, hh := range httpsHosts {
+			if hostCovers(hh, h) {
+				p.warnf(items[i], "%s is already covered by %s under https, and those limits apply", h, hh)
+				break
+			}
+		}
+	}
+	return &hosts
+}
+
+var methods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"}
+
+func (p *parser) https(n *yaml.Node) *[]HTTPSRule {
+	if n.Kind != yaml.SequenceNode {
+		p.errorf(n, "https must be a list")
+		return nil
+	}
+	rules := []HTTPSRule{}
+	for _, item := range n.Content {
+		item = p.resolve(item)
+		fields, ok := p.mapping(item, "an https entry", "host", "methods", "paths")
+		if !ok {
+			continue
+		}
+		var r HTTPSRule
+		if f := fields["host"]; f == nil {
+			p.errorf(item, "host is missing")
+		} else if s, ok := p.str(f, "host"); ok && p.host(f, s) {
+			if slices.ContainsFunc(rules, func(o HTTPSRule) bool { return o.Host == s }) {
+				p.errorf(f, "%s is listed twice under https; combine the entries", s)
+			}
+			r.Host = s
+		}
+		if f := fields["methods"]; f != nil {
+			list, items, ok := p.strList(f, "methods")
+			for i, m := range list {
+				if !slices.Contains(methods, m) {
+					if slices.Contains(methods, strings.ToUpper(m)) {
+						p.errorf(items[i], "methods must be upper case: %s", strings.ToUpper(m))
+					} else {
+						p.errorf(items[i], "%q isn't a supported HTTP method", m)
+					}
+				}
+			}
+			if ok {
+				r.Methods = &list
+			}
+		}
+		if f := fields["paths"]; f != nil {
+			list, items, ok := p.strList(f, "paths")
+			for i, s := range list {
+				if err := checkPath(s); err != nil {
+					p.errorf(items[i], "%s: %v", s, err)
+				}
+			}
+			if ok {
+				r.Paths = &list
+			}
+		}
+		if r.Host != "" && allowsGraphQL(r) {
+			p.warnf(item, "this allows POST /graphql, which can reach every repository the token can; path rules can't limit it")
+		}
+		rules = append(rules, r)
+	}
+	return &rules
+}
+
+func allowsGraphQL(r HTTPSRule) bool {
+	return HostMatches(r.Host, "api.github.com") &&
+		(r.Methods == nil || slices.Contains(*r.Methods, "POST")) &&
+		(r.Paths == nil || slices.ContainsFunc(*r.Paths, func(s string) bool { return PathMatches(s, "/graphql") }))
+}
+
+func (p *parser) privileges(n *yaml.Node) *Privileges {
+	fields, ok := p.mapping(n, "privileges", "sudo", "docker")
+	if !ok {
+		return nil
+	}
+	pr := &Privileges{}
+	if f := fields["sudo"]; f != nil {
+		pr.Sudo = p.boolean(f, "sudo")
+	}
+	if f := fields["docker"]; f != nil {
+		if s, ok := p.enum(f, "docker", string(DockerNone), string(DockerBuild), string(DockerRestricted), string(DockerFull)); ok {
+			d := DockerAccess(s)
+			pr.Docker = &d
+		}
+	}
+	if (pr.Sudo != nil && *pr.Sudo) || (pr.Docker != nil && *pr.Docker == DockerFull) {
+		p.warnf(n, "steps can become root, so on a default hosted runner they could remove the network rules")
+	}
+	return pr
+}
+
+// mapping checks that n is a mapping with only the allowed keys, each at most
+// once, and returns the values by key.
+func (p *parser) mapping(n *yaml.Node, what string, allowed ...string) (map[string]*yaml.Node, bool) {
+	n = p.resolve(n)
+	if n.Kind != yaml.MappingNode {
+		p.errorf(n, "%s must be a set of fields", what)
+		return nil, false
+	}
+	fields := make(map[string]*yaml.Node)
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, value := n.Content[i], p.resolve(n.Content[i+1])
+		switch {
+		case !slices.Contains(allowed, key.Value):
+			p.errorf(key, "unknown field %q; allowed here: %s", key.Value, strings.Join(allowed, ", "))
+		case fields[key.Value] != nil:
+			p.errorf(key, "%s is set twice", key.Value)
+		case value.Kind == yaml.ScalarNode && value.Tag == "!!null":
+			// "dns:" with nothing after it could mean "no change" or "allow
+			// nothing", so make the author choose.
+			p.errorf(key, "%s has no value; remove the line, or use [] for an empty list", key.Value)
+			fields[key.Value] = nil
+		default:
+			fields[key.Value] = value
+		}
+	}
+	for k, v := range fields {
+		if v == nil {
+			delete(fields, k)
+		}
+	}
+	return fields, true
+}
+
+// resolve rejects YAML aliases, which make it hard to see what a policy allows.
+func (p *parser) resolve(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode {
+		p.errorf(n, "YAML aliases aren't allowed; write the value out")
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Line: n.Line, Column: n.Column}
+	}
+	return n
+}
+
+func (p *parser) str(n *yaml.Node, what string) (string, bool) {
+	if n.Kind != yaml.ScalarNode || n.Tag != "!!str" {
+		p.errorf(n, "%s must be text; put it in quotes", what)
+		return "", false
+	}
+	return n.Value, true
+}
+
+func (p *parser) boolean(n *yaml.Node, what string) *bool {
+	if n.Kind != yaml.ScalarNode || n.Tag != "!!bool" {
+		p.errorf(n, "%s must be true or false", what)
+		return nil
+	}
+	b := strings.EqualFold(n.Value, "true")
+	return &b
+}
+
+func (p *parser) enum(n *yaml.Node, what string, allowed ...string) (string, bool) {
+	if n.Kind != yaml.ScalarNode || !slices.Contains(allowed, n.Value) {
+		p.errorf(n, "%s must be one of: %s", what, strings.Join(allowed, ", "))
+		return "", false
+	}
+	return n.Value, true
+}
+
+// strList returns a list's values and their nodes. Items that aren't text are
+// reported and left out of both.
+func (p *parser) strList(n *yaml.Node, what string) ([]string, []*yaml.Node, bool) {
+	if n.Kind != yaml.SequenceNode {
+		p.errorf(n, "%s must be a list, such as [a, b]", what)
+		return nil, nil, false
+	}
+	values, items := []string{}, []*yaml.Node{}
+	for _, item := range n.Content {
+		if s, ok := p.str(p.resolve(item), "each "+what+" entry"); ok {
+			values = append(values, s)
+			items = append(items, item)
+		}
+	}
+	return values, items, true
+}
+
+func (p *parser) enumList(n *yaml.Node, what string, allowed []string) *[]string {
+	list, items, ok := p.strList(n, what)
+	if !ok {
+		return nil
+	}
+	for i, s := range list {
+		if !slices.Contains(allowed, s) {
+			p.errorf(items[i], "unknown %s entry %q; allowed: %s", what, s, strings.Join(allowed, ", "))
+		} else if slices.Index(list, s) < i {
+			p.warnf(items[i], "%s is listed twice", s)
+		}
+	}
+	return &list
+}

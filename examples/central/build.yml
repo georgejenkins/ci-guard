@@ -1,0 +1,14 @@
+# A central policy for one workflow on the main branch.
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
+  event_name: [push]
+mode: monitor
+dns: [registry.npmjs.org]
+https:
+  - host: api.github.com
+    methods: [GET]
+    paths: ["/repos/example-org/*"]
+tetragon: [proxy-only-egress, protect-secrets]
+privileges: { sudo: false, docker: build }

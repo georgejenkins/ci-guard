@@ -1,0 +1,11 @@
+# Pull requests need their own policy, because their workflow_ref ends in
+# refs/pull/<number>/merge. They can edit the workflow file, so give them less.
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/build.yml@refs/pull/*
+  event_name: [pull_request]
+mode: enforce
+dns: [registry.npmjs.org]
+tetragon: [proxy-only-egress, protect-secrets]
+privileges: { sudo: false, docker: none }

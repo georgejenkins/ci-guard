@@ -1,0 +1,9 @@
+# A repository's own policy, stored at .github/ci-policy.yml. It can only
+# tighten the central policy. Fields left out change nothing.
+version: 1
+mode: enforce
+dns: [registry.npmjs.org]
+https:
+  - host: api.github.com
+    methods: [GET]
+    paths: ["/repos/example-org/api/*"]
