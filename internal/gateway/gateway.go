@@ -78,8 +78,9 @@ const (
 	// and AliveInterval how often.
 	Alive         = "alive"
 	AliveInterval = checkInterval
-	// maxQuiet is how many checks in a row may find no such line.
-	maxQuiet = 4
+	// maxQuiet is how many checks in a row have to find no such line. The
+	// network then closes 30 to 40 seconds after the last one.
+	maxQuiet = 3
 )
 
 // ErrQuiet means that nothing watches the job any more, so that its network has

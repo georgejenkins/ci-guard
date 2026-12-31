@@ -193,7 +193,8 @@ const parts = {
         await new Promise(resolve => setTimeout(resolve, 2000))
         if (open.every(o => o === undefined) && (await unreachable('https://example.org/')()) === undefined) {
           console.log(`The network closed after ${seconds} s.`)
-          return
+          // It takes up to 40, and the last requests may take a little longer.
+          return seconds > 45 ? 'it took too long' : undefined
         }
       }
       return 'a listed host is still open'
