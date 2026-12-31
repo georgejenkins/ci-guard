@@ -39,6 +39,13 @@ jobs:
   ci.yml/root-tests:
     tetragon: [protect-secrets, hidden-programs, protect-actions, source-integrity]
     privileges: { user_namespaces: true }
+    expected_alerts:
+      - alert: raw-socket
+        program: gateway.test
+        reason: The tests send packets that the firewall must refuse.
+      - alert: raw-socket
+        program: resolver.test
+        reason: The same goes for these.
   # It builds this site and checks an example, both with containers.
   ci.yml/docs:
     dns:
