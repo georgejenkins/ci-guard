@@ -46,6 +46,7 @@ jobs:
       - run: go test -race -exec 'podman unshare' ./internal/agent ./internal/docker ./internal/gateway ./internal/lockdown ./internal/resolver
   action:
     runs-on: ubuntu-24.04
+    strategy: { fail-fast: false, matrix: { copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] } }
     timeout-minutes: 10
     steps:
       - uses: georgejenkins/ci-guard@35f1a141ea17175058c81c15c43c8c82338feb51 # v0.4.0
@@ -73,6 +74,8 @@ jobs:
           diff -r dist "$RUNNER_TEMP/release/dist"
       - if: always()
         run: |
+          systemctl list-timers --all --no-pager | cut -c1-200 | sed 's/^/TRIAL timer /'
+          sleep 60
           curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > /tmp/report.json
           jq -c '(.connections, .lookups, .requests)[] | select(.blocked)' /tmp/report.json | sed 's/^/TRIAL /'
           jq -c '.steps[].name' /tmp/report.json | sed 's/^/TRIAL step /'
