@@ -6,7 +6,7 @@ nav_order: 5
 
 # Build images and run containers
 
-In enforce mode, access to Docker depends on `privileges: docker` in the central policy. The default allows image builds and nothing else that starts a container.
+In enforce mode, access to Docker depends on `privileges: docker` in the policy. The default allows image builds and nothing else that starts a container.
 
 | Value | What works |
 | --- | --- |
@@ -36,11 +36,11 @@ In enforce mode, access to Docker depends on `privileges: docker` in the central
 `RUN` steps in a Dockerfile reach the same hosts as the job, but they don't trust ci-guard's certificate. Requests to hosts that are limited by method or path fail there, and `github.com` is one of those by default:
 
 - Use `ADD https://github.com/...` instead of `RUN git clone` or `RUN curl`.
-- Or set `build_proxy: true` in the central policy. The job log then shows the URLs that `RUN` steps request, with their query strings.
+- Or set `build_proxy: true` in the policy. The job log then shows the URLs that `RUN` steps request, with their query strings.
 
 ## Run containers
 
-Set this in the central policy. A repository can't allow it for itself:
+Set this in the policy. With a policy server, it has to be in the central one, because a repository can't allow it for itself:
 
 ```yaml
 privileges: { docker: restricted }

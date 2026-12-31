@@ -94,7 +94,7 @@ Chrome then needs `--no-sandbox`. [Parts of the kernel](../reference/policy-file
 
 ## Take away `sudo`
 
-In enforce mode, `sudo` doesn't work unless a central policy allows it. Nothing has to be set:
+In enforce mode, `sudo` doesn't work unless the policy allows it. Nothing has to be set:
 
 ```yaml
 - name: Install a package
@@ -105,7 +105,7 @@ In enforce mode, `sudo` doesn't work unless a central policy allows it. Nothing 
 ci-guard: this job's policy doesn't allow sudo.
 ```
 
-If a job can't do without it, its central policy can have `privileges: { sudo: true }`.
+If a job can't do without it, its policy can have `privileges: { sudo: true }`.
 
 {: .warning }
 > A step with `sudo` can switch the rules off. They then only stop programs that don't try to get around them.

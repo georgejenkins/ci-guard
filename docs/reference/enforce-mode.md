@@ -26,7 +26,7 @@ For a host under `dns`, the proxy sees only the name in the TLS handshake. If th
 
 | | |
 | --- | --- |
-| `sudo` | Doesn't work, unless a central policy sets `privileges: { sudo: true }` |
+| `sudo` | Doesn't work, unless the policy sets `privileges: { sudo: true }` |
 | Writing to `/usr` and `/opt` | Refused, except for tool folders such as `/opt/hostedtoolcache` |
 | `npm install -g` | Works, and installs into the home folder |
 | `docker build` | Works, with BuildKit as a normal user |

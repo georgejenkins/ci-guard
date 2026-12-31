@@ -31,7 +31,7 @@ For images from Docker Hub, and `RUN` steps that need `github.com`, see [image.y
 
 ## Run containers
 
-Service containers, `docker run` and `docker compose` need `restricted` in the central policy. A container can then reach the same hosts as a step.
+Service containers, `docker run` and `docker compose` need `restricted` in the policy. A container can then reach the same hosts as a step.
 
 ```yaml
 version: 1
