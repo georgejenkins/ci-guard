@@ -8,8 +8,9 @@ const EventsPath = "/v1/events"
 const (
 	// MaxEvents is the largest request that the server accepts, in bytes.
 	MaxEvents = 1 << 20
-	// MaxDestinations is how many destinations one request may have.
-	MaxDestinations = 1000
+	// MaxNames is how many destinations one request may have, and how many
+	// programs.
+	MaxNames = 1000
 )
 
 // EventsReport has what an agent saw since its last one. It is signed like a
@@ -23,6 +24,8 @@ type EventsReport struct {
 	Events []monitor.Event `json:"events"`
 	// Destinations are where the job's steps went, as in a baseline.
 	Destinations []string `json:"destinations,omitempty"`
+	// Programs are those that the job's steps started, as in a baseline.
+	Programs []string `json:"programs,omitempty"`
 	// Last means that the job's steps are done.
 	Last bool `json:"last,omitempty"`
 }

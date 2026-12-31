@@ -137,6 +137,8 @@ func Run(ctx context.Context, log io.Writer) error {
 func (a *agent) start(ctx context.Context, setup *Setup) error {
 	startCtx, stop := context.WithTimeout(ctx, startTimeout)
 	defer stop()
+	begin := time.Now()
+	after := func(part string) { fmt.Fprintf(a.log, "%s after %.1f s\n", part, time.Since(begin).Seconds()) }
 	var err error
 	if a.hasDocker, err = linkDocker(); err != nil {
 		err = fmt.Errorf("finding Docker: %w", err)
@@ -152,13 +154,16 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 		config = c
 		if a.isEnforced() && c != nil {
 			// This is needed after a failure too, because some steps always run.
+			after("the network is ready")
 			err = errors.Join(err, a.lock(ctx, startCtx, c, setup.Installer))
 		}
+		after("the network and the VM are ready")
 		network <- err
 	}()
 	if err == nil {
 		// Its policies must go on blocking if a step manages to stop it.
 		err = a.startMonitor(ctx, startCtx, setup.expectsPolicy())
+		after("monitoring began")
 	}
 	if err = errors.Join(err, <-network); err != nil {
 		return err
@@ -187,11 +192,15 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 		a.killOn = a.policy.KillOn
 	}
 	a.monitor.OnAlert(a.raised)
+	if a.isEnforced() && !a.policy.Sudo {
+		go a.watchRoot(ctx, setup.Installer)
+	}
 	if a.binder != nil {
-		a.uploads = newUploader(a.monitor, a.binder.events, a.newDestination)
+		a.uploads = newUploader(a.monitor, a.binder.events, a.isNew)
 		go a.upload(ctx)
 	}
 	go a.checkHealth(ctx)
+	after("the setup is done")
 	return nil
 }
 

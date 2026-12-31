@@ -92,7 +92,7 @@ Besides the job, a line has one of these:
 
 | Field | Content |
 | --- | --- |
-| `connection`, `lookup`, `request`, `alert`, `step` | An entry of [the report](job-summary.md#the-report-as-json) |
+| `connection`, `lookup`, `request`, `program`, `alert`, `step` | An entry of [the report](job-summary.md#the-report-as-json) |
 | `gap` | What the job's events may be missing |
 | `server_alert` | An [alert that the server raised](alerts.md#from-the-policy-server), with `detail` |
 

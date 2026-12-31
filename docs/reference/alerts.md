@@ -19,11 +19,13 @@ Alerts show in the job summary, whatever the mode is. With a policy server, they
 | `process-memory-access` | | A process attached to another process, as debuggers do. | Not blocked |
 | `credential-access` | | A process opened an SSH key, cloud credentials or the runner's own credentials. | Only the runner's own are blocked |
 | `raw-socket` | | A process opened a raw or packet socket. | Not blocked, but the firewall refuses what it sends |
+| `root-gained` | high | A step's process that is root started a program, although the policy doesn't allow `sudo`. It has found a way around the lock-down. Only in enforce mode. | Not blocked, but the network stays limited |
 | `action-changed` | | A step changed an action that the runner had downloaded, or one of the runner's programs. Later steps use both. | Blocked by `protect-actions` |
 | `source-changed` | | A file from the repository changed after its checkout. Only with [`source-integrity`](#changed-source-files). | Not blocked |
 | `new-destination` | | A step went somewhere that [earlier runs](../concepts/how-it-works.md#known-destinations) of its workflow didn't. Only with a policy server. | Only if the policy doesn't list the host |
+| `new-program` | | A step or a container started a program that [earlier runs](../concepts/how-it-works.md#known-programs) of its workflow didn't. Only with a policy server. | Not blocked |
 
-"(blocked)" after an alert means that the attempt failed. All of these names can be used under `kill_on`.
+"(blocked)" after an alert means that the attempt failed. The alert also shows which programs led to it, such as `npm › sh › curl`. All of these names can be used under `kill_on`.
 
 `credential-access` covers:
 

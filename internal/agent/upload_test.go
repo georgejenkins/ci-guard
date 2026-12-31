@@ -24,15 +24,17 @@ import (
 
 // fakeServer keeps what an uploader sends.
 type fakeServer struct {
-	down   bool // don't answer
-	lost   bool // keep the report, but don't answer
-	full   bool
-	fresh  []string
-	number int64
-	last   bool
-	events map[string]monitor.Event
-	dest   []string
-	posts  int
+	down          bool // don't answer
+	lost          bool // keep the report, but don't answer
+	full          bool
+	fresh         []string
+	freshPrograms []string
+	number        int64
+	last          bool
+	events        map[string]monitor.Event
+	dest          []string
+	progs         []string
+	posts         int
 }
 
 func (s *fakeServer) post(_ context.Context, r *api.EventsReport) (*api.EventsResponse, error) {
@@ -49,11 +51,12 @@ func (s *fakeServer) post(_ context.Context, r *api.EventsReport) (*api.EventsRe
 			s.events[e.ID] = e
 		}
 		s.dest = append(s.dest, r.Destinations...)
+		s.progs = append(s.progs, r.Programs...)
 	}
 	if s.lost {
 		return nil, errors.New("no answer")
 	}
-	return &api.EventsResponse{Full: s.full, Baseline: &monitor.Baseline{Runs: 5, Needed: 5, New: s.fresh}}, nil
+	return &api.EventsResponse{Full: s.full, Baseline: &monitor.Baseline{Runs: 5, Needed: 5, New: s.fresh, NewPrograms: s.freshPrograms}}, nil
 }
 
 // connections returns the counts of the connections that the server has.
@@ -78,7 +81,7 @@ func TestUpload(t *testing.T) {
 	}
 	var found []string
 	s := new(fakeServer)
-	u := newUploader(m, s.post, func(d string, last bool) { found = append(found, fmt.Sprint(d, " ", last)) })
+	u := newUploader(m, s.post, func(_, d string, last bool) { found = append(found, fmt.Sprint(d, " ", last)) })
 	send := func(last bool) error {
 		now := time.Now()
 		until := now.Add(-settle)
@@ -154,6 +157,19 @@ func TestUpload(t *testing.T) {
 		t.Errorf("alerts %+v", r.Alerts)
 	}
 
+	// Programs go to the server in the same way.
+	m.Exec(long, monitor.Chain{bash, worker}, "/usr/bin/curl", false)
+	m.Exec(long.Add(time.Second), monitor.Chain{bash, worker}, "/tmp/evil", false)
+	s.freshPrograms = []string{"/tmp/evil"}
+	send(true)
+	send(true)
+	if !slices.Equal(s.progs, []string{"/usr/bin/curl", "/tmp/evil"}) || len(found) != 3 || found[2] != "/tmp/evil true" {
+		t.Errorf("programs %q, found %q", s.progs, found)
+	}
+	if r := m.Report(time.Now()); len(r.Alerts) != 3 || r.Alerts[2].Name != policy.AlertNewProgram || r.Alerts[2].Detail != "/tmp/evil" {
+		t.Errorf("alerts %+v", r.Alerts)
+	}
+
 	// Alerts still go to a server that keeps nothing else of this job.
 	s.full = true
 	connect("203.0.113.5:8443", long)
@@ -194,7 +210,7 @@ func TestLargeUpload(t *testing.T) {
 			t.Error("the first request says that it is the last")
 		}
 		return s.post(ctx, r)
-	}, func(string, bool) {})
+	}, func(string, string, bool) {})
 	if err := u.send(t.Context(), m.Partial(time.Now()), time.Now(), true); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +226,7 @@ func TestFlush(t *testing.T) {
 		log.Line("["+time.Now().UTC().Add(-time.Minute).Format("2006-01-02 15:04:05Z")+" INFO StepsRunner] Processing step: DisplayName='Run x'", time.Now())
 		m := monitor.New(log, time.Now(), []int{100})
 		s := &fakeServer{}
-		a := &agent{log: io.Discard, monitor: m, uploads: newUploader(m, s.post, func(string, bool) {})}
+		a := &agent{log: io.Discard, monitor: m, uploads: newUploader(m, s.post, func(string, string, bool) {})}
 		a.stopped.Store(true)
 		connect := func(address string) {
 			c := monitor.Chain{{ExecID: "c", PID: 300, Binary: "/usr/bin/curl"}, {ExecID: "w", PID: 100}}
@@ -312,7 +328,7 @@ func TestStopJob(t *testing.T) {
 	pids, _ := exec.Command("pgrep", "-f", "^sleep 303").Output()
 	var orphan int
 	fmt.Sscan(string(pids), &orphan)
-	m.Exec(time.Now(), monitor.Chain{{ExecID: "o", PID: orphan, Start: time.Now()}, {ExecID: "w", PID: worker.Process.Pid}})
+	m.Exec(time.Now(), monitor.Chain{{ExecID: "o", PID: orphan, Start: time.Now()}, {ExecID: "w", PID: worker.Process.Pid}}, "/usr/bin/x", false)
 	a := &agent{log: io.Discard, monitor: m, runner: &runner{pids: []int{worker.Process.Pid}, worker: worker.Process.Pid, uid: uid}, guard: []int{os.Getpid()}, killOn: []string{policy.AlertRunnerMemory}}
 	m.OnAlert(a.raised)
 	chain := monitor.Chain{{ExecID: "x", PID: 7, Binary: "/usr/bin/evil"}, {ExecID: "w", PID: worker.Process.Pid}}

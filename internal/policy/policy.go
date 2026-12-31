@@ -102,9 +102,11 @@ var Alerts = []string{
 	AlertCredentials,
 	AlertRawSocket,
 	AlertTampering,
+	AlertRootGained,
 	AlertActionChanged,
 	AlertSourceChanged,
 	AlertNewDestination,
+	AlertNewProgram,
 }
 
 const (
@@ -115,6 +117,9 @@ const (
 	AlertCredentials   = "credential-access"
 	AlertRawSocket     = "raw-socket"
 	AlertTampering     = "tampering"
+	// AlertRootGained means that a step ran a program as root, although its
+	// policy doesn't allow that.
+	AlertRootGained = "root-gained"
 	// AlertActionChanged means that a step changed an action that the runner
 	// had downloaded, or one of the runner's programs. Later steps use both.
 	AlertActionChanged = "action-changed"
@@ -124,4 +129,6 @@ const (
 	// AlertNewDestination means that a job used a destination that earlier runs
 	// of its workflow didn't. The policy server finds these.
 	AlertNewDestination = "new-destination"
+	// AlertNewProgram is the same for a program that a job started.
+	AlertNewProgram = "new-program"
 )

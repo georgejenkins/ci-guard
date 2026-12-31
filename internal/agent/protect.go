@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/georgejenkins/ci-guard/internal/api"
@@ -86,6 +87,19 @@ func (a *agent) runnerFiles(workspace string) (*runnerFiles, error) {
 		fmt.Fprintf(a.log, "protecting %d of the runner's files and folders\n", len(f.inodes))
 	}
 	return f, err
+}
+
+// watchRoot looks for steps that become root, once the process that installed
+// the agent as root is gone.
+func (a *agent) watchRoot(ctx context.Context, installer int) {
+	for installer > 0 && !errors.Is(syscall.Kill(installer, 0), syscall.ESRCH) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	a.monitor.WatchRoot(time.Now())
 }
 
 // openAddresses returns where programs may connect without the gateway. The

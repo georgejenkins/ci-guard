@@ -177,7 +177,14 @@ jobs:
       - name: Set up
         id: start
         run: |
+          # A process that already is root when the setup begins.
+          if [ "$DOCKER" = restricted ]; then
+            sudo bash -c 'for i in $(seq 60); do sleep 1; done' > /dev/null 2>&1 &
+          fi
           e2e/start.sh '{"server": "https://localhost:8443"}'
+          sleep 3
+        env:
+          DOCKER: ${{ matrix.docker }}
       - name: Allowed
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: node e2e/enforce.mjs allowed local github
@@ -204,6 +211,8 @@ jobs:
           path: e2e/enforce.mjs
       - name: Report
         if: always()
+        env:
+          ROOT_LEFT: ${{ matrix.docker == 'restricted' && 'true' || '' }}
         run: |
           curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
           node e2e/enforce.mjs report
@@ -211,6 +220,10 @@ jobs:
 
   # A policy can allow sudo. Steps that become root can't stop ci-guard the
   # simple ways, and if they do it in another way, the network closes.
+      - name: Agent log
+        if: always()
+        run: journalctl --no-pager -o cat -u ci-guard-agent | grep -v '^level=info' | head -60
+
   enforce-root:
     needs: build
     strategy:

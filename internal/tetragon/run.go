@@ -31,6 +31,7 @@ type Tetragon struct {
 	conn   *grpc.ClientConn
 	client tetragon.FineGuidanceSensorsClient
 	exited chan struct{}
+	log    io.Writer
 
 	mu     sync.Mutex
 	loaded map[string]tetragon.TracingPolicyMode // by the policy's name
@@ -63,7 +64,7 @@ func Start(ctx context.Context, dir, runDir string, stay bool, log io.Writer) (*
 	cmd.Stdout, cmd.Stderr = log, log
 	// Tetragon must not outlive the agent, which would leave it unwatched.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
-	t := &Tetragon{cmd: cmd, exited: make(chan struct{}), loaded: make(map[string]tetragon.TracingPolicyMode)}
+	t := &Tetragon{cmd: cmd, log: log, exited: make(chan struct{}), loaded: make(map[string]tetragon.TracingPolicyMode)}
 	started := make(chan error)
 	go func() {
 		// The signal comes when the thread that started Tetragon ends, so keep
@@ -181,9 +182,11 @@ func (t *Tetragon) WatchFiles(ctx context.Context, files, folders []string) erro
 
 func (t *Tetragon) load(ctx context.Context, list []tracingPolicy) error {
 	for _, p := range list {
+		start := time.Now()
 		if _, err := t.client.AddTracingPolicy(ctx, &tetragon.AddTracingPolicyRequest{Yaml: p.yaml}); err != nil {
 			return fmt.Errorf("loading policy %s: %w", p.name, err)
 		}
+		fmt.Fprintf(t.log, "loaded policy %s in %.1f s\n", p.name, time.Since(start).Seconds())
 		t.mu.Lock()
 		t.loaded[p.name] = p.mode
 		t.mu.Unlock()

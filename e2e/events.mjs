@@ -26,7 +26,8 @@ async function until(seconds, f) {
 const curl = args => bash(`curl -sS -m 10 -o /dev/null -w '%{http_code}' ${args}`).output
 
 const parts = {
-  // Gives this workflow a baseline of five runs that used the given hosts.
+  // Gives this workflow a baseline of five runs that used the given hosts and
+  // started bash and curl.
   seed(...hosts) {
     const { REPOSITORY_ID: id, WORKFLOW_REF: workflow } = process.env
     const now = new Date().toISOString()
@@ -34,6 +35,8 @@ const parts = {
       repository_id: id,
       workflow_ref: workflow,
       runs: Object.fromEntries([1, 2, 3, 4, 5].map(n => [String(n), now])),
+      program_runs: Object.fromEntries([1, 2, 3, 4, 5].map(n => [String(n), now])),
+      programs: Object.fromEntries(['/usr/bin/bash', '/usr/bin/curl'].map(p => [p, { run: '1', last: now }])),
       destinations: Object.fromEntries(hosts.map(h => [h, { run: '1', last: now }])),
     }
     mkdirSync(`${data}/baselines`, { recursive: true, mode: 0o700 })
@@ -47,6 +50,9 @@ const parts = {
     check('one that they did not', curl(`'https://example.org/?q=plantedSecret3' -H 'X-Key: plantedSecret4' -u user:plantedSecret5`) === '200')
     check('a body', curl(`https://example.org/ -d plantedSecret6 --oauth2-bearer plantedSecret7`) === '403')
     check('one that is blocked', curl('https://example.net/').startsWith('000'))
+    // The same program with another random name in its path each time.
+    const { code, output } = bash('for i in 1 2 3; do d=$(mktemp -d); cp /usr/bin/hostname "$d/made"; "$d/made" -s; done && docker run --rm alpine:3 id -u')
+    check('new programs', code === 0, output)
   },
 
   // The policy server is down for a while. Running jobs don't notice.
@@ -69,11 +75,12 @@ const parts = {
       .split('\n')
       .filter(l => l)
       .map(l => JSON.parse(l))
+    const kinds = ['connection', 'request', 'lookup', 'program', 'alert', 'step']
     const of = kind => lines.filter(l => l[kind])
     check(
       'every event of the report',
-      ['connection', 'request', 'lookup', 'alert', 'step'].every(k => of(k).length >= report[k === 'step' ? 'steps' : `${k}s`].length),
-      JSON.stringify(Object.fromEntries(['connection', 'request', 'lookup', 'alert', 'step'].map(k => [k, [of(k).length, report[k === 'step' ? 'steps' : `${k}s`].length]]))),
+      kinds.every(k => of(k).length >= report[k === 'step' ? 'steps' : `${k}s`].length),
+      JSON.stringify(Object.fromEntries(kinds.map(k => [k, [of(k).length, report[k === 'step' ? 'steps' : `${k}s`].length]]))),
     )
     check('they say which job and step', of('connection').some(l => l.connection.hosts?.includes('example.com') && l.repository === process.env.GITHUB_REPOSITORY && l.run_id === process.env.GITHUB_RUN_ID && l.step_names?.includes('Use the network')), JSON.stringify(of('connection')))
     check('nothing is missing', of('gap').length === 0 && report.gaps.length === 0, JSON.stringify([of('gap'), report.gaps]))
@@ -84,6 +91,19 @@ const parts = {
     check('the new destination', fresh.some(a => a.detail === 'example.org' && a.program.endsWith('/curl')) && !fresh.some(a => a.detail === 'example.com'), JSON.stringify(fresh))
     const log = readFileSync(`${temp}/server.log`, 'utf8')
     check('the server knows it too', log.includes('"alert":"new-destination"') && log.includes('"detail":"example.org"'), log)
+
+    const step = name => report.steps.find(s => s.name === name)?.index
+    const started = report.programs.filter(p => p.steps.includes(step('Use the network')))
+    console.log(started.map(p => `${p.container ? 'container: ' : ''}${p.started_by} started ${p.program} ×${p.count}`).join('\n'))
+    const made = started.find(p => p.program === '/tmp/tmp.*/made')
+    check('the programs of a step', made?.count === 3 && made.source === 'step' && made.method === 'process' && made.started_by === '/usr/bin/bash', JSON.stringify(started))
+    check('those of a container', started.some(p => p.source === 'container' && p.program === '/bin/busybox' && p.image === 'alpine:3'))
+    check('and nothing about their arguments', report.programs.every(p => !p.args))
+    const news = report.alerts.filter(a => a.name === 'new-program')
+    const isNew = path => news.some(a => a.detail === path)
+    console.log(news.map(a => `${a.detail} by ${a.chain.join(' › ')}`).join('\n'))
+    check('the new programs', news.some(a => a.detail === '/tmp/tmp.*/made' && a.chain.join(' › ') === 'bash › node › bash › made') && isNew('/bin/busybox') && !isNew('/usr/bin/curl') && !isNew('/usr/bin/bash'), JSON.stringify(news))
+    check('the server knows them too', log.includes('"alert":"new-program"') && log.includes('"detail":"/tmp/tmp.*/made"'))
 
     const changes = report.alerts.filter(a => a.name === 'source-changed')
     console.log(changes.map(a => `${a.detail} by ${a.program} in ${a.steps.map(s => report.steps[s - 1]?.name)}${a.container ? ' (container)' : ''}`).join('\n'))

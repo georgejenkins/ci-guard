@@ -14,11 +14,12 @@ At the end of a job, ci-guard adds **ci-guard: network activity** to the job's s
 | --- | --- |
 | First lines | The mode, how much was blocked, and the policy with its version |
 | This report is incomplete | What may be missing, and why |
-| Alerts | [Risky actions](alerts.md), with the step and the program |
+| Alerts | [Risky actions](alerts.md), with the step and the programs that led to them |
 | Blocked | What was refused, and the reason |
 | Allowed, but failed | Requests that the policy allows but that didn't work, for example because the host doesn't exist |
 | Connections that enforce mode would block | Only in monitor mode with a policy |
 | Connections by step | TCP, UDP and ICMP over IPv4 and IPv6, from steps, containers, image pulls and image builds |
+| Programs by step | [Every program](#programs) that a step or a container started, and how often. Those that aren't part of the system come first. |
 | Names outside the policy | Only in monitor mode with a policy |
 | Names looked up without a connection | A lookup can carry data by itself, so check any that look unusual |
 | GitHub runner and VM services | Connections that no step made |
@@ -34,6 +35,21 @@ A step marked "(likely)" was matched by time and not by its processes.
 - In monitor mode on some hosted runners, connections to `api.github.com`. GitHub runs a proxy for it on the VM, and connections inside the VM are left out. The lookup is listed.
 
 In monitor mode without a policy, the hostname beside an address is one that the same program or step looked up. Many names can share an address, and a program can connect for a different one, so it isn't proof.
+
+## Programs
+
+The record has each program's real path, what started it, how often, and the first time. A script counts, and so does the interpreter that runs it. The arguments aren't recorded.
+
+So that a path is the same in each run, versions, commit IDs and random names in it become `*`:
+
+| Program | In the record |
+| --- | --- |
+| `/opt/hostedtoolcache/node/24.11.0/x64/bin/node` | `/opt/hostedtoolcache/node/*/x64/bin/node` |
+| `/tmp/go-build2517291/b001/exe/main` | `/tmp/go-build*/b*/exe/main` |
+
+A job's record has at most 5,000 entries. If that isn't enough, the summary says that some are missing.
+
+A program that a step loads into a process that already runs, such as a script that `node` reads by itself, isn't started and so isn't listed.
 
 ## Privacy
 
@@ -66,14 +82,15 @@ The agent serves these on the socket `/run/ci-guard/agent.sock`. Any process in 
 | `connections` | `protocol`, `address`, `port`, `hosts`, `internal`, `blocked`, `count`, `first` |
 | `lookups` | `name`, `types`, `result`, `found`, `allowed`, `blocked`, `count`, `first` |
 | `requests` | `host`, `address`, `port`, `method`, `path`, `blocked`, `reason`, `count`, `first` |
-| `alerts` | `name`, `high`, `detail`, `blocked`, `count`, `first` |
+| `programs` | `started_by`, `count`, `first` |
+| `alerts` | `name`, `chain`, `high`, `detail`, `blocked`, `count`, `first` |
 
-Entries of the last four also have:
+Entries of the last five also have:
 
 | Field | Content |
 | --- | --- |
 | `steps` | The numbers of the steps that could be responsible |
 | `source` | `step`, `container`, `docker`, `runner` or `system` |
 | `method` | How the step was found: `process`, `client` (it was talking to Docker) or `time` |
-| `program`, `args` | The program, and its arguments without secrets |
+| `program`, `args` | The program, and its arguments without secrets. Under `programs` there are no arguments. |
 | `container`, `image` | The container, if there was one |

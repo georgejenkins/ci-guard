@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/georgejenkins/ci-guard/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/redact"
 	"github.com/georgejenkins/ci-guard/internal/runnerlog"
 )
 
@@ -112,6 +113,11 @@ type Monitor struct {
 	clients     map[string]*dockerClient // by exec ID
 	lineages    map[int]lineage          // by process ID
 	tails       map[string]Chain         // shared by lineages, by exec ID
+	programs    map[programKey]*Program
+	names       *nameCache // by programName
+	paths       *nameCache // by redact.Path
+	unrecorded  int        // programs that didn't fit
+	rootSince   time.Time  // when WatchRoot began, or zero
 	flows       flows
 	dns         lookups
 	web         requests
@@ -137,6 +143,9 @@ func New(log *runnerlog.Log, start time.Time, runner []int) *Monitor {
 		clients:     make(map[string]*dockerClient),
 		lineages:    make(map[int]lineage),
 		tails:       make(map[string]Chain),
+		programs:    make(map[programKey]*Program),
+		names:       newNames(programName),
+		paths:       newNames(redact.Path),
 		flows:       newFlows(),
 		dns:         newLookups(),
 		web:         newRequests(),
@@ -215,7 +224,7 @@ func (m *Monitor) alert(t time.Time, chain Chain, name, detail string, blocked b
 	}
 	o := m.alertOrigin(a)
 	matters := relevant(a, o)
-	r := a.report(o)
+	r := m.reportAlert(a, o)
 	m.mu.Unlock()
 	if matters {
 		f(r)
@@ -252,20 +261,15 @@ func (m *Monitor) DockerClient(t time.Time, chain Chain) {
 	}
 }
 
-// Exec records that a process is about to run a program. chain describes it as
-// it was before.
-func (m *Monitor) Exec(t time.Time, chain Chain) {
-	if len(chain) == 0 {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
+// follow remembers which step a process belongs to before it runs a program, and
+// returns the chain that leads to the step. m.mu must be held.
+func (m *Monitor) follow(t time.Time, chain Chain) Chain {
 	pid := chain[0].PID
 	chain = m.repair(chain)
 	i := slices.IndexFunc(chain, m.isRunner)
 	if i < 1 {
 		delete(m.lineages, pid)
-		return
+		return chain
 	}
 	if len(m.lineages) >= maxLineages {
 		maps.DeleteFunc(m.lineages, func(_ int, l lineage) bool { return !l.to.IsZero() })
@@ -276,6 +280,7 @@ func (m *Monitor) Exec(t time.Time, chain Chain) {
 		m.tails[chain[i-1].ExecID] = tail
 	}
 	m.lineages[pid] = lineage{tail: tail, from: t}
+	return chain
 }
 
 // repair restores the end of a chain that no longer leads to the runner

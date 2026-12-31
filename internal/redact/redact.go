@@ -151,6 +151,25 @@ func Text(s string) string {
 	return truncate(clean(random(scrub(strings.ToValidUTF8(s, "?")))))
 }
 
+// processors are parts of file names that would look random otherwise.
+var processors = regexp.MustCompile(`x86_64|i[3-6]86|aarch64|amd64|arm64`)
+
+// Path removes secrets from the path of a file. It looks at each part alone,
+// so that a folder's name doesn't hide the name of the file in it.
+func Path(s string) string {
+	if len(s) > maxInput {
+		s = s[:maxInput]
+	}
+	parts := strings.Split(strings.ToValidUTF8(s, "?"), "/")
+	for i, p := range parts {
+		parts[i] = scrub(p)
+		if bare := processors.ReplaceAllString(parts[i], ""); random(bare) != bare {
+			parts[i] = random(bare)
+		}
+	}
+	return truncate(clean(strings.Join(parts, "/")))
+}
+
 // scrub removes secrets that can be recognized anywhere in the text.
 func scrub(s string) string {
 	s = pemBlock.ReplaceAllString(s, mask)

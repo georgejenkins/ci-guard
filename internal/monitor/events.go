@@ -28,6 +28,7 @@ type Event struct {
 	Connection *ReportConnection `json:"connection,omitempty"`
 	Request    *ReportRequest    `json:"request,omitempty"`
 	Lookup     *ReportLookup     `json:"lookup,omitempty"`
+	Program    *ReportProgram    `json:"program,omitempty"`
 	// Gap says what the events may be missing.
 	Gap string `json:"gap,omitempty"`
 }
@@ -40,6 +41,10 @@ type Baseline struct {
 	Needed int `json:"needed"`
 	// New are the destinations of this job that no earlier run used.
 	New []string `json:"new,omitempty"`
+	// ProgramRuns is how many runs of them told which programs they started,
+	// and NewPrograms are those of this job that none of them did.
+	ProgramRuns int      `json:"program_runs"`
+	NewPrograms []string `json:"new_programs,omitempty"`
 }
 
 // Events lists a report's entries, the most important ones first. It leaves out
@@ -71,6 +76,11 @@ func (r *Report) Events(until time.Time) []Event {
 			out = append(out, Event{ID: id("lookup", l.Program, l.Container, l.Name, l.First), Lookup: l})
 		}
 	}
+	for i := range r.Programs {
+		if p := &r.Programs[i]; p.First.Before(until) {
+			out = append(out, Event{ID: id("program", p.Program, p.StartedBy, p.Container, p.First), Program: p})
+		}
+	}
 	return out
 }
 
@@ -96,6 +106,8 @@ func (e *Event) counter() *int {
 		return &e.Request.Count
 	case e.Lookup != nil:
 		return &e.Lookup.Count
+	case e.Program != nil:
+		return &e.Program.Count
 	}
 	return nil
 }
@@ -113,6 +125,8 @@ func (e *Event) Steps() []int {
 		return e.Request.Steps
 	case e.Lookup != nil:
 		return e.Lookup.Steps
+	case e.Program != nil:
+		return e.Program.Steps
 	}
 	return nil
 }
@@ -138,7 +152,7 @@ var eventID = regexp.MustCompile(`^[0-9a-f]{16}$`)
 // Clean limits what an event can hold. It returns false if it isn't one.
 func (e *Event) Clean() bool {
 	set := 0
-	for _, is := range []bool{e.Step != nil, e.Alert != nil, e.Connection != nil, e.Request != nil, e.Lookup != nil, e.Gap != ""} {
+	for _, is := range []bool{e.Step != nil, e.Alert != nil, e.Connection != nil, e.Request != nil, e.Lookup != nil, e.Program != nil, e.Gap != ""} {
 		if is {
 			set++
 		}

@@ -28,7 +28,7 @@ ci-guard shows what each step of a GitHub Actions job connects to and does. In e
 | **With a policy server** | The platform team. A repository can only tighten its own rules. | [Your own copy of the action](guides/your-copy.md), [a server and a GitHub App](guides/policy-server.md) |
 | **Standalone** | Each repository, up to a maximum that you set | [Your own copy of the action](guides/standalone.md) |
 
-Only the policy server keeps a history of events, raises alerts when a workflow goes somewhere new, and notices jobs that run without ci-guard.
+Only the policy server keeps a history of events, raises alerts when a workflow goes somewhere new or starts a new program, and notices jobs that run without ci-guard.
 
 ## Find what you need
 

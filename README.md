@@ -15,7 +15,7 @@ steps:
   - run: npm ci
 ```
 
-The job summary then lists, for each step, the programs that connected to something, where they connected, the names they looked up, and any alerts. Nothing is blocked. [Monitor your first job](docs/get-started.md) has the details.
+The job summary then lists, for each step, the programs that connected to something, where they connected, the names they looked up, every program that ran, and any alerts. Nothing is blocked. [Monitor your first job](docs/get-started.md) has the details.
 
 ## Block what isn't allowed
 

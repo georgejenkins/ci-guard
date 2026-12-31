@@ -169,3 +169,18 @@ func TestHostname(t *testing.T) {
 		}
 	}
 }
+
+func TestPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/usr/bin/x86_64-linux-gnu-gcc-13":            "/usr/bin/x86_64-linux-gnu-gcc-13",
+		"/usr/lib/llvm-18/lib/clang/18/bin/lld-link":  "/usr/lib/llvm-18/lib/clang/18/bin/lld-link",
+		"/opt/ghp_" + strings.Repeat("a1", 18) + "/x": "/opt/***/x",
+		"/opt/q8Zr2Lk9Xw4Tn7Vb3Mc6/tool":              "/opt/***/tool",
+		"/tmp/a\nb":                                   "/tmp/a b",
+		"":                                            "",
+	} {
+		if got := Path(in); got != want {
+			t.Errorf("Path(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

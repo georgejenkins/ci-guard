@@ -16,6 +16,7 @@ import (
 
 	"github.com/georgejenkins/ci-guard/internal/api"
 	"github.com/georgejenkins/ci-guard/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 const (
@@ -48,6 +49,7 @@ type Line struct {
 	Number       int64           `json:"number,omitempty"`
 	Events       []monitor.Event `json:"events,omitempty"`
 	Destinations []string        `json:"destinations,omitempty"`
+	Programs     []string        `json:"programs,omitempty"`
 	Last         bool            `json:"last,omitempty"`
 
 	Alert  string `json:"alert,omitempty"`
@@ -63,11 +65,32 @@ type jobHistory struct {
 	used         time.Time
 	loaded       bool
 	number       int64 // of the last report
-	destinations []string
-	known        map[string]bool // the same
-	reported     map[string]bool // new destinations that are in the server's log
+	destinations nameList
+	programs     nameList
+	reported     map[[2]string]bool // new ones that are in the server's log
 	full         bool
 }
+
+// nameList is a list without duplicates.
+type nameList struct {
+	names []string
+	known map[string]bool
+}
+
+func (l *nameList) add(names []string) {
+	if l.known == nil {
+		l.known = make(map[string]bool)
+	}
+	for _, n := range names {
+		if !l.known[n] && len(l.known) < maxNames {
+			l.known[n] = true
+			l.names = append(l.names, n)
+		}
+	}
+}
+
+// Found is something that is new to a job's workflow.
+type Found struct{ Alert, Detail string }
 
 // OpenHistory returns a history in a data folder.
 func OpenHistory(data string) (*History, error) {
@@ -107,28 +130,20 @@ func (h *History) open(job string, now time.Time) (*jobHistory, error) {
 		j.mu.Unlock()
 		return nil, err
 	}
-	j.known, j.reported = make(map[string]bool), make(map[string]bool)
+	j.reported = make(map[[2]string]bool)
 	for _, l := range lines {
 		j.number = max(j.number, l.Number)
-		j.add(l.Destinations)
+		j.destinations.add(l.Destinations)
+		j.programs.add(l.Programs)
 	}
 	j.loaded = true
 	return j, nil
 }
 
-func (j *jobHistory) add(destinations []string) {
-	for _, d := range destinations {
-		if !j.known[d] && len(j.known) < maxDestinations {
-			j.known[d] = true
-			j.destinations = append(j.destinations, d)
-		}
-	}
-}
-
 // Add keeps a report of a job's agent and compares the job with its workflow's
-// baseline. A report that is known already changes nothing. found has the new
-// destinations that weren't found before.
-func (h *History) Add(b *Binding, r *api.EventsReport, now time.Time) (res *api.EventsResponse, found []string, err error) {
+// baseline. A report that is known already changes nothing. found has what is new
+// and wasn't found before.
+func (h *History) Add(b *Binding, r *api.EventsReport, now time.Time) (res *api.EventsResponse, found []Found, err error) {
 	j, err := h.open(refOf(&b.Identity).key(), now)
 	if err != nil {
 		return nil, nil, err
@@ -141,28 +156,40 @@ func (h *History) Add(b *Binding, r *api.EventsReport, now time.Time) (res *api.
 				l.Events = append(l.Events, e)
 			}
 		}
-		for _, d := range r.Destinations[:min(len(r.Destinations), api.MaxDestinations)] {
-			if isDestination(d) {
-				l.Destinations = append(l.Destinations, d)
-			}
-		}
+		l.Destinations = pick(r.Destinations, isDestination)
+		l.Programs = pick(r.Programs, isProgram)
 		if err := h.write(j, b, &l); err != nil {
 			return nil, nil, err
 		}
 		j.number = r.Number
-		j.add(l.Destinations)
+		j.destinations.add(l.Destinations)
+		j.programs.add(l.Programs)
 	}
-	base, err := h.compare(&b.Identity, j.destinations, r.Last, now)
+	base, err := h.compare(&b.Identity, j.destinations.names, j.programs.names, r.Last, now)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, d := range base.New {
-		if !j.reported[d] {
-			j.reported[d] = true
-			found = append(found, d)
+	report := func(alert string, list []string) {
+		for _, d := range list {
+			if k := [2]string{alert, d}; !j.reported[k] {
+				j.reported[k] = true
+				found = append(found, Found{alert, d})
+			}
 		}
 	}
+	report(policy.AlertNewDestination, base.New)
+	report(policy.AlertNewProgram, base.NewPrograms)
 	return &api.EventsResponse{Full: j.full, Baseline: base}, found, nil
+}
+
+// pick returns the names in a request that are valid.
+func pick(list []string, valid func(string) bool) (out []string) {
+	for _, s := range list[:min(len(list), api.MaxNames)] {
+		if valid(s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // write adds a line to a job's file, or as much of it as still fits.

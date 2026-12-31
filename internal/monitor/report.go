@@ -27,6 +27,7 @@ type Report struct {
 	Lookups     []ReportLookup     `json:"lookups"`
 	Requests    []ReportRequest    `json:"requests"`
 	Connections []ReportConnection `json:"connections"`
+	Programs    []ReportProgram    `json:"programs"`
 	Alerts      []ReportAlert      `json:"alerts"`
 	// Baseline is null if no policy server knows the job's workflow.
 	Baseline *Baseline `json:"baseline"`
@@ -123,6 +124,9 @@ type ReportConnection struct {
 // ReportAlert is an alert.
 type ReportAlert struct {
 	ReportOrigin
+	// Chain are the names of the programs that led to it, from the step's first
+	// one on.
+	Chain   []string  `json:"chain,omitempty"`
 	Name    string    `json:"name"`
 	High    bool      `json:"high"`
 	Detail  string    `json:"detail,omitempty"`
@@ -154,6 +158,7 @@ func (m *Monitor) report(now time.Time, final bool) *Report {
 		Lookups:     []ReportLookup{},
 		Requests:    []ReportRequest{},
 		Connections: []ReportConnection{},
+		Programs:    []ReportProgram{},
 		Alerts:      []ReportAlert{},
 		Baseline:    m.baseline,
 		effective:   m.effective,
@@ -164,6 +169,9 @@ func (m *Monitor) report(now time.Time, final bool) *Report {
 	m.flows.sweep(now, final)
 	if m.dropped > 0 {
 		r.Gaps = append(r.Gaps, "The agent's memory limit was reached, so later activity was not recorded.")
+	}
+	if m.unrecorded > 0 {
+		r.Gaps = append(r.Gaps, "The job started more different programs than the agent keeps, so some are missing.")
 	}
 	if len(steps) == 0 {
 		r.Gaps = append(r.Gaps, "The runner's log could not be read, so activity can't be matched to steps.")
@@ -233,12 +241,14 @@ func (m *Monitor) report(now time.Time, final bool) *Report {
 		})
 	}
 	m.reportRefused(r)
+	m.reportPrograms(r)
 
 	m.eachAlert(func(a *Alert, o ReportOrigin) {
-		r.Alerts = append(r.Alerts, a.report(o))
+		r.Alerts = append(r.Alerts, m.reportAlert(a, o))
 	})
 	if m.baseline != nil {
 		r.Alerts = append(r.Alerts, r.newDestinations(m.baseline.New, policy.AlertNewDestination)...)
+		r.Alerts = append(r.Alerts, r.newPrograms(m.baseline.NewPrograms)...)
 	}
 	return r
 }
@@ -263,8 +273,12 @@ func (m *Monitor) eachAlert(f func(*Alert, ReportOrigin)) {
 	}
 }
 
-func (a *Alert) report(o ReportOrigin) ReportAlert {
-	return ReportAlert{ReportOrigin: o, Name: a.Name, High: highConfidence(a.Name), Detail: a.Detail, Blocked: a.Blocked, Count: a.Count, First: a.Time}
+func (m *Monitor) reportAlert(a *Alert, o ReportOrigin) ReportAlert {
+	r := ReportAlert{ReportOrigin: o, Name: a.Name, High: highConfidence(a.Name), Detail: a.Detail, Blocked: a.Blocked, Count: a.Count, First: a.Time}
+	if o.FromJob() {
+		r.Chain = m.chainOf(a.Chain)
+	}
+	return r
 }
 
 func (m *Monitor) alertOrigin(a *Alert) ReportOrigin {
@@ -292,7 +306,7 @@ func (m *Monitor) reportOrigin(t time.Time, chain Chain) ReportOrigin {
 		Steps:   o.Steps,
 		Source:  o.Source,
 		Method:  o.Method,
-		Program: chain[0].Binary,
+		Program: m.paths.get(chain[0].Binary),
 		Args:    chain[0].Args,
 	}
 	if r.Steps == nil {
@@ -322,7 +336,7 @@ func relevant(a *Alert, o ReportOrigin) bool {
 
 func highConfidence(name string) bool {
 	switch name {
-	case policy.AlertRunnerMemory, policy.AlertKernelModule, policy.AlertEBPF, policy.AlertTampering:
+	case policy.AlertRunnerMemory, policy.AlertKernelModule, policy.AlertEBPF, policy.AlertTampering, policy.AlertRootGained:
 		return true
 	}
 	return false

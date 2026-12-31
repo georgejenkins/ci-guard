@@ -157,7 +157,7 @@ func TestDetachedProcessKeepsItsStep(t *testing.T) {
 	}
 	m := monitor.New(log, now, []int{workerPID})
 	h := &Handler{Monitor: m, Runner: []int{workerPID}}
-	h.Handle(event("security_bprm_creds_for_exec", process(100, "/usr/bin/bash", "")))
+	h.Handle(event("security_bprm_check", process(100, "/usr/bin/bash", "")))
 	connect := event("tcp_connect", process(100, "/usr/bin/curl", ""), sock("198.51.100.1", 443))
 	connect.GetProcessKprobe().Parent = process(1, "/usr/lib/systemd/systemd", "")
 	h.Handle(connect)
@@ -323,6 +323,56 @@ func TestPolicies(t *testing.T) {
 				t.Errorf("%s: accepted", name)
 			}
 		}
+	}
+}
+
+func TestProgramEvents(t *testing.T) {
+	m := monitor.New(runnerlog.New(), time.Now(), []int{workerPID})
+	h := &Handler{Monitor: m, Self: []int{agentPID}}
+	m.WatchRoot(time.Now().Add(-time.Minute))
+	id := func(n uint32) *tetragon.KprobeArgument {
+		return &tetragon.KprobeArgument{Arg: &tetragon.KprobeArgument_UintArg{UintArg: n}}
+	}
+	start := func(path string, uid, euid uint32) {
+		file := &tetragon.KprobeArgument{Arg: &tetragon.KprobeArgument_LinuxBinprmArg{LinuxBinprmArg: &tetragon.KprobeLinuxBinprm{Path: path}}}
+		h.Handle(event("security_bprm_check", process(100, "/usr/bin/bash", "-c plantedSecret"), file, id(uid), id(euid)))
+	}
+	start("/usr/bin/id", 1001, 1001)
+	start("/usr/bin/cat", 1001, 0)
+	start("/usr/bin/ls", 0, 0)
+	r := m.Report(time.Now())
+	var programs, alerts []string
+	for _, p := range r.Programs {
+		programs = append(programs, p.Program)
+	}
+	for _, a := range r.Alerts {
+		alerts = append(alerts, a.Name+" "+a.Detail)
+	}
+	if len(r.Programs) != 0 || len(alerts) != 0 {
+		t.Errorf("without steps, nothing is known to be the job's: %q, %q", programs, alerts)
+	}
+
+	log := runnerlog.New()
+	log.Line("["+time.Now().UTC().Add(-time.Minute).Format("2006-01-02 15:04:05Z")+" INFO StepsRunner] Processing step: DisplayName='Run x'", time.Now())
+	m = monitor.New(log, time.Now(), []int{workerPID})
+	m.WatchRoot(time.Now().Add(-time.Minute))
+	h.Monitor = m
+	start("/usr/bin/id", 1001, 1001)
+	start("/usr/bin/cat", 1001, 0)
+	start("/usr/bin/ls", 0, 0)
+	r = m.Report(time.Now())
+	for _, p := range r.Programs {
+		programs = append(programs, p.Program+" "+p.StartedBy+p.Args)
+	}
+	for _, a := range r.Alerts {
+		alerts = append(alerts, a.Name+" "+a.Detail)
+	}
+	slices.Sort(alerts)
+	if want := []string{"/usr/bin/id /usr/bin/bash", "/usr/bin/cat /usr/bin/bash", "/usr/bin/ls /usr/bin/bash"}; !slices.Equal(programs, want) {
+		t.Errorf("got %q", programs)
+	}
+	if want := []string{"root-gained /usr/bin/cat", "root-gained /usr/bin/ls"}; !slices.Equal(alerts, want) {
+		t.Errorf("got %q", alerts)
 	}
 }
 

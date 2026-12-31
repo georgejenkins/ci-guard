@@ -1,4 +1,5 @@
-# Records what is needed to match a process to the step that started it.
+# Records which programs run, and what is needed to match a process to the step
+# that started it.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicy
 metadata:
@@ -17,7 +18,17 @@ spec:
       - index: 1
         operator: "Equal"
         values: ["/var/run/docker.sock", "/run/docker.sock"]
-  # A process whose parent has exited belongs to PID 1 once it runs a program.
-  # This runs just before that, while its original parent is still known.
-  - call: "security_bprm_creds_for_exec"
+  # Each program that is about to run, and the interpreter of a script. A process
+  # whose parent has exited belongs to PID 1 once it runs a program. This runs
+  # just before that, while its original parent is still known.
+  - call: "security_bprm_check"
     syscall: false
+    args:
+    - index: 0
+      type: "linux_binprm"
+    - index: 0
+      type: "uint32"
+      resolve: "cred.uid.val"
+    - index: 0
+      type: "uint32"
+      resolve: "cred.euid.val"

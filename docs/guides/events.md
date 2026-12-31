@@ -49,9 +49,18 @@ Run `events` on a schedule, with `--since` a little longer than the interval, an
 
 Or let the SIEM read the files in `/data/events`. There is one file for each job.
 
-## Act on new destinations
+This lists the programs that a run started from a temporary folder, and what started them:
+
+```console
+$ docker exec ci-guard /ci-guard events --data /data --run 9001 \
+    | jq -r 'select(.program.program // "" | startswith("/tmp/")) | [.step_names[0], .program.started_by, .program.program] | @tsv'
+```
+
+## Act on new destinations and programs
 
 Once five runs of a workflow have finished, a destination that none of them used raises `new-destination`, in the job summary and in the server's log. A run that can teach the server adds it to the known ones, so the alert appears once. [Known destinations](../concepts/how-it-works.md#known-destinations) says which runs count.
+
+`new-program` does the same for [programs](../concepts/how-it-works.md#known-programs). It is noisier, because an ordinary change to a build can start new ones. Look at it for a while before you list it under `kill_on`.
 
 ## Stop a job on an alert
 

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/georgejenkins/ci-guard/internal/api"
-	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 const (
@@ -74,8 +73,8 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, &b.Identity, http.StatusInternalServerError, "the job's events can't be saved", err)
 		return
 	}
-	for _, d := range found {
-		s.Log.With(refOf(&b.Identity).attrs()...).Warn("alert", "alert", policy.AlertNewDestination, "from", "server", "mode", b.Policy.Mode, "detail", d)
+	for _, f := range found {
+		s.Log.With(refOf(&b.Identity).attrs()...).Warn("alert", "alert", f.Alert, "from", "server", "mode", b.Policy.Mode, "detail", f.Detail)
 	}
 	writeJSON(w, http.StatusOK, res)
 }

@@ -135,15 +135,15 @@ func TestDetachedProcesses(t *testing.T) {
 		return p
 	}
 	// Step 1 runs bash, which forks 110 and exits. 110 then runs curl.
-	m.Exec(sec(10), Chain{clone(100, 10), worker, systemd})
-	m.Exec(sec(12), Chain{clone(110, 11), bash, worker, systemd})
+	m.Exec(sec(10), Chain{clone(100, 10), worker, systemd}, "/usr/bin/x", false)
+	m.Exec(sec(12), Chain{clone(110, 11), bash, worker, systemd}, "/usr/bin/x", false)
 	m.Exit(sec(11.5), 100, "100")
 	curl := proc(110, "/usr/bin/curl", 12)
 	// curl forks 111 and exits, and 111 runs a program after that.
-	m.Exec(sec(14), Chain{clone(111, 13), curl, systemd})
+	m.Exec(sec(14), Chain{clone(111, 13), curl, systemd}, "/usr/bin/x", false)
 	m.Exit(sec(13.5), 110, "110")
 	// A VM service forks 112, which runs a program too.
-	m.Exec(sec(14), Chain{clone(112, 13), systemd})
+	m.Exec(sec(14), Chain{clone(112, 13), systemd}, "/usr/bin/x", false)
 	fake := proc(110, "/tmp/Runner.Worker", 12)
 
 	for _, tt := range []struct {
@@ -172,7 +172,7 @@ func TestDetachedProcesses(t *testing.T) {
 	}
 
 	// A new process with the same ID replaces the old one.
-	m.Exec(sec(31), Chain{clone(110, 30.5), systemd})
+	m.Exec(sec(31), Chain{clone(110, 30.5), systemd}, "/usr/bin/x", false)
 	if o := m.origin(sec(32), m.repair(Chain{proc(110, "/usr/bin/nc", 31), systemd})); o.Source != SourceSystem {
 		t.Errorf("reused process ID: got %s %v", o.Source, o.Steps)
 	}

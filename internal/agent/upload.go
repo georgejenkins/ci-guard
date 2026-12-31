@@ -29,19 +29,20 @@ const (
 // later. Nothing has to be queued.
 type uploader struct {
 	post func(ctx context.Context, r *api.EventsReport) (*api.EventsResponse, error)
-	// found is called with each destination that is new to the workflow. last
-	// means that the job's steps are done.
-	found   func(destination string, last bool)
+	// found is called with each destination or program that is new to the
+	// workflow. last means that the job's steps are done.
+	found   func(alert, detail string, last bool)
 	monitor *monitor.Monitor
 
 	mu           sync.Mutex
 	number       int64
 	sent         map[string]version
 	destinations map[string]bool
+	programs     map[string]bool
 	batch        *batch // sent, but not confirmed
 	full         bool
 	last         bool // the server knows that the job's steps are done
-	fresh        map[string]bool
+	fresh        map[[2]string]bool
 }
 
 // version is what the server has of an event.
@@ -55,8 +56,9 @@ type batch struct {
 	versions map[string]version
 }
 
-func newUploader(m *monitor.Monitor, post func(context.Context, *api.EventsReport) (*api.EventsResponse, error), found func(string, bool)) *uploader {
-	return &uploader{monitor: m, post: post, found: found, sent: make(map[string]version), destinations: make(map[string]bool), fresh: make(map[string]bool)}
+func newUploader(m *monitor.Monitor, post func(context.Context, *api.EventsReport) (*api.EventsResponse, error), found func(string, string, bool)) *uploader {
+	return &uploader{monitor: m, post: post, found: found, sent: make(map[string]version),
+		destinations: make(map[string]bool), programs: make(map[string]bool), fresh: make(map[[2]string]bool)}
 }
 
 // next returns what has to be sent, or nil if there is nothing. An entry whose
@@ -82,17 +84,22 @@ func (u *uploader) next(r *monitor.Report, until time.Time, last bool) *batch {
 		b.report.Events = append(b.report.Events, e)
 		b.versions[e.ID] = version{count, rest}
 	}
-	for _, d := range r.Destinations(until) {
-		if u.destinations[d] {
-			continue
+	names := func(list []string, sent map[string]bool) (out []string) {
+		for _, d := range list {
+			if sent[d] {
+				continue
+			}
+			if len(out) == api.MaxNames {
+				b.report.Last = false
+				break
+			}
+			out = append(out, d)
 		}
-		if len(b.report.Destinations) == api.MaxDestinations {
-			b.report.Last = false
-			break
-		}
-		b.report.Destinations = append(b.report.Destinations, d)
+		return out
 	}
-	if len(b.report.Events) == 0 && len(b.report.Destinations) == 0 && (!last || u.last) {
+	b.report.Destinations = names(r.Destinations(until), u.destinations)
+	b.report.Programs = names(r.StartedPrograms(until), u.programs)
+	if len(b.report.Events) == 0 && len(b.report.Destinations) == 0 && len(b.report.Programs) == 0 && (!last || u.last) {
 		return nil
 	}
 	return b
@@ -121,6 +128,9 @@ func (u *uploader) send(ctx context.Context, r *monitor.Report, until time.Time,
 		for _, d := range u.batch.report.Destinations {
 			u.destinations[d] = true
 		}
+		for _, p := range u.batch.report.Programs {
+			u.programs[p] = true
+		}
 		u.last = u.last || u.batch.report.Last
 		u.batch = nil
 		if res.Full && !u.full {
@@ -129,10 +139,12 @@ func (u *uploader) send(ctx context.Context, r *monitor.Report, until time.Time,
 		}
 		if res.Baseline != nil {
 			u.monitor.SetBaseline(res.Baseline)
-			for _, d := range res.Baseline.New {
-				if !u.fresh[d] {
-					u.fresh[d] = true
-					u.found(d, last)
+			for alert, list := range map[string][]string{policy.AlertNewDestination: res.Baseline.New, policy.AlertNewProgram: res.Baseline.NewPrograms} {
+				for _, d := range list {
+					if k := [2]string{alert, d}; !u.fresh[k] {
+						u.fresh[k] = true
+						u.found(alert, d, last)
+					}
 				}
 			}
 		}
@@ -216,8 +228,9 @@ func (a *agent) raised(al monitor.ReportAlert) {
 	}
 }
 
-func (a *agent) newDestination(d string, last bool) {
-	if al := (monitor.ReportAlert{Name: policy.AlertNewDestination, Detail: d}); slices.Contains(a.killOn, al.Name) {
+// isNew handles a destination or a program that is new to the workflow.
+func (a *agent) isNew(alert, detail string, last bool) {
+	if al := (monitor.ReportAlert{Name: alert, Detail: detail}); slices.Contains(a.killOn, al.Name) {
 		// At the end, only the action's own hook is left. It has to say why.
 		go a.stopJob(al, !last)
 	}

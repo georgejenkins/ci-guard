@@ -85,8 +85,9 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 		return
 	}
 	chain := newChain(k)
-	if k.GetFunctionName() == "security_bprm_creds_for_exec" {
-		h.Monitor.Exec(t, chain)
+	if k.GetFunctionName() == "security_bprm_check" {
+		root := intArg(args, 1) == 0 || intArg(args, 2) == 0
+		h.Monitor.Exec(t, chain, arg(args, 0).GetLinuxBinprmArg().GetPath(), root)
 		return
 	}
 	// Redact before anything is kept.

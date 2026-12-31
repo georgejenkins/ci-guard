@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"slices"
@@ -16,6 +17,9 @@ const maxSummary = 900 << 10
 
 const maxRows = 200
 
+// maxListed is how many programs are shown for a step.
+const maxListed = 60
+
 var alertText = map[string]string{
 	policy.AlertRunnerMemory:  "Accessed the memory of the GitHub runner, which holds the job's secrets",
 	policy.AlertProcessMemory: "Accessed another process's memory",
@@ -28,6 +32,8 @@ var alertText = map[string]string{
 	policy.AlertActionChanged:  "Changed an action or a runner program that later steps use",
 	policy.AlertSourceChanged:  "Changed a source file after it was checked out",
 	policy.AlertNewDestination: "Used a destination that earlier runs didn't",
+	policy.AlertNewProgram:     "Started a program that earlier runs didn't",
+	policy.AlertRootGained:     "Ran a program as root, although the policy doesn't allow that",
 }
 
 // Markdown writes the job summary. Everything that comes from the job is
@@ -76,7 +82,7 @@ func (r *Report) Markdown() string {
 			if a.Blocked {
 				what += " (blocked)"
 			}
-			fmt.Fprintf(&b, "| %s%s | %s | %s | %s |\n", what, times(a.Count), r.stepNames(a.ReportOrigin), where(a.ReportOrigin), names(a.details, 10))
+			fmt.Fprintf(&b, "| %s%s | %s | %s | %s |\n", what, times(a.Count), r.stepNames(a.ReportOrigin), a.led(), names(a.details, 10))
 		}
 		b.WriteString("\n")
 	}
@@ -111,6 +117,7 @@ func (r *Report) Markdown() string {
 	}
 
 	r.lookupTables(&b)
+	r.programTable(&b)
 
 	if len(rest) > 0 {
 		fmt.Fprintf(&b, "<details><summary>GitHub runner and VM services (%d)</summary>\n\n| Program | Destination |\n| --- | --- |\n", len(rest))
@@ -135,6 +142,10 @@ func (r *Report) Markdown() string {
 	if base := r.Baseline; base != nil && base.Runs < base.Needed {
 		fmt.Fprintf(&b, "- Destinations that are new to this workflow raise an alert once %s have finished. So far it is %d.\n", count(base.Needed, "run"), base.Runs)
 	}
+	if base := r.Baseline; base != nil && base.ProgramRuns < base.Needed {
+		fmt.Fprintf(&b, "- Programs that are new to this workflow raise an alert once %s have recorded theirs. So far it is %d.\n", count(base.Needed, "run"), base.ProgramRuns)
+	}
+	b.WriteString("- A program is listed by its path. Versions and random names in it are shown as `*`.\n")
 	b.WriteString("- Lookups that a program encrypts, such as DNS over HTTPS, are not recorded.\n")
 	b.WriteString("- A step marked “likely” was matched by time, not by its processes.\n")
 	if r.Mode == policy.ModeEnforce {
@@ -155,12 +166,21 @@ type alertRow struct {
 	details []string
 }
 
+// led returns the alert's program, with the ones that led to it.
+func (a *alertRow) led() string {
+	s := where(a.ReportOrigin)
+	if len(a.Chain) > 1 {
+		s = strings.Replace(s, code(program(a.Program)), code(strings.Join(a.Chain, " › ")), 1)
+	}
+	return s
+}
+
 // grouped makes one row of the files that a program changed in a step, or tried
-// to change.
+// to change, and of the new programs that it started.
 func grouped(list []ReportAlert) (out []alertRow) {
 	index := make(map[string]int)
 	for _, a := range list {
-		if a.Name == policy.AlertSourceChanged || a.Name == policy.AlertActionChanged {
+		if a.Name == policy.AlertSourceChanged || a.Name == policy.AlertActionChanged || a.Name == policy.AlertNewProgram {
 			k := strings.Join([]string{a.Name, strconv.FormatBool(a.Blocked), stepsKey(a.Steps), a.Container, a.Program, string(a.Source)}, "\x00")
 			if i, ok := index[k]; ok {
 				if !slices.Contains(out[i].details, a.Detail) {
@@ -168,6 +188,9 @@ func grouped(list []ReportAlert) (out []alertRow) {
 				}
 				out[i].Count += a.Count
 				out[i].Args = "" // they can come from several runs
+				if !slices.Equal(out[i].Chain, a.Chain) {
+					out[i].Chain = nil
+				}
 				continue
 			}
 			index[k] = len(out)
@@ -393,6 +416,64 @@ func (r *Report) lookupTables(b *strings.Builder) {
 	})
 }
 
+// programTable lists the programs that each step or container started.
+func (r *Report) programTable(b *strings.Builder) {
+	type group struct {
+		ReportOrigin
+		names  []string
+		counts map[string]int
+	}
+	var groups []*group
+	index := make(map[string]*group)
+	for i := range r.Programs {
+		p := &r.Programs[i]
+		k := strings.Join([]string{stepsKey(p.Steps), p.Container, string(p.Source)}, "\x00")
+		g := index[k]
+		if g == nil {
+			g = &group{ReportOrigin: p.ReportOrigin, counts: make(map[string]int)}
+			index[k] = g
+			groups = append(groups, g)
+		}
+		if g.counts[p.Program] == 0 {
+			g.names = append(g.names, p.Program)
+		}
+		g.counts[p.Program] += p.Count
+	}
+	if len(groups) == 0 {
+		return
+	}
+	slices.SortStableFunc(groups, func(a, b *group) int { return slices.Compare(a.Steps, b.Steps) })
+	b.WriteString("<details><summary>Programs by step</summary>\n\n| Step | Programs |\n| --- | --- |\n")
+	for i, g := range groups {
+		if i == maxRows || b.Len() > maxSummary*7/8 {
+			fmt.Fprintf(b, "\n%s not shown.\n", count(len(groups)-i, "more row"))
+			break
+		}
+		// Those that the VM's image brought are the least interesting.
+		slices.SortStableFunc(g.names, func(a, b string) int { return cmp.Compare(brought(a), brought(b)) })
+		var list []string
+		for j, n := range g.names {
+			if j == maxListed {
+				list = append(list, fmt.Sprintf("and %d more", len(g.names)-maxListed))
+				break
+			}
+			list = append(list, code(n)+times(g.counts[n]))
+		}
+		fmt.Fprintf(b, "| %s%s | %s |\n", r.stepNames(g.ReportOrigin), inside(g.ReportOrigin), strings.Join(list, ", "))
+	}
+	b.WriteString("\n</details>\n\n")
+}
+
+// brought returns 1 for programs in the system's own folders.
+func brought(file string) int {
+	for _, dir := range []string{"/usr/bin/", "/usr/sbin/", "/usr/lib/", "/usr/libexec/", "/bin/", "/sbin/"} {
+		if strings.HasPrefix(file, dir) {
+			return 1
+		}
+	}
+	return 0
+}
+
 func names(list []string, limit int) string {
 	var out []string
 	for i, n := range list {
@@ -437,17 +518,20 @@ func where(o ReportOrigin) string {
 	if o.Args != "" {
 		s += "<br><sub>" + text(o.Args) + "</sub>"
 	}
-	switch o.Source {
-	case SourceContainer:
-		if o.Image != "" {
-			s += "<br>in container " + code(o.Image)
-		} else {
-			s += "<br>in a container"
-		}
-	case SourceDocker:
-		s += "<br>through Docker"
+	return s + inside(o)
+}
+
+// inside says so if it happened outside the step's own processes.
+func inside(o ReportOrigin) string {
+	switch {
+	case o.Source == SourceContainer && o.Image != "":
+		return "<br>in container " + code(o.Image)
+	case o.Source == SourceContainer:
+		return "<br>in a container"
+	case o.Source == SourceDocker:
+		return "<br>through Docker"
 	}
-	return s
+	return ""
 }
 
 func destination(c ReportConnection) string {

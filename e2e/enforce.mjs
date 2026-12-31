@@ -62,7 +62,8 @@ const localService = host => async () => {
   return problem
 }
 // Another problem than a refusal would hide that nothing was blocked.
-const refused = command => prints(/not permitted|denied/, command)
+// Some files are also on a mount of their own or on a read-only one.
+const refused = command => prints(/not permitted|denied|Read-only file system|cross-device/, command)
 const python = (user, code) => `${user} python3 -c '${code}'`
 const guard = unit => `"$(systemctl show --property=MainPID --value ${unit})"`
 const worker = '"$(pgrep -x Runner.Worker)"'
@@ -332,6 +333,19 @@ const parts = {
       console.log(list.map(a => `${a.detail} by ${a.program}${a.blocked ? ' (blocked)' : ''} ×${a.count}`).join('\n'))
       if (!list.some(a => a.blocked && a.steps.length > 0 && a.detail === 'actions/checkout/v4/dist/index.js')) return 'none in the action that a step tried to change'
       if (list.some(a => !a.blocked)) return 'some were not blocked'
+    },
+    'the programs of each step are in it': async () => {
+      const { programs, steps } = report()
+      console.log(`${programs.length} different programs, started ${programs.reduce((n, p) => n + p.count, 0)} times`)
+      const without = steps.filter(s => /^(Run|Allowed|Blocked|Images)/.test(s.name) && !programs.some(p => p.steps.includes(s.index) && p.method === 'process'))
+      if (without.length > 0) return `none for ${without.map(s => s.name).join(', ')}`
+    },
+    'steps that became root are in it': async () => {
+      const list = report().alerts.filter(a => a.name === 'root-gained')
+      console.log(list.map(a => `${a.detail} by ${a.chain?.join(' › ')} ×${a.count}`).join('\n'))
+      const left = list.filter(a => a.detail.endsWith('/sleep') && a.chain[1] === 'sudo')
+      if (process.env.ROOT_LEFT ? left.length === 0 : list.length > 0) return `${list.length} alerts`
+      if (list.length > left.length) return 'too many'
     },
     'nothing known to be missing': async () => report().gaps?.join('\n') || undefined,
   },

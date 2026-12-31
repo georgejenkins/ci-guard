@@ -186,7 +186,7 @@ func TestBaseline(t *testing.T) {
 
 	// The number of new destinations is limited, and so is their total.
 	var many []string
-	for i := range maxDestinations + 10 {
+	for i := range maxNames + 10 {
 		many = append(many, fmt.Sprintf("n%d.example.com", i))
 	}
 	if got := job(43, main, "push", "", many...); len(got.New) != maxNew {
@@ -196,7 +196,7 @@ func TestBaseline(t *testing.T) {
 	for _, name := range files {
 		var b baseline
 		data, _ := os.ReadFile(name)
-		if err := json.Unmarshal(data, &b); err != nil || len(b.Destinations) > maxDestinations || len(b.Runs) > maxRuns {
+		if err := json.Unmarshal(data, &b); err != nil || len(b.Destinations) > maxNames || len(b.Runs) > maxRuns {
 			t.Errorf("%s: %d destinations, %d runs, %v", b.WorkflowRef, len(b.Destinations), len(b.Runs), err)
 		}
 	}
@@ -211,28 +211,60 @@ func TestBaseline(t *testing.T) {
 	}
 }
 
-func TestNewDestinationsAreLogged(t *testing.T) {
+// Runs that didn't tell their programs, because their agent is older, don't
+// count for the baseline of programs.
+func TestProgramBaseline(t *testing.T) {
+	h, err := OpenHistory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := func(run int, event string, programs ...string) *monitor.Baseline {
+		t.Helper()
+		b := &Binding{Identity: Identity{CheckRunID: strconv.Itoa(run), RunID: strconv.Itoa(run), RunAttempt: "1", RepositoryID: "1", WorkflowRef: "example-org/api/.github/workflows/build.yml@refs/heads/main", EventName: event}}
+		res, _, err := h.Add(b, &api.EventsReport{Number: 1, Destinations: []string{"a.example.com"}, Programs: programs, Last: true}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Baseline
+	}
+	for run := range neededRuns + 1 {
+		job(run, "push")
+	}
+	if got := job(10, "push", "/usr/bin/bash"); got.Runs != 6 || got.ProgramRuns != 0 || len(got.NewPrograms) != 0 {
+		t.Errorf("got %+v", got)
+	}
+	for run := range neededRuns - 1 {
+		job(20+run, "push", "/usr/bin/bash", "container:/bin/sh", "/tmp/a\nb", "", strings.Repeat("x", 2000))
+	}
+	job(29, "pull_request", "/usr/bin/evil")
+	got := job(30, "push", "/usr/bin/bash", "container:/bin/sh", "/bin/sh", "/usr/bin/evil", "/tmp/a\nb")
+	if want := []string{"/bin/sh", "/usr/bin/evil"}; got.ProgramRuns != neededRuns || !slices.Equal(got.NewPrograms, want) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestNewNamesAreLogged(t *testing.T) {
 	f := newFixture(t)
 	a := f.agent(t, nil)
 	id := &f.jobsBinding(t, a.job).Identity
 	for run := range neededRuns {
 		other := *id
 		other.RunID = strconv.Itoa(run)
-		if _, err := f.server.History.compare(&other, []string{"a.example.com"}, true, time.Now()); err != nil {
+		if _, err := f.server.History.compare(&other, []string{"a.example.com"}, []string{"/usr/bin/bash"}, true, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	f.alerts()
 	for n := range 3 {
-		_, res := a.events(t, &api.EventsReport{Number: int64(n + 1), Destinations: []string{"a.example.com", "evil.example"}}, api.PurposeEvents)
-		if !slices.Equal(res.Baseline.New, []string{"evil.example"}) {
+		_, res := a.events(t, &api.EventsReport{Number: int64(n + 1), Destinations: []string{"a.example.com", "evil.example"}, Programs: []string{"/usr/bin/bash", "/tmp/evil"}}, api.PurposeEvents)
+		if !slices.Equal(res.Baseline.New, []string{"evil.example"}) || !slices.Equal(res.Baseline.NewPrograms, []string{"/tmp/evil"}) {
 			t.Errorf("got %+v", res.Baseline)
 		}
 	}
-	if logs := f.logs.String(); strings.Count(logs, "detail=evil.example") != 1 {
+	if logs := f.logs.String(); strings.Count(logs, "detail=evil.example") != 1 || strings.Count(logs, "detail=/tmp/evil") != 1 {
 		t.Errorf("log: %s", logs)
 	}
-	if got := f.alerts(); !slices.Equal(got, []string{policy.AlertNewDestination}) {
+	if got := f.alerts(); !slices.Equal(got, []string{policy.AlertNewDestination, policy.AlertNewProgram}) {
 		t.Errorf("got %q", got)
 	}
 }
