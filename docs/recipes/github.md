@@ -141,8 +141,11 @@ match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/codeql.yml@refs/heads/main
 mode: enforce
-# No hosts beyond those that every job can reach.
-dns: []
+https:
+  # On the default branch, the action also stores the database that it made.
+  - host: uploads.github.com
+    methods: [POST]
+    paths: ["/repos/example-org/api/code-scanning/codeql/databases/*"]
 privileges: { sudo: false, docker: none }
 ```
 

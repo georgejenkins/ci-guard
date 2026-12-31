@@ -89,6 +89,8 @@ function policy(id) {
   const text = of(id).policy
     .replace(/^match:\n(?: .*\n)+/m, `match:\n  repository_id: "${REPOSITORY_ID}"\n  workflow_ref: ${WORKFLOW_REF}\n`)
     .replace(/^mode: .*/m, `mode: ${MODE || 'enforce'}`)
+    // CodeQL really stores its database, but only on the default branch.
+    .replace('/repos/example-org/api/code-scanning/', `/repos/${process.env.GITHUB_REPOSITORY}/code-scanning/`)
   mkdirSync(`${temp}/policies`, { recursive: true })
   writeFileSync(`${temp}/policies/recipe.yml`, text)
   console.log(text)
