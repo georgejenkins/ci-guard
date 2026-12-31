@@ -297,7 +297,7 @@ func TestEvents(t *testing.T) {
 		accepted <- c
 	}()
 	m := monitor.New(runnerlog.New(), time.Now(), nil)
-	e := &events{handle: record(m)}
+	e := &events{ready: make(chan struct{})}
 	if err := e.sync(t.Context()); err != errNoGateway {
 		t.Errorf("got %v", err)
 	}
@@ -309,6 +309,11 @@ func TestEvents(t *testing.T) {
 		e.mu.Lock()
 		connected = e.conn != nil
 		e.mu.Unlock()
+	}
+	// The gateway hears from the agent before monitoring is ready.
+	var id string
+	if fmt.Fscanln(c, &id); id != gateway.Alive {
+		t.Errorf("got %q first", id)
 	}
 	enc := json.NewEncoder(c)
 	self, _ := os.Hostname()
@@ -322,9 +327,10 @@ func TestEvents(t *testing.T) {
 	} {
 		enc.Encode(ev)
 	}
+	e.handle = record(m)
+	close(e.ready)
 	synced := make(chan error, 1)
 	go func() { synced <- e.sync(t.Context()) }()
-	var id string
 	fmt.Fscanln(c, &id)
 	enc.Encode(gateway.Event{Sync: id})
 	if err := <-synced; err != nil {

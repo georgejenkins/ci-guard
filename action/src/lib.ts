@@ -5,7 +5,7 @@ import * as http from 'node:http'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { dockerSocket, getFromHost, installOnHost } from './docker.ts'
+import { dockerSocket, getFromHost, installOnHost, setupLimit } from './docker.ts'
 
 export const agentSocket = '/run/ci-guard/agent.sock'
 
@@ -260,8 +260,9 @@ export async function install(dist: string, setup?: Setup): Promise<Health> {
 function installWithSudo(agent: string, setup?: string): Promise<string> {
   const args = ['-n', agent, 'install', ...(setup ? ['--setup', setup] : [])]
   return new Promise((resolve, reject) => {
-    execFile('sudo', args, { timeout: 180_000 }, (err, stdout, stderr) => {
-      if (err) reject(new Error(stderr.trim() || err.message))
+    execFile('sudo', args, { timeout: setupLimit }, (err, stdout, stderr) => {
+      if (err?.killed) reject(new Error(`the setup took more than ${setupLimit / 60_000} minutes`))
+      else if (err) reject(new Error(stderr.trim() || err.message))
       else resolve(stdout)
     })
   })

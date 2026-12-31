@@ -251,8 +251,10 @@ async function install(dist, setup) {
 function installWithSudo(agent, setup) {
     const args = ['-n', agent, 'install', ...(setup ? ['--setup', setup] : [])];
     return new Promise((resolve, reject) => {
-        (0, node_child_process_1.execFile)('sudo', args, { timeout: 180_000 }, (err, stdout, stderr) => {
-            if (err)
+        (0, node_child_process_1.execFile)('sudo', args, { timeout: docker_ts_1.setupLimit }, (err, stdout, stderr) => {
+            if (err?.killed)
+                reject(new Error(`the setup took more than ${docker_ts_1.setupLimit / 60_000} minutes`));
+            else if (err)
                 reject(new Error(stderr.trim() || err.message));
             else
                 resolve(stdout);

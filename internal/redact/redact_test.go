@@ -1,9 +1,9 @@
 package redact
 
 import (
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"math/rand/v2"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -110,20 +110,26 @@ func TestUsefulArgumentsAreKept(t *testing.T) {
 
 // Random strings must be found wherever they are, at the lengths real keys use.
 func TestRandomKeys(t *testing.T) {
-	missed := 0
-	const n = 1000
-	for range n {
+	r := rand.NewChaCha8([32]byte{1})
+	missed := map[int]int{}
+	const keys = 1000
+	for range keys {
 		b := make([]byte, 24)
-		rand.Read(b)
-		for _, s := range []string{hex.EncodeToString(b[:16]), hex.EncodeToString(b), base64.RawURLEncoding.EncodeToString(b)} {
-			if strings.Contains(Args("/usr/bin/tool", "run "+s+" now"), s) {
-				missed++
+		r.Read(b)
+		key := base64.RawURLEncoding.EncodeToString(b)
+		for _, s := range []string{key[:24], key, hex.EncodeToString(b[:16]), hex.EncodeToString(b)} {
+			if strings.Contains(Args("/usr/bin/curl", "http://example.com/"+s+" "+s), s) {
+				missed[len(s)]++
 			}
 		}
 	}
-	// A few random strings happen to look like words.
-	if missed > n*3/200 {
-		t.Errorf("missed %d of %d random keys", missed, n*3)
+	if missed[32] > 2 || missed[48] > 0 || missed[24] > keys/200 {
+		t.Errorf("missed keys, by length: %v", missed)
+	}
+	for _, name := range []string{"actions-runner-linux-x64", "getElementsByClassName", "test_connection_refused", "application_default_credentials"} {
+		if got := Args("/usr/bin/ls", "/srv/"+name); got != "/srv/"+name {
+			t.Errorf("%s became %s", name, got)
+		}
 	}
 }
 

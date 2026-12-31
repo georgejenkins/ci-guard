@@ -50,7 +50,7 @@ In monitor mode, a job gets a warning and carries on if monitoring can't start o
 - In monitor mode on some hosted runners, connections to `api.github.com`. GitHub runs a proxy for it on the VM, and connections inside the VM are left out. The lookup is listed. In enforce mode, these requests go through ci-guard's proxy instead.
 - Proof that a connection was for the name shown. Many names can share an address, and a program can connect for a different one.
 - Connections that fail before a packet is sent, for example because there is no route.
-- Environment variables, request headers, bodies and query strings, which are never collected. Secrets in program arguments are removed before anything is kept. A short secret passed as a plain argument, such as `./deploy.sh hunter2`, can't be recognized.
+- Environment variables, request headers, bodies and query strings, which are never collected. Secrets in program arguments are removed before anything is kept. A short secret passed as a plain argument, such as `./deploy.sh hunter2`, can't be recognized. Neither is about 1 in 500 random keys of 20 characters, and hardly any with 32 or more.
 
 ### Supported runners
 
@@ -150,7 +150,7 @@ A policy gets these under `tetragon`. The strict default has both. They act in t
 | The gateway | The network stays closed until it is back, which takes less than a second. The job fails at the end. |
 | Monitoring, which is the agent or Tetragon | What Tetragon blocks stays blocked. Within 40 seconds the gateway cuts all connections and closes the network, except for what GitHub's runner needs to report the result. The job fails at the end. |
 | The firewall's rules | The agent sends a packet to a closed port every few seconds. If it isn't refused, there is a `tampering` alert and the job fails at the end. |
-| Setup | The network stays closed, steps lose `sudo`, and the job fails. |
+| Setup | Steps lose `sudo`, and the job fails. The network closes in the same way. Without a policy, it is closed from the start. |
 
 The end of the job is checked by a hook that runs as the job's own user. A step that got that far can tamper with the hook, but not with the network rules.
 

@@ -232,6 +232,9 @@ jobs:
         run: |
           curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
           node e2e/enforce.mjs report
+      - name: Stop the gateway
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/enforce.mjs restart
       - name: Stop monitoring
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         env:

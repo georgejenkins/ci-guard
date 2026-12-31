@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.dockerSocket = void 0;
+exports.setupLimit = exports.dockerSocket = void 0;
 exports.containerId = containerId;
 exports.hostPath = hostPath;
 exports.splitOutput = splitOutput;
@@ -47,6 +47,8 @@ const os = __importStar(require("node:os"));
 const path = __importStar(require("node:path"));
 // The runner mounts this into every job container.
 exports.dockerSocket = '/var/run/docker.sock';
+/** Setup normally takes seconds. The agent gives up after 6 minutes and then says why. */
+exports.setupLimit = 7 * 60_000;
 function request(method, resource, body, socketPath, timeout) {
     return new Promise((resolve, reject) => {
         const data = body === undefined ? undefined : JSON.stringify(body);
@@ -130,7 +132,7 @@ async function installOnHost(agent, setup, socket = exports.dockerSocket) {
         NetworkMode: 'host',
         Mounts: [{ Type: 'bind', Source: '/', Target: '/host' }],
     };
-    return run(self, command, hostConfig, socket, 180_000);
+    return run(self, command, hostConfig, socket, exports.setupLimit);
 }
 /** Reads one resource from the agent on the VM, with no special access. */
 async function getFromHost(resource, socket = exports.dockerSocket) {

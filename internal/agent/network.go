@@ -111,6 +111,9 @@ func RunGateway(ctx context.Context) error {
 
 // events reads what the gateway saw.
 type events struct {
+	// ready is closed once handle is set. Until then the gateway keeps what it
+	// sees. It has to hear from the agent before that, or it closes the network.
+	ready  chan struct{}
 	handle func(gateway.Event)
 
 	mu      sync.Mutex
@@ -132,6 +135,7 @@ func (e *events) read(ctx context.Context, socket string) error {
 	e.mu.Lock()
 	e.conn, e.waiting = conn, make(map[string]chan struct{})
 	e.mu.Unlock()
+	e.beat()
 	defer func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -141,6 +145,11 @@ func (e *events) read(ctx context.Context, socket string) error {
 		}
 		e.waiting = nil
 	}()
+	select {
+	case <-e.ready:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	for dec := json.NewDecoder(bufio.NewReader(conn)); ; {
 		var ev gateway.Event
 		if err := dec.Decode(&ev); err != nil {
@@ -194,11 +203,11 @@ func (e *events) beat() {
 	}
 }
 
-// sayAlive goes on until monitoring stops. The gateway then closes the network.
+// sayAlive goes on until the setup fails or monitoring stops. The gateway then closes the network.
 func (a *agent) sayAlive(ctx context.Context) {
 	tick := time.NewTicker(gateway.AliveInterval)
 	defer tick.Stop()
-	for !a.stopped.Load() {
+	for !a.stopped.Load() && a.getHealth().State != StateFailed {
 		a.events.beat()
 		select {
 		case <-ctx.Done():

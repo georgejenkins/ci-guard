@@ -301,10 +301,14 @@ func looksRandom(w string) bool {
 		return true
 	case len(w) >= 24 && digits >= 3 && entropy(w) >= 3.0:
 		return true
-	case upper > 0 && lower > 0:
-		return len(w) >= 20 && float64(changes)/n >= 0.42
+	case len(w) < 20 || upper == 0 || lower == 0:
+		return false
+	case float64(changes)/n >= 0.42:
+		return true
 	}
-	return false
+	// Names in mixed case have few capitals, and random strings nearly as many
+	// as small letters.
+	return float64(min(upper, lower))/float64(letters) >= 0.2 && float64(changes)/n >= 0.25
 }
 
 // entropy is the Shannon entropy of s in bits per character.

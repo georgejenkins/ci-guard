@@ -13,6 +13,9 @@ interface Self {
   Mounts: { Source: string; Destination: string }[]
 }
 
+/** Setup normally takes seconds. The agent gives up after 6 minutes and then says why. */
+export const setupLimit = 7 * 60_000
+
 function request(method: string, resource: string, body: unknown, socketPath: string, timeout: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? undefined : JSON.stringify(body)
@@ -105,7 +108,7 @@ export async function installOnHost(agent: string, setup?: string, socket = dock
     NetworkMode: 'host',
     Mounts: [{ Type: 'bind', Source: '/', Target: '/host' }],
   }
-  return run(self, command, hostConfig, socket, 180_000)
+  return run(self, command, hostConfig, socket, setupLimit)
 }
 
 /** Reads one resource from the agent on the VM, with no special access. */

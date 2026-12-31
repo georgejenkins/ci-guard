@@ -167,6 +167,19 @@ const parts = {
     'a kernel module': refused('sudo modprobe dummy'),
     'they still run': prints(/^active\nactive\n$/, 'systemctl is-active ci-guard-agent ci-guard-gateway'),
   },
+  // systemd stops the gateway for whoever may ask it.
+  restart: {
+    'the gateway comes back with its policy': async () => {
+      await bash('sudo systemctl kill --signal=KILL ci-guard-gateway')
+      for (let i = 0; i < 10; i++) {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        if ((await status(200, 'https://example.com/')()) === undefined) return
+      }
+      return 'a listed host stays closed'
+    },
+    'an unlisted host': unreachable('https://example.net/'),
+    'another path': status(403, 'https://example.org/other'),
+  },
   // Once a step has stopped the agent in another way.
   stopped: {
     'another port, before it connects': connects('1.1.1.1', 8080, 'EPERM'),
@@ -290,7 +303,7 @@ let failed = 0
 for (const part of process.argv.slice(2)) {
   const checks = Object.entries(parts[part]).map(([name, check]) => ({ name, check }))
   // Docker's checks depend on earlier ones.
-  const results = ['images', 'containers', 'escapes', 'job-container', 'tamper', 'stopped'].includes(part) ? [] : checks.map(c => c.check())
+  const results = ['images', 'containers', 'escapes', 'job-container', 'tamper', 'restart', 'stopped'].includes(part) ? [] : checks.map(c => c.check())
   for (const [i, c] of checks.entries()) {
     const problem = await (results[i] ?? c.check())
     console.log(`${problem === undefined ? 'ok  ' : 'FAIL'} ${part}: ${c.name}`)
