@@ -53,7 +53,7 @@ With a policy server, this needs no setting. Once five runs of a workflow have f
 | Alert | Step | Program | Detail |
 | --- | --- | --- | --- |
 | Used a destination that earlier runs didn't | Test | `bash › npm › node › curl` | `example.org` |
-| Started a program that earlier runs didn't | Test | `bash › npm › node › sh` | `/tmp/tmp.*/made` |
+| Started a program that earlier runs didn't | Test | `bash › npm › node › sh › made` | `/tmp/tmp.*/made` |
 
 This finds a dependency that starts to do something else after an update, even if the policy allows the host.
 

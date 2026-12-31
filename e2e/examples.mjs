@@ -46,9 +46,15 @@ function check() {
   console.log(summary)
   const part = title => rowsOf(summary.split(/^### /m).find(p => p.startsWith(`${title}\n`))?.replace(/^.*?\n\n(?=\|)/s, '').split('\n\n')[0] ?? '|\n')
   const real = [...part('Alerts'), ...part('Blocked')].map(row => {
-    // Unlike a real step, these were started by a script of the step's own.
-    // Several examples can share a row, so the counts differ too.
-    for (const k in row) row[k] = row[k].replace(/ ×\d+$/, '').replace('bash › node › ', '').replace(/`process \d+`/, '`process 2099`')
+    for (const k in row) {
+      row[k] = row[k]
+        .replace(/<br><sub>.*?<\/sub>/g, '') // arguments, which the pages leave out
+        .replace(/<\/?code>/g, '`')
+        .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(n))
+        .replace(/ ×\d+$/, '') // several examples can share a row
+        .replace('bash › node › ', '') // a real step isn't started by this script
+        .replace(/`process \d+`/, '`process 2099`')
+    }
     return row
   })
   let failed = 0
