@@ -110,6 +110,8 @@ on:
 permissions:
   contents: read
   id-token: write # the server needs to know which job this is
+env:
+  npm_config_audit: false # it needs POST
 jobs:
   build:
     runs-on: ubuntu-24.04

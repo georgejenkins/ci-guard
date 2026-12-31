@@ -126,6 +126,7 @@ function prepare(id) {
 // What the pages say is blocked without harm.
 const harmless = {
   'azure-deploy-to-app-service': /^azcliprod\.blob\.core\.windows\.net/,
+  'browser-tests-cypress': /^redirector\.gvt1\.com/,
   'dotnet-build-and-test': /^(?:aka\.ms|ci\.dot\.net|(?:[\w-]+\.)+(?:digicert|symantec|symcb|symcd)\.com)/,
   'google-cloud-deploy-to-cloud-run': /^metadata\.google\.internal/,
   'php-build-and-test': /^packagist\.org/,
@@ -139,7 +140,8 @@ function check(id) {
   const ours = list => list.filter(x => !['runner', 'system'].includes(x.source))
   const name = x => x.name ?? x.host ?? x.hosts?.join(' or ')
   const line = x => `${name(x) || x.address}${x.port ? `:${x.port}` : ''} ${x.method_ ?? ''}${x.path ?? ''} by ${x.program}${x.reason ? `: ${x.reason}` : ''}`
-  const lookups = ours(report.lookups)
+  // If a name has no address, the resolver tries it with the VM's own domain too.
+  const lookups = ours(report.lookups).filter(l => !/\.(?:internal\.cloudapp\.net|(?:compute|ec2)\.internal)$/.test(l.name))
   const requests = ours(report.requests)
   const connections = ours(report.connections)
   const print = (title, list) => console.log(`--- ${title}\n${[...new Set(list)].join('\n')}`)

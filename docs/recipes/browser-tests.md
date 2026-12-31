@@ -41,14 +41,19 @@ match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
 mode: enforce
-dns: [cdn.playwright.dev]
+dns: [cdn.playwright.dev, playwright.download.prss.microsoft.com]
 
 # Steps can install packages, but not publish any.
 https:
   - host: registry.npmjs.org
     methods: [GET, HEAD]
+  - host: storage.googleapis.com
+    methods: [GET]
+    paths: ["/chrome-for-testing-public/*"]
 privileges: { sudo: false, docker: none }
 ```
+
+Playwright gets Chromium from Google's storage, where anyone can have a bucket. So the policy only allows the one with Chrome's builds.
 
 `playwright install --with-deps` needs `sudo`. The runner already has what Chromium needs.
 
@@ -64,6 +69,8 @@ on:
 permissions:
   contents: read
   id-token: write # the server needs to know which job this is
+env:
+  npm_config_audit: false # it needs POST
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -92,3 +99,5 @@ https:
     methods: [GET, HEAD]
 privileges: { sudo: false, docker: none }
 ```
+
+The Electron browser in Cypress looks for updates of its parts at `redirector.gvt1.com`. That stays blocked, and the tests work without it.

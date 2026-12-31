@@ -77,7 +77,7 @@ match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
 mode: enforce
-dns: [pypi.org, files.pythonhosted.org]
+dns: [pypi.org, files.pythonhosted.org, releases.astral.sh]
 privileges: { sudo: false, docker: none }
 ```
 
