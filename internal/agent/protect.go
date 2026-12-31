@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/georgejenkins/ci-guard/internal/api"
+	"github.com/georgejenkins/ci-guard/internal/builder"
 	"github.com/georgejenkins/ci-guard/internal/gateway"
 	"github.com/georgejenkins/ci-guard/internal/netfilter"
 	"github.com/georgejenkins/ci-guard/internal/policy"
@@ -56,7 +57,7 @@ func (a *agent) protect(ctx context.Context, c *gateway.Config, workspace string
 			return fmt.Errorf("the runner was started by an unknown program %q, so Tetragon can't tell which processes are the job's", a.runner.parent)
 		}
 		var err error
-		if p.Addresses, err = openAddresses(c.Containers); err != nil {
+		if p.Addresses, err = openAddresses(c.Containers, c.Policy.BuildProxy); err != nil {
 			return err
 		}
 	}
@@ -120,7 +121,7 @@ func (a *agent) afterInstall(ctx context.Context, installer int, root bool) {
 
 // openAddresses returns where programs may connect without the gateway. The
 // firewall has the last word about each.
-func openAddresses(containers bool) ([]netip.Prefix, error) {
+func openAddresses(containers, buildProxy bool) ([]netip.Prefix, error) {
 	// Connecting to no address at all means this VM.
 	list := []netip.Prefix{
 		netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"),
@@ -142,6 +143,8 @@ func openAddresses(containers bool) ([]netip.Prefix, error) {
 	if containers {
 		// A job can make more networks for them at any time.
 		list = append(list, netfilter.Private...)
+	} else if buildProxy {
+		list = append(list, netip.MustParsePrefix(builder.ProxyNetwork))
 	}
 	return list, nil
 }

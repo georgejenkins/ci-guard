@@ -42,6 +42,8 @@ const (
 	InsideCommand = "builder-inside"
 	// ProxyOption turns on BuildKit's proxy.
 	ProxyOption = "--proxy"
+	// ProxyNetwork is where build steps then find it. BuildKit has it built in.
+	ProxyNetwork = "10.89.0.0/16"
 
 	// firstID and countIDs are the VM's IDs for the users in an image. Nothing
 	// else uses these.

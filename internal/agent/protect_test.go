@@ -71,18 +71,18 @@ func TestReportHealth(t *testing.T) {
 }
 
 func TestOpenAddresses(t *testing.T) {
-	for _, containers := range []bool{false, true} {
-		list, err := openAddresses(containers)
+	for _, c := range []struct{ containers, buildProxy bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		list, err := openAddresses(c.containers, c.buildProxy)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for address, want := range map[string]bool{
 			"127.0.0.1": true, "::1": true, "0.0.0.0": true, "::": true, "169.254.169.254": true, "168.63.129.16": true,
-			"172.18.0.2": containers, "10.255.255.254": containers, "192.0.2.1": false, "2001:db8::1": false,
+			"172.18.0.2": c.containers, "10.255.255.254": c.containers, "10.89.0.5": c.containers || c.buildProxy, "192.0.2.1": false, "2001:db8::1": false,
 		} {
 			a := netip.MustParseAddr(address)
 			if got := slices.ContainsFunc(list, func(p netip.Prefix) bool { return p.Contains(a) }); got != want {
-				t.Errorf("%s with containers %v: got %v", address, containers, got)
+				t.Errorf("%s with %+v: got %v", address, c, got)
 			}
 		}
 	}

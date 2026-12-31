@@ -75,7 +75,7 @@ GitHub downloads all actions before the first step, and every step can write to 
 
 | Alert | Step | Program | Detail |
 | --- | --- | --- | --- |
-| Changed an action or a runner program that later steps use (blocked) | Change a later action | `bash` | `actions/checkout/3d3c42e5aac5ba805825da76410c181273ba90b1/dist/index.js` |
+| Changed an action or a runner program that later steps use (blocked) | Change a later action | `bash` | `actions/checkout/***/dist/index.js` |
 
 ## Notice settings that change later steps
 
