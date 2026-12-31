@@ -30,8 +30,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v7
-      - uses: aws-actions/configure-aws-credentials@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: arn:aws:iam::123456789012:role/deploy-site
           aws-region: eu-west-1
@@ -74,8 +74,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v7
-      - uses: aws-actions/configure-aws-credentials@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: arn:aws:iam::123456789012:role/deploy-api
           aws-region: eu-west-1

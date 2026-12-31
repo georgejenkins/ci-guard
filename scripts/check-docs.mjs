@@ -1,5 +1,6 @@
 // Checks the documentation: every link in the built site, and every policy in
-// the Markdown files.
+// the Markdown files. Also checks that every action is pinned to a commit, in
+// the workflows and examples too.
 // Usage: node scripts/check-docs.mjs SITE CI_GUARD
 import { spawnSync } from 'node:child_process'
 import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -74,8 +75,16 @@ for (const file of globSync('docs/**/*.md')) {
 
 rmSync(temp, { recursive: true })
 
+let actions = 0
+for (const file of ['README.md', ...globSync('{.github,docs,examples}/**/*.{md,yml}')]) {
+  for (const [, name, ref] of readFileSync(file, 'utf8').matchAll(/^[ -]*uses: *["']?([\w-][^\s@]*)@(<commit SHA>|[^\s"']+)/gm)) {
+    actions++
+    if (!/^(?:[0-9a-f]{40}|<commit SHA>)$/.test(ref)) problems.push(`${file}: pin ${name}@${ref} to the ID of a commit`)
+  }
+}
+
 if (problems.length > 0) {
   console.error(problems.join('\n'))
   process.exit(1)
 }
-console.log(`Checked ${links} links on ${pages.size} pages, and ${policies} policies.`)
+console.log(`Checked ${links} links on ${pages.size} pages, ${policies} policies and ${actions} uses of actions.`)

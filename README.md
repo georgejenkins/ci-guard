@@ -15,7 +15,7 @@ Make it the first step of a job. Its setup then runs before the setup of any lat
 ```yaml
 steps:
   - uses: georgejenkins/ci-guard@<commit SHA>
-  - uses: actions/checkout@v4
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
   - run: npm ci
 ```
 

@@ -14,7 +14,7 @@ jobs:
     steps:
       # Your own copy of the action, which has the server's address.
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: npm ci
       - run: npm test
 
@@ -25,7 +25,7 @@ jobs:
           curl -s --unix-socket /run/ci-guard/agent.sock http://agent/report > report.json
           jq -r '.alerts[] | "\(.name): \(.detail // "") by \(.program)"' report.json
           jq -e '.alerts == []' report.json > /dev/null
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: ci-guard-report

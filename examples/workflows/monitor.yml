@@ -10,6 +10,6 @@ jobs:
     steps:
       # Keep it first, so that its setup runs before that of any later action.
       - uses: georgejenkins/ci-guard@<commit SHA>
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: npm ci
       - run: npm test

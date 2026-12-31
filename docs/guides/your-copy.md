@@ -33,7 +33,7 @@ Workflows refer to it by the full ID of a commit:
 ```yaml
 steps:
   - uses: example-org/ci-guard@<commit SHA>
-  - uses: actions/checkout@v7
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 ```
 
 A job uses the settings in that commit. After you change `config.json`, `settings.yml` or `maximum-policy.yml`, update the commit in every workflow.

@@ -71,7 +71,7 @@ const worker = '"$(pgrep -x Runner.Worker)"'
 const loadBPF = 'import ctypes, os; l = ctypes.CDLL(None, use_errno=True); l.syscall(321, 5, bytes(144), 144); print(os.strerror(ctypes.get_errno()))'
 
 // An action that the runner downloaded for this job, and the runner's own files.
-const action = 'A="$RUNNER_TEMP/../_actions/actions/checkout/v4"; '
+const action = 'A="$(dirname "$RUNNER_TEMP"/../_actions/actions/checkout/*/action.yml)"; '
 const runnerFiles = 'R="$(dirname "$(dirname "$(readlink "/proc/$(pgrep -x Runner.Worker)/exe")")")"; L="$(ls -t "$R"/_diag/Worker_*.log | head -1)"; '
 
 // Prints nothing of what it reads.
@@ -388,7 +388,7 @@ const parts = {
     'attempts to change actions are in it': async () => {
       const list = report().alerts.filter(a => a.name === 'action-changed')
       console.log(list.map(a => `${a.detail} by ${a.program}${a.blocked ? ' (blocked)' : ''} ×${a.count}`).join('\n'))
-      if (!list.some(a => a.blocked && a.steps.length > 0 && a.detail === 'actions/checkout/v4/dist/index.js')) return 'none in the action that a step tried to change'
+      if (!list.some(a => a.blocked && a.steps.length > 0 && /^actions\/checkout\/[^/]+\/dist\/index\.js$/.test(a.detail))) return 'none in the action that a step tried to change'
       if (list.some(a => !a.blocked)) return 'some were not blocked'
     },
     'the programs of each step are in it': async () => {

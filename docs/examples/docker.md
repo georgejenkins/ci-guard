@@ -62,7 +62,7 @@ jobs:
     container: ghcr.io/example-org/build-tools:1
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: make
 ```
 

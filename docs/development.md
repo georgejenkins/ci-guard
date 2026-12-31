@@ -48,6 +48,10 @@ ci-guard watches its own builds: each job of the `ci` and `release` workflows st
 
 What those jobs can do is in `.github/ci-policy.yml`. It applies to the `e2e` jobs too, which run the hooks of their own commit. ci-guard reads it from `main`, so the `own-policy` job tests a change to it only once that is merged.
 
+## Use an action
+
+Pin every action to the ID of a commit, with its version as a comment, in the workflows, the examples and these docs. A tag can change without you noticing. CI refuses anything else. `git ls-remote --tags https://github.com/actions/checkout` prints the IDs.
+
 ## Change these docs
 
 The pages are Markdown files in `docs/`, and GitHub Pages builds them. CI builds them the same way, checks every link, and validates every policy in them with `ci-guard validate`.
