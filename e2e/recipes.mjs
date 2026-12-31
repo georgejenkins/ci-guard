@@ -77,7 +77,7 @@ const instead = {
 const uncached = [
   [/^ {4}cache: .*\n/gm, ''],
   [/^( {4})go-version-file: .*\n/gm, '$&$1cache: false\n'],
-  [/^( {4})bundler-cache: .*\n/gm, `$&$1cache-version: ${process.env.GITHUB_RUN_ID}\n`],
+  [/^( {4})bundler-cache: .*\n/gm, `$&$1cache-version: ${process.env.GITHUB_RUN_ID}-${process.env.MODE}\n`],
   [/^- uses: astral-sh\/setup-uv@.*\n/gm, '$&  with:\n    enable-cache: false\n'],
   [/^- uses: gradle\/actions\/setup-gradle@.*\n/gm, '$&  with:\n    cache-disabled: true\n'],
 ]
@@ -116,7 +116,11 @@ function prepare(id) {
   for (const name of readdirSync(workspace)) if (name !== '.git') rmSync(path.join(workspace, name), { recursive: true })
   cpSync(project, workspace, { recursive: true })
   const lock = path.join(workspace, 'package-lock.json')
-  if (existsSync(lock)) appendFileSync(lock, ' '.repeat(Number(process.env.GITHUB_RUN_ID) % 10_000))
+  if (existsSync(lock)) {
+    // Another key for the cache in each run and mode, so that everything is downloaded.
+    const run = Number(process.env.GITHUB_RUN_ID) % 10_000
+    appendFileSync(lock, ' '.repeat(2 * run + (process.env.MODE === 'enforce' ? 1 : 0)))
+  }
   mkdirSync(path.join(workspace, '.recipe'))
   const action = `name: ${id}\ndescription: ${id}\nruns:\n  using: composite\n  steps:\n${steps.replace(/^(?=.)/gm, '    ')}`
   writeFileSync(path.join(workspace, '.recipe/action.yml'), action)

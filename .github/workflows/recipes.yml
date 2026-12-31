@@ -54,6 +54,7 @@ jobs:
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     env:
       ID: ${{ matrix.id }}
+      MODE: ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -69,7 +70,6 @@ jobs:
           REPOSITORY_ID: ${{ github.repository_id }}
           OWNER_ID: ${{ github.repository_owner_id }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
-          MODE: ${{ matrix.mode }}
         run: |
           mv dist/server "$RUNNER_TEMP/server" && chmod +x "$RUNNER_TEMP/server"
           node e2e/recipes.mjs policy "$ID"

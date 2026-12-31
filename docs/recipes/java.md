@@ -80,7 +80,7 @@ match:
 mode: enforce
 dns:
   - services.gradle.org
-  - downloads.gradle.org
+  - downloads.gradle.org # checksums of wrappers that the action doesn't know
   - plugins.gradle.org
   - plugins-artifacts.gradle.org
   - repo.maven.apache.org
