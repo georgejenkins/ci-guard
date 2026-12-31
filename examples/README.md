@@ -1,6 +1,6 @@
 # Examples
 
-Complete files to copy. `example-org`, `example.com` and the numbers stand for your own. The [documentation](https://georgejenkins.github.io/ci-guard/examples/) explains each feature with a short example and shows what comes of it.
+Complete files to copy. `example-org`, `example.com` and the numbers stand for your own. The [documentation](https://georgejenkins.github.io/ci-guard/examples/) explains each feature with a short example and shows what comes of it. For tools such as npm, Maven or Terraform, copy from its [recipes](https://georgejenkins.github.io/ci-guard/recipes/).
 
 | File | Shows |
 | --- | --- |

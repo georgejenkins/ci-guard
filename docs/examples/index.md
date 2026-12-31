@@ -1,13 +1,13 @@
 ---
 title: Examples
-nav_order: 4
+nav_order: 5
 has_children: true
 has_toc: false
 ---
 
 # Examples
 
-A short example for each feature: the part of the policy, a step of a workflow, and what the job summary then shows.
+A short example for each feature: the part of the policy, a step of a workflow, and what the job summary then shows. For complete workflows and policies for tools such as npm or Terraform, see [Recipes](../recipes/index.md).
 
 ## See what a job does
 

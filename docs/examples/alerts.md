@@ -33,7 +33,7 @@ A step can read the report while the job runs. This needs no policy and works in
     curl -s --unix-socket /run/ci-guard/agent.sock http://agent/report > report.json
     jq -r '.alerts[] | "\(.name): \(.detail // "") by \(.program)"' report.json
     jq -e '.alerts == []' report.json > /dev/null
-- uses: actions/upload-artifact@v4
+- uses: actions/upload-artifact@v7
   if: always()
   with: { name: ci-guard-report, path: report.json }
 ```

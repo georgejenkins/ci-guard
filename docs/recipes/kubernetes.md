@@ -25,8 +25,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v4
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::123456789012:role/deploy-api
           aws-region: eu-west-1

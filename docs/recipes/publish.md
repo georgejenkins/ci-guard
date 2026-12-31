@@ -27,14 +27,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: npm ci --no-audit
       - run: npm run build
       - run: npm pack
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: package
           path: "*.tgz"
@@ -57,11 +57,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: package
       - run: npm publish *.tgz --access public
@@ -115,8 +115,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv build
       - run: uv publish --trusted-publishing always
 ```

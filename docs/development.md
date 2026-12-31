@@ -1,6 +1,6 @@
 ---
 title: Development
-nav_order: 8
+nav_order: 9
 ---
 
 # Development
@@ -51,3 +51,5 @@ The `hooks` job in the `e2e` workflow names a released commit. Change it after e
 The pages are Markdown files in `docs/`, and GitHub Pages builds them. CI builds them the same way, checks every link, and validates every policy in them with `ci-guard validate`.
 
 In `docs/examples/`, a step that is followed by a table is a test: the `examples` job in the `e2e` workflow runs the step, and checks that the job summary has the rows of that table. If a step needs something from the policy, add it to `e2e/examples/policy.yml` too.
+
+In `docs/recipes/`, the `recipes` workflow runs each pair of a workflow and a policy, with the project of the same name in `e2e/recipes/`. `node e2e/recipes.mjs list` prints the names.

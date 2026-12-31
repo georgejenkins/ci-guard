@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Log in
         env:
           TOKEN: ${{ github.token }}
@@ -88,8 +88,8 @@ jobs:
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm

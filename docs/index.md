@@ -36,7 +36,7 @@ Only the policy server keeps a history of events, raises alerts when a workflow 
 
 ## Find what you need
 
-- **You write workflows:** [monitor a job](get-started.md), [get a workflow ready for enforce mode](guides/enforce.md), copy [an example](examples/index.md), or look up [an error message](troubleshooting.md).
+- **You write workflows:** [monitor a job](get-started.md), [get a workflow ready for enforce mode](guides/enforce.md), copy [the recipe for your tools](recipes/index.md), or look up [an error message](troubleshooting.md).
 - **You run CI for others:** [set up the policy server](guides/policy-server.md), then read the [policy file reference](reference/policy-file.md).
 - **You review security:** start with [what it protects against, and what it doesn't](concepts/security-model.md) and [what happens when a part fails](concepts/failures.md).
 

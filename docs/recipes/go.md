@@ -8,7 +8,7 @@ nav_order: 3
 
 ## Build and test
 
-Go's proxy and checksum database fetch any module that they are asked for, from any host. A step could put a secret in the name of a module on a server of its own. So this policy lists where the modules come from:
+Go's proxy fetches any module that it is asked for, from any host. A step could put a secret in the name of a module on a server of its own. So this policy lists where the modules come from:
 
 `.github/workflows/build.yml`:
 
@@ -25,8 +25,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: go build ./...
@@ -45,9 +45,6 @@ https:
   - host: proxy.golang.org
     methods: [GET]
     paths: ["/github.com/*", "/golang.org/*", "/google.golang.org/*", "/gopkg.in/*"]
-  - host: sum.golang.org
-    methods: [GET]
-    paths: ["/tile/*", "/lookup/github.com/*", "/lookup/golang.org/*", "/lookup/google.golang.org/*", "/lookup/gopkg.in/*"]
 privileges: { sudo: false, docker: none }
 ```
 
@@ -56,5 +53,7 @@ This lists the hosts of all your modules:
 ```console
 $ go list -m all | cut -d/ -f1 | sort -u
 ```
+
+If `go.sum` is complete, Go doesn't ask its checksum database, `sum.golang.org`. `go mod tidy` keeps it so.
 
 Private modules in the same organization come from `github.com`, with `GOPRIVATE` set. That needs no further host.

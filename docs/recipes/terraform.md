@@ -20,13 +20,15 @@ on:
 permissions:
   contents: read
   id-token: write # the server needs to know which job this is
+env:
+  CHECKPOINT_DISABLE: 1 # don't look for new versions
 jobs:
   terraform:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
       - run: terraform init -input=false
       - run: terraform plan -input=false -out=plan
       - run: terraform apply -input=false plan

@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: google-github-actions/auth@v3
         with:
           project_id: example-project
@@ -50,9 +50,12 @@ dns:
   - sts.googleapis.com
   - iamcredentials.googleapis.com
   - run.googleapis.com
+  - serviceusage.googleapis.com
 https:
   - host: europe-west1-docker.pkg.dev
     paths: ["/v2/", "/v2/token", "/v2/example-project/*"]
 privileges: { sudo: false, docker: build }
 kill_on: [runner-memory-access, action-changed]
 ```
+
+`gcloud` looks for `metadata.google.internal` to find out whether it runs on Google Cloud. That stays blocked, and `gcloud` works without it.

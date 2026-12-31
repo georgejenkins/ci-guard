@@ -8,6 +8,8 @@ nav_order: 3
 
 Monitor first, turn what you saw into a policy, prepare the workflow, and then switch. This guide uses a [policy server](policy-server.md). In [standalone mode](standalone.md) the steps are the same, but each repository has its own policy file.
 
+If there is a [recipe](../recipes/index.md) for the tools that you use, start from its policy.
+
 ## 1. Collect runs
 
 Give the workflow a policy with `mode: monitor`, and let it run a few times. Include unusual runs, such as releases and scheduled jobs, because they often need other hosts.

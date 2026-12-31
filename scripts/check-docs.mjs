@@ -52,7 +52,7 @@ const validate = (kind, file) => spawnSync(guard, ['validate', ...kind, file], {
 let policies = 0
 for (const file of globSync('docs/**/*.md')) {
   const markdown = readFileSync(file, 'utf8')
-  if (/\{\{|\{%/.test(markdown)) problems.push(`${file}: Jekyll replaces {{ and {%`)
+  if (/\{\{|\{%/.test(markdown.replace(/^\{% raw %\}$.*?^\{% endraw %\}$/gms, ''))) problems.push(`${file}: Jekyll replaces {{ and {%`)
   for (const [, indent, language, block] of markdown.matchAll(/^( *)```(\w+)\n(.*?)^ *```$/gms)) {
     let text = block.replaceAll(new RegExp(`^${indent}`, 'gm'), '')
     if (language === 'json') for (const part of text.startsWith('{\n') ? [text] : text.trim().split('\n')) JSON.parse(part)

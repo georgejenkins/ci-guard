@@ -42,6 +42,8 @@ It can also say which programs steps start, switch off parts of the kernel, limi
 
 ## Examples
 
+[Recipes](docs/recipes/index.md) has complete workflows and policies for common tools, such as npm, pip, Maven, Docker, Terraform and AWS.
+
 [Examples](docs/examples/index.md) shows each feature with a policy, a step, and what the job summary then says. [examples](examples) has complete files to copy: workflows, policies, and a setup for the policy server.
 
 ## Limits

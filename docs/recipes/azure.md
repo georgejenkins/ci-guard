@@ -21,13 +21,15 @@ on:
 permissions:
   contents: read
   id-token: write
+env:
+  AZURE_CORE_COLLECT_TELEMETRY: false
 jobs:
   deploy:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v4
-      - uses: azure/login@v2
+      - uses: actions/checkout@v7
+      - uses: azure/login@v3
         with:
           client-id: 00000000-0000-0000-0000-000000000000
           tenant-id: 00000000-0000-0000-0000-000000000000
@@ -51,3 +53,5 @@ dns:
 privileges: { sudo: false, docker: none }
 kill_on: [runner-memory-access, action-changed]
 ```
+
+The Azure CLI looks for new versions at `azcliprod.blob.core.windows.net`. That stays blocked, and the CLI works without it.

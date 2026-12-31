@@ -18,13 +18,15 @@ on:
 permissions:
   contents: read
   id-token: write # the server needs to know which job this is
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
 jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
       - run: dotnet restore
@@ -43,3 +45,5 @@ mode: enforce
 dns: [api.nuget.org, builds.dotnet.microsoft.com]
 privileges: { sudo: false, docker: none }
 ```
+
+Two things stay blocked, and the build works without them. The setup asks `aka.ms` and `ci.dot.net` where to find a version, and NuGet asks certificate authorities, such as `crl3.digicert.com`, about the signatures of packages.

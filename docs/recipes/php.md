@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: composer install --no-interaction
         env:
           COMPOSER_AUTH: '{"github-oauth": {"github.com": "${{ github.token }}"}}'
@@ -45,5 +45,7 @@ mode: enforce
 dns: [repo.packagist.org]
 privileges: { sudo: false, docker: none }
 ```
+
+Composer reports each installation to `packagist.org`, which counts them. That stays blocked, and Composer works without it.
 
 `shivammathur/setup-php` needs `sudo`, so it doesn't work in enforce mode. The runner has PHP and Composer. For another version, use [a job container](../examples/docker.md#use-a-job-container).

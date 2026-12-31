@@ -15,7 +15,7 @@ for (const file of globSync('../docs/recipes/*.md', { cwd: here }).sort()) {
     let workflow
     for (const [, yaml] of section.matchAll(/^```yaml\n(.*?)^```$/gms)) {
       if (/^jobs:/m.test(yaml)) workflow = yaml
-      else if (/^version:/m.test(yaml)) recipes.set(slug(`${path.basename(file, '.md')} ${section.split('\n')[0]}`), { file, workflow, policy: yaml, section })
+      else if (/^version:/m.test(yaml)) recipes.set(slug(`${path.basename(file, '.md')} ${section.split('\n')[0]}`), { file, workflow, policy: yaml })
     }
   }
 }
@@ -34,7 +34,7 @@ const instead = {
   'github-scan-with-codeql': [['/analyze@v3', '/analyze@v3\n  with:\n    upload: never']],
   'publish-npm': [
     [/- uses: actions\/download-artifact.*?name: package\n/s, '- run: npm pack\n'],
-    ['--access public', `--access public --dry-run
+    ['npm publish *.tgz --access public', `env -u ACTIONS_ID_TOKEN_REQUEST_URL npm publish *.tgz --access public --dry-run
 - run: ${none} -X PUT https://registry.npmjs.org/@example-org%2fsample
 - run: ${none} -X POST https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@example-org%2fsample
 - run: ${none} https://fulcio.sigstore.dev/ https://rekor.sigstore.dev/ https://tuf-repo-cdn.sigstore.dev/`],
@@ -58,7 +58,15 @@ const instead = {
     [/- uses: azure\/login.*?\n(?=- run)/s, '- run: az login --service-principal --username 00000000-0000-0000-0000-000000000000 --password invalid --tenant 00000000-0000-0000-0000-000000000000 || true\n'],
     [/^(- run: az webapp .*)$/m, '$1 || true'],
   ],
-  'kubernetes-deploy-with-helm': [['helm upgrade --install api ./chart --atomic', 'helm template api ./chart']],
+  'kubernetes-deploy-with-helm': [[
+    '- run: helm upgrade --install api ./chart --atomic',
+    `- run: |
+    kubectl config set-cluster main --server=https://0123456789abcdef0123456789abcdef.gr7.eu-west-1.eks.amazonaws.com
+    kubectl config set-context main --cluster=main
+    kubectl config use-context main
+- run: helm template api ./chart
+- run: timeout 20 helm upgrade --install api ./chart --atomic || true`,
+  ]],
 }
 
 // A cache would hide what a tool downloads. Only npm's tests use one, with a new key
@@ -86,10 +94,13 @@ function policy(id) {
 // Puts the project into the workspace, with the workflow's steps as an action.
 // The steps themselves are GitHub's to run, so this can't be a script.
 function prepare(id) {
-  let steps = of(id).workflow.split(/^ {4}steps:\n/m).at(-1).replace(/^ {6}/gm, '')
+  const { workflow } = of(id)
+  let steps = workflow.split(/^ {4}steps:\n/m).at(-1).replace(/^ {6}/gm, '')
   const items = steps.split(/^(?=- )/m)
   if (!items[0].startsWith('- uses: example-org/ci-guard@')) throw new Error(`${id} doesn't start with ci-guard`)
   steps = items.slice(1).filter(s => !s.startsWith('- uses: actions/checkout@')).join('')
+  const variables = /^env:\n((?: {2}\w+: .*\n)+)/m.exec(workflow)?.[1].trimEnd().split('\n').map(v => v.trim().replace(/ #.*/, '').replace(': ', '='))
+  if (variables) steps = `- run: printf '%s\\n' ${variables.map(v => `'${v}'`).join(' ')} >> "$GITHUB_ENV"\n${steps}`
   for (const [from, to] of [...(/^(aws|kubernetes)-/.test(id) ? instead.aws : []), ...(instead[id] ?? [])]) {
     const changed = steps.replace(from, typeof to === 'string' && typeof from === 'string' ? () => to : to)
     if (changed === steps) throw new Error(`${id} has no ${from}`)
@@ -109,10 +120,18 @@ function prepare(id) {
   console.log(action)
 }
 
+// What the pages say is blocked without harm.
+const harmless = {
+  'azure-deploy-to-app-service': /^azcliprod\.blob\.core\.windows\.net/,
+  'dotnet-build-and-test': /^(?:aka\.ms|ci\.dot\.net|(?:[\w-]+\.)+(?:digicert|symantec|symcb|symcd)\.com)/,
+  'google-cloud-deploy-to-cloud-run': /^metadata\.google\.internal/,
+  'php-build-and-test': /^packagist\.org/,
+}
+
 const covers = (entry, host) => (entry.startsWith('*.') ? host.endsWith(entry.slice(1)) : entry === host)
 
 function check(id) {
-  const { section, policy: text } = of(id)
+  const { policy: text } = of(id)
   const report = JSON.parse(readFileSync(`${temp}/report.json`, 'utf8'))
   const ours = list => list.filter(x => !['runner', 'system'].includes(x.source))
   const name = x => x.name ?? x.host ?? x.hosts?.join(' or ')
@@ -129,13 +148,12 @@ function check(id) {
   const listed = [...text.matchAll(/^dns: \[(.*)\]|^ {2}- (?:host: )?([a-z0-9*.-]+\.[a-z]+)$/gm)].flatMap(m => (m[1] ?? m[2] ?? '').split(/, */)).filter(Boolean)
   const used = new Set([...lookups, ...requests, ...connections].flatMap(x => [name(x), ...(x.hosts ?? [])]).filter(Boolean))
   print('listed but not used', listed.filter(entry => ![...used].some(host => covers(entry, host))))
-  // The page may say that something is blocked on purpose.
   const problems = [
     ...lookups.filter(l => l.blocked && l.allowed !== true).map(line),
     ...requests.filter(r => r.blocked).map(line),
     ...connections.filter(c => c.blocked).map(line),
     ...report.alerts.map(a => `the alert ${a.name}, ${a.detail ?? ''}`),
-  ].filter(p => !section.includes(`\`${p.split(/[ :]/)[0]}\``))
+  ].filter(p => !harmless[id]?.test(p))
   for (const p of new Set(problems)) console.log(`::error title=${id}::${p}`)
   if (problems.length > 0) process.exit(1)
 }

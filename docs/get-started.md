@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: georgejenkins/ci-guard@<commit SHA>
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: npm ci
 ```
 
@@ -55,4 +55,5 @@ It has a table for each kind of finding:
 
 - To block what isn't allowed, make [your own copy of the action](guides/your-copy.md) and connect it to a [policy server](guides/policy-server.md), or use it in [standalone mode](guides/standalone.md).
 - To learn what an alert means, see [Alerts](reference/alerts.md).
+- To see a policy for the tools that you use, look at the [recipes](recipes/index.md).
 - To see what ci-guard can block, look at the [examples](examples/index.md).
