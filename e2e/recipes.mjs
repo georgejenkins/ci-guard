@@ -1,0 +1,145 @@
+// Runs the workflows in docs/recipes with their policies, against the small
+// projects in e2e/recipes.
+// Usage: node recipes.mjs list | policy ID | prepare ID | check ID
+import { appendFileSync, cpSync, existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import * as path from 'node:path'
+
+const { RUNNER_TEMP: temp, GITHUB_WORKSPACE: workspace } = process.env
+const here = import.meta.dirname
+const slug = text => text.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+
+// A recipe is a policy, and the workflow before it.
+const recipes = new Map()
+for (const file of globSync('../docs/recipes/*.md', { cwd: here }).sort()) {
+  for (const section of readFileSync(path.join(here, file), 'utf8').split(/^## /m).slice(1)) {
+    let workflow
+    for (const [, yaml] of section.matchAll(/^```yaml\n(.*?)^```$/gms)) {
+      if (/^jobs:/m.test(yaml)) workflow = yaml
+      else if (/^version:/m.test(yaml)) recipes.set(slug(`${path.basename(file, '.md')} ${section.split('\n')[0]}`), { file, workflow, policy: yaml, section })
+    }
+  }
+}
+
+// What a test can't do: publish, deploy, or log in to an account. It sends
+// requests that are refused instead, so that the policy still has to allow them.
+const refused = command => `${command} || true`
+const none = 'curl -sS -o /dev/null -w "%{http_code}\\n"'
+const instead = {
+  'containers-build-and-push-an-image': [[' --push .', ` . && ${refused('docker push "ghcr.io/example-org/api:$GITHUB_SHA"')}`]],
+  'github-create-a-release': [
+    ['gh release create "$GITHUB_REF_NAME" dist/* --generate-notes', refused('gh release create "$GITHUB_REF_NAME" dist/* --generate-notes')],
+    ['- run: npm run build', `- run: npm run build\n- run: ${none} -X POST "https://uploads.github.com/repos/example-org/api/releases/1/assets?name=x"`],
+  ],
+  'github-deploy-to-pages': [['- uses: actions/configure-pages@v5\n', ''], ['- uses: actions/deploy-pages@v4\n  id: deploy\n', '']],
+  'github-scan-with-codeql': [['/analyze@v3', '/analyze@v3\n  with:\n    upload: never']],
+  'publish-npm': [
+    [/- uses: actions\/download-artifact.*?name: package\n/s, '- run: npm pack\n'],
+    ['--access public', `--access public --dry-run
+- run: ${none} -X PUT https://registry.npmjs.org/@example-org%2fsample
+- run: ${none} -X POST https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@example-org%2fsample
+- run: ${none} https://fulcio.sigstore.dev/ https://rekor.sigstore.dev/ https://tuf-repo-cdn.sigstore.dev/`],
+  ],
+  'publish-pypi': [['uv publish --trusted-publishing always', `${none} -X POST https://upload.pypi.org/legacy/`]],
+  aws: [
+    [/- uses: aws-actions.*?aws-region: \S+\n/s, `- run: |
+    echo AWS_ACCESS_KEY_ID=invalid >> "$GITHUB_ENV"
+    echo AWS_SECRET_ACCESS_KEY=invalid >> "$GITHUB_ENV"
+    echo AWS_REGION=eu-west-1 >> "$GITHUB_ENV"
+- run: aws sts get-caller-identity\n`],
+    [/^((?:- | {2})run: (?:aws|docker) .*)$/gm, '$1 || true'],
+  ],
+  'google-cloud-deploy-to-cloud-run': [
+    [/- uses: google-github-actions.*?\n(?=- run)/s, `- run: |
+    echo CLOUDSDK_AUTH_ACCESS_TOKEN=invalid >> "$GITHUB_ENV"
+    echo CLOUDSDK_CORE_PROJECT=example-project >> "$GITHUB_ENV"\n`],
+    [/^(- run: (?:docker|gcloud run) .*)$/gm, '$1 || true'],
+  ],
+  'azure-deploy-to-app-service': [
+    [/- uses: azure\/login.*?\n(?=- run)/s, '- run: az login --service-principal --username 00000000-0000-0000-0000-000000000000 --password invalid --tenant 00000000-0000-0000-0000-000000000000 || true\n'],
+    [/^(- run: az webapp .*)$/m, '$1 || true'],
+  ],
+  'kubernetes-deploy-with-helm': [['helm upgrade --install api ./chart --atomic', 'helm template api ./chart']],
+}
+
+// A cache would hide what a tool downloads. Only npm's tests use one, with a new key
+// each time.
+const uncached = [
+  [/^ {4}cache: .*\n/gm, ''],
+  [/^( {4})go-version-file: .*\n/gm, '$&$1cache: false\n'],
+  [/^( {4})bundler-cache: .*\n/gm, `$&$1cache-version: ${process.env.GITHUB_RUN_ID}\n`],
+  [/^- uses: astral-sh\/setup-uv@.*\n/gm, '$&  with:\n    enable-cache: false\n'],
+  [/^- uses: gradle\/actions\/setup-gradle@.*\n/gm, '$&  with:\n    cache-disabled: true\n'],
+]
+
+const of = id => recipes.get(id) ?? (() => { throw new Error(`no recipe ${id}`) })()
+
+function policy(id) {
+  const { REPOSITORY_ID, WORKFLOW_REF, MODE } = process.env
+  const text = of(id).policy
+    .replace(/^match:\n(?: .*\n)+/m, `match:\n  repository_id: "${REPOSITORY_ID}"\n  workflow_ref: ${WORKFLOW_REF}\n`)
+    .replace(/^mode: .*/m, `mode: ${MODE || 'enforce'}`)
+  mkdirSync(`${temp}/policies`, { recursive: true })
+  writeFileSync(`${temp}/policies/recipe.yml`, text)
+  console.log(text)
+}
+
+// Puts the project into the workspace, with the workflow's steps as an action.
+// The steps themselves are GitHub's to run, so this can't be a script.
+function prepare(id) {
+  let steps = of(id).workflow.split(/^ {4}steps:\n/m).at(-1).replace(/^ {6}/gm, '')
+  const items = steps.split(/^(?=- )/m)
+  if (!items[0].startsWith('- uses: example-org/ci-guard@')) throw new Error(`${id} doesn't start with ci-guard`)
+  steps = items.slice(1).filter(s => !s.startsWith('- uses: actions/checkout@')).join('')
+  for (const [from, to] of [...(/^(aws|kubernetes)-/.test(id) ? instead.aws : []), ...(instead[id] ?? [])]) {
+    const changed = steps.replace(from, typeof to === 'string' && typeof from === 'string' ? () => to : to)
+    if (changed === steps) throw new Error(`${id} has no ${from}`)
+    steps = changed
+  }
+  if (id !== 'node-npm') for (const [from, to] of uncached) steps = steps.replace(from, to)
+  steps = steps.split(/^(?=- )/m).map(s => (/^(- | {2})run:/m.test(s) ? `${s.trimEnd()}\n  shell: bash\n` : s)).join('')
+  const project = path.join(here, 'recipes', id)
+  if (!existsSync(project)) throw new Error(`there is no project for ${id}`)
+  for (const name of readdirSync(workspace)) if (name !== '.git') rmSync(path.join(workspace, name), { recursive: true })
+  cpSync(project, workspace, { recursive: true })
+  const lock = path.join(workspace, 'package-lock.json')
+  if (existsSync(lock)) appendFileSync(lock, ' '.repeat(Number(process.env.GITHUB_RUN_ID) % 10_000))
+  mkdirSync(path.join(workspace, '.recipe'))
+  const action = `name: ${id}\ndescription: ${id}\nruns:\n  using: composite\n  steps:\n${steps.replace(/^(?=.)/gm, '    ')}`
+  writeFileSync(path.join(workspace, '.recipe/action.yml'), action)
+  console.log(action)
+}
+
+const covers = (entry, host) => (entry.startsWith('*.') ? host.endsWith(entry.slice(1)) : entry === host)
+
+function check(id) {
+  const { section, policy: text } = of(id)
+  const report = JSON.parse(readFileSync(`${temp}/report.json`, 'utf8'))
+  const ours = list => list.filter(x => !['runner', 'system'].includes(x.source))
+  const name = x => x.name ?? x.host ?? x.hosts?.join(' or ')
+  const line = x => `${name(x) || x.address}${x.port ? `:${x.port}` : ''} ${x.method_ ?? ''}${x.path ?? ''} by ${x.program}${x.reason ? `: ${x.reason}` : ''}`
+  const lookups = ours(report.lookups)
+  const requests = ours(report.requests)
+  const connections = ours(report.connections)
+  const print = (title, list) => console.log(`--- ${title}\n${[...new Set(list)].join('\n')}`)
+  print('sources', [...report.lookups, ...report.connections].map(x => x.source))
+  print('lookups', lookups.map(l => `${l.allowed === false ? 'OUTSIDE ' : ''}${l.blocked ? 'BLOCKED ' : ''}${line(l)}`))
+  print('requests', requests.map(r => `${r.blocked ? 'BLOCKED ' : ''}${r.method ?? ''} ${line(r)}`))
+  print('connections', connections.map(c => `${c.blocked ? 'BLOCKED ' : ''}${line(c)}`))
+  print('alerts', report.alerts.map(a => `${a.name} ${a.detail ?? ''} by ${a.chain?.join(' › ') ?? a.program}${a.blocked ? ' (blocked)' : ''}`))
+  const listed = [...text.matchAll(/^dns: \[(.*)\]|^ {2}- (?:host: )?([a-z0-9*.-]+\.[a-z]+)$/gm)].flatMap(m => (m[1] ?? m[2] ?? '').split(/, */)).filter(Boolean)
+  const used = new Set([...lookups, ...requests, ...connections].flatMap(x => [name(x), ...(x.hosts ?? [])]).filter(Boolean))
+  print('listed but not used', listed.filter(entry => ![...used].some(host => covers(entry, host))))
+  // The page may say that something is blocked on purpose.
+  const problems = [
+    ...lookups.filter(l => l.blocked && l.allowed !== true).map(line),
+    ...requests.filter(r => r.blocked).map(line),
+    ...connections.filter(c => c.blocked).map(line),
+    ...report.alerts.map(a => `the alert ${a.name}, ${a.detail ?? ''}`),
+  ].filter(p => !section.includes(`\`${p.split(/[ :]/)[0]}\``))
+  for (const p of new Set(problems)) console.log(`::error title=${id}::${p}`)
+  if (problems.length > 0) process.exit(1)
+}
+
+const [part, id] = process.argv.slice(2)
+if (part === 'list') console.log(JSON.stringify([...recipes.keys()]))
+else ({ policy, prepare, check })[part](id)

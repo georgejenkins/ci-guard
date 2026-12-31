@@ -1,0 +1,43 @@
+---
+title: Rust
+parent: Recipes
+nav_order: 5
+---
+
+# Rust
+
+## Build and test
+
+`.github/workflows/build.yml`:
+
+```yaml
+name: build
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write # the server needs to know which job this is
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@v4
+      - run: cargo build --locked
+      - run: cargo test --locked
+```
+
+The policy:
+
+```yaml
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
+mode: enforce
+dns: [index.crates.io, static.crates.io]
+privileges: { sudo: false, docker: none }
+```
+
+The runner has a current Rust. If the repository has a `rust-toolchain.toml`, or the job uses `rustup`, add `static.rust-lang.org`.

@@ -1,0 +1,8 @@
+{
+    "name": "example-org/sample",
+    "description": "A sample",
+    "license": "MIT",
+    "require-dev": {
+        "phpunit/phpunit": "^11.5"
+    }
+}

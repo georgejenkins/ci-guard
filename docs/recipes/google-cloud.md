@@ -1,0 +1,58 @@
+---
+title: Google Cloud
+parent: Recipes
+nav_order: 15
+---
+
+# Google Cloud
+
+{: .note }
+> Not tested with a real project: the test uses an invalid token, so Google refuses each request. The policy is in monitor mode. After a run, compare it with what [`ci-guard suggest`](../guides/enforce.md#2-suggest-a-policy) prints, and then set `mode: enforce`.
+
+## Deploy to Cloud Run
+
+Anyone can push to Artifact Registry with an account of their own, so the policy only allows your project's part of it.
+
+`.github/workflows/deploy.yml`:
+
+```yaml
+name: deploy
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: example-project
+          workload_identity_provider: projects/123456789/locations/global/workloadIdentityPools/github/providers/api
+      - run: gcloud auth configure-docker europe-west1-docker.pkg.dev --quiet
+      - run: docker build --tag "europe-west1-docker.pkg.dev/example-project/api/api:$GITHUB_SHA" --push .
+      - run: gcloud run deploy api --region europe-west1 --image "europe-west1-docker.pkg.dev/example-project/api/api:$GITHUB_SHA"
+```
+
+The policy:
+
+```yaml
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/deploy.yml@refs/heads/main
+mode: monitor
+dns:
+  - sts.googleapis.com
+  - iamcredentials.googleapis.com
+  - run.googleapis.com
+https:
+  - host: europe-west1-docker.pkg.dev
+    paths: ["/v2/", "/v2/token", "/v2/example-project/*"]
+privileges: { sudo: false, docker: build }
+kill_on: [runner-memory-access, action-changed]
+```

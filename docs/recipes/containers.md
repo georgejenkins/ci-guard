@@ -1,0 +1,117 @@
+---
+title: Containers
+parent: Recipes
+nav_order: 10
+---
+
+# Containers
+
+## Build and push an image
+
+This builds from an image on Docker Hub and pushes to GitHub's registry. Anyone can push to that registry, so the policy only allows your organization's part of it.
+
+`.github/workflows/image.yml`:
+
+{% raw %}
+```yaml
+name: image
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  packages: write
+  id-token: write # the server needs to know which job this is
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@v4
+      - name: Log in
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf %s "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - run: docker build --tag "ghcr.io/example-org/api:$GITHUB_SHA" --push .
+```
+{% endraw %}
+
+The policy:
+
+```yaml
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/image.yml@refs/heads/main
+mode: enforce
+dns:
+  - registry-1.docker.io
+  - auth.docker.io
+  # Docker Hub serves layers from one of these, by where the runner is.
+  - production.cloudfront.docker.com
+  - production.cloudflare.docker.com
+  - docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
+  # For RUN npm ci in the Dockerfile.
+  - registry.npmjs.org
+https:
+  - host: ghcr.io
+    paths: ["/token", "/v2/", "/v2/example-org/*"]
+privileges: { sudo: false, docker: build }
+```
+
+- Leave out `docker/setup-buildx-action`. `docker build` already uses BuildKit, [without root](../guides/containers.md#build-an-image).
+- `RUN` steps don't trust ci-guard's certificate, so list the hosts that they need under `dns`, or turn on [`build_proxy`](../guides/containers.md#build-an-image).
+
+## Test with a database
+
+GitHub starts the service before the first step, so its image needs no host in the policy. The steps reach it on `localhost`.
+
+`.github/workflows/test.yml`:
+
+```yaml
+name: test
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write # the server needs to know which job this is
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit
+      - run: npm test
+        env:
+          DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+```
+
+The policy:
+
+```yaml
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/test.yml@refs/heads/main
+mode: enforce
+# Steps can install packages, but not publish any.
+https:
+  - host: registry.npmjs.org
+    methods: [GET, HEAD]
+privileges: { sudo: false, docker: restricted }
+```
+
+If a step starts containers itself, for example with `docker compose` or Testcontainers, add [the registry of their images](../guides/containers.md#build-an-image).

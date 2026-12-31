@@ -1,0 +1,109 @@
+---
+title: AWS
+parent: Recipes
+nav_order: 14
+---
+
+# AWS
+
+Most AWS hostnames have the service and the region in them. Allow those that the job uses instead of `*.amazonaws.com`, where anyone can have a server or a bucket.
+
+{: .note }
+> Not tested with a real account: the test uses invalid keys, so AWS refuses each request. The policy is in monitor mode. After a run, compare it with what [`ci-guard suggest`](../guides/enforce.md#2-suggest-a-policy) prints, and then set `mode: enforce`.
+
+## Deploy a static site
+
+The bucket's name is part of the hostname. ci-guard decrypts these requests, because a program could otherwise ask the same server for another bucket.
+
+`.github/workflows/deploy.yml`:
+
+```yaml
+name: deploy
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/deploy-site
+          aws-region: eu-west-1
+      - run: aws s3 sync dist s3://example-org-site --delete
+      - run: aws cloudfront create-invalidation --distribution-id E1EXAMPLE --paths "/*"
+```
+
+The policy:
+
+```yaml
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/deploy.yml@refs/heads/main
+mode: monitor
+dns: [sts.eu-west-1.amazonaws.com]
+https:
+  - host: example-org-site.s3.eu-west-1.amazonaws.com
+  - host: cloudfront.amazonaws.com
+    methods: [POST]
+    paths: ["/2020-05-31/distribution/E1EXAMPLE/invalidation"]
+privileges: { sudo: false, docker: none }
+kill_on: [runner-memory-access, action-changed]
+```
+
+## Push an image and deploy it to ECS
+
+`.github/workflows/deploy.yml`:
+
+```yaml
+name: deploy
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/deploy-api
+          aws-region: eu-west-1
+      - name: Log in
+        run: aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+        env:
+          REGISTRY: 123456789012.dkr.ecr.eu-west-1.amazonaws.com
+      - run: docker build --tag 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:latest --push .
+      - run: aws ecs update-service --cluster main --service api --force-new-deployment
+```
+
+The policy:
+
+```yaml
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/deploy.yml@refs/heads/main
+mode: monitor
+dns:
+  - sts.eu-west-1.amazonaws.com
+  - api.ecr.eu-west-1.amazonaws.com
+  - ecs.eu-west-1.amazonaws.com
+  - 123456789012.dkr.ecr.eu-west-1.amazonaws.com
+  # ECR serves layers from this bucket, which belongs to AWS.
+  - prod-eu-west-1-starport-layer-bucket.s3.eu-west-1.amazonaws.com
+privileges: { sudo: false, docker: build }
+kill_on: [runner-memory-access, action-changed]
+```
+
+If the Dockerfile starts from an image on Docker Hub, add [its hosts](containers.md#build-and-push-an-image) too.

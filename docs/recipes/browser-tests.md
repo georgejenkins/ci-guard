@@ -1,0 +1,94 @@
+---
+title: Browser tests
+parent: Recipes
+nav_order: 9
+---
+
+# Browser tests
+
+## Playwright
+
+`.github/workflows/build.yml`:
+
+```yaml
+name: build
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write # the server needs to know which job this is
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit
+      - run: npx playwright install chromium
+      - run: npx playwright test
+```
+
+The policy:
+
+```yaml
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
+mode: enforce
+dns: [cdn.playwright.dev]
+
+# Steps can install packages, but not publish any.
+https:
+  - host: registry.npmjs.org
+    methods: [GET, HEAD]
+privileges: { sudo: false, docker: none }
+```
+
+`playwright install --with-deps` needs `sudo`. The runner already has what Chromium needs.
+
+## Cypress
+
+`.github/workflows/build.yml`:
+
+```yaml
+name: build
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write # the server needs to know which job this is
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@v4
+      - uses: cypress-io/github-action@v6
+        with:
+          start: npm start
+          wait-on: http://127.0.0.1:3000
+```
+
+The policy:
+
+```yaml
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
+mode: enforce
+dns: [download.cypress.io, cdn.cypress.io]
+
+# Steps can install packages, but not publish any.
+https:
+  - host: registry.npmjs.org
+    methods: [GET, HEAD]
+privileges: { sudo: false, docker: none }
+```

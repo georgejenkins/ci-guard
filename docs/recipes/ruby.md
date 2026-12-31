@@ -1,0 +1,49 @@
+---
+title: Ruby
+parent: Recipes
+nav_order: 7
+---
+
+# Ruby
+
+## Build and test
+
+Uploads go to the same host as downloads, so this policy only allows reading:
+
+`.github/workflows/build.yml`:
+
+```yaml
+name: build
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write # the server needs to know which job this is
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true # runs bundle install
+      - run: bundle exec rake test
+```
+
+The policy:
+
+```yaml
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
+mode: enforce
+https:
+  - host: rubygems.org
+    methods: [GET, HEAD]
+  - host: index.rubygems.org
+    methods: [GET, HEAD]
+privileges: { sudo: false, docker: none }
+```
