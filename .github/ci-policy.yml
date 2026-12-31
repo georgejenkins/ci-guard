@@ -36,3 +36,5 @@ jobs:
   e2e.yml/own-policy:
     https:
       - { host: example.com, methods: [GET] }
+  e2e.yml/publish-trial:
+    https: []
