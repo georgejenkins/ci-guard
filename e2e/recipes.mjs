@@ -123,7 +123,7 @@ function prepare(id) {
   steps = steps.replace(/- uses: actions\/download-artifact@(?:.*\n)(?: .*\n)+/, download => {
     const upload = stepsOf(jobs[0]).find(s => s.startsWith('- uses: actions/upload-artifact@'))
     const named = step => step.replace(/^ {4}name: .*/m, `    name: ${id}-${process.env.MODE}`)
-    return `- run: ${made[id]}\n${named(upload)}    retention-days: 1\n- run: rm -rf dist *.tgz\n${named(download)}`
+    return `- run: ${made[id]}\n${named(upload)}    retention-days: 1\n- run: rm -rf dist *.tgz && sleep 10 # GitHub may not list it at once\n${named(download)}`
   })
   if (variables) steps = `- run: printf '%s\\n' ${variables.map(v => `'${v}'`).join(' ')} >> "$GITHUB_ENV"\n${steps}`
   for (const [from, to] of [...(/^(aws|kubernetes)-/.test(id) ? instead.aws : []), ...(instead[id] ?? [])]) {
