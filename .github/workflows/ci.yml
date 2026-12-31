@@ -5,12 +5,36 @@ on:
 permissions:
   contents: read
 jobs:
+  build-trial:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: scripts/build-dist.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-trial
+          path: dist
   go:
+    needs: build-trial
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-trial
+          path: dist
+      - env:
+          TOKEN: ${{ github.token }}
+        run: |
+          e2e/start.sh '{"server": "", "standalone": false}'
+          rm -rf dist
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -23,28 +47,50 @@ jobs:
       - run: go test ./internal/source -run '^$' -fuzz FuzzIndex -fuzztime 20s -fuzzminimizetime 1x
       - run: docker build -t ci-guard-server .
       - run: docker run --rm --entrypoint /ci-guard ci-guard-server help
+      - if: always()
+        run: curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/summary
   # These tests make networks and mounts of their own, which needs root. In a
   # user namespace they are root only over what they make themselves. The kernel
   # offers more to attack there, so this job has nothing worth stealing.
   root-tests:
+    needs: build-trial
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}
     steps:
-      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-trial
+          path: dist
+      - env:
+          TOKEN: ${{ github.token }}
+        run: |
+          e2e/start.sh '{"server": "", "standalone": false}'
+          rm -rf dist
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: false # other jobs would use what this one saves
       # Ubuntu lets Podman make such a namespace, but not every program.
       - run: go test -race -exec 'podman unshare' ./internal/agent ./internal/docker ./internal/gateway ./internal/lockdown ./internal/resolver
+      - if: always()
+        run: curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/summary
   action:
+    needs: build-trial
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-trial
+          path: dist
+      - env:
+          TOKEN: ${{ github.token }}
+        run: |
+          e2e/start.sh '{"server": "", "standalone": false}'
+          rm -rf dist
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -66,12 +112,23 @@ jobs:
           test "$(git diff --name-only HEAD "$commit" | cut -d/ -f1 | sort -u)" = dist
           mkdir "$RUNNER_TEMP/release" && git archive v0.0.0 | tar -x -C "$RUNNER_TEMP/release"
           diff -r dist "$RUNNER_TEMP/release/dist"
+      - if: always()
+        run: curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/summary
   docs:
+    needs: build-trial
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-trial
+          path: dist
+      - env:
+          TOKEN: ${{ github.token }}
+        run: |
+          e2e/start.sh '{"server": "", "standalone": false}'
+          rm -rf dist
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -91,3 +148,5 @@ jobs:
         run: |
           docker compose config --quiet
           docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 caddy validate --config /etc/caddy/Caddyfile
+      - if: always()
+        run: curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/summary
