@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/cilium/tetragon/api/v1/tetragon"
+	"go.yaml.in/yaml/v3"
 )
 
 //go:embed policies/*.yaml
@@ -76,14 +77,13 @@ func (p *Protection) policies() ([]tracingPolicy, error) {
 		}
 	}
 	values := map[string]string{
-		"MODE": "monitor", "RUNNER": `"` + strings.Join(p.Runner, `", "`) + `"`, "RUNNER_ROOT": p.RunnerRoot,
+		"RUNNER": `"` + strings.Join(p.Runner, `", "`) + `"`, "RUNNER_ROOT": p.RunnerRoot,
 		"RUNNER_PIDS": numbers(p.RunnerPIDs, "%d"), "RUNNER_IDS": numbers(p.RunnerPIDs, `"%d"`), "GUARD_IDS": numbers(p.Guard, `"%d"`),
 	}
-	mode := tetragon.TracingPolicyMode_TP_MODE_MONITOR
-	if p.Secrets {
-		values["MODE"], mode = "enforce", tetragon.TracingPolicyMode_TP_MODE_ENFORCE
+	secrets, err := read(secretsPolicy, "protect-secrets", tetragon.TracingPolicyMode_TP_MODE_ENFORCE, values)
+	if err == nil && !p.Secrets {
+		secrets, err = secrets.withoutBlocking()
 	}
-	secrets, err := read(secretsPolicy, "protect-secrets", mode, values)
 	if err != nil || !p.Egress {
 		return []tracingPolicy{secrets}, err
 	}
@@ -99,6 +99,29 @@ func (p *Protection) policies() ([]tracingPolicy, error) {
 		"AGENT": strconv.Itoa(p.Guard[0]), "ADDRESSES": strings.Join(addresses, ", "),
 	})
 	return []tracingPolicy{secrets, egress}, err
+}
+
+// withoutBlocking leaves out what blocks. Tetragon's own monitor mode would do
+// as well, but it takes several seconds longer to load, because each hook then
+// still needs a program of its own.
+func (p tracingPolicy) withoutBlocking() (tracingPolicy, error) {
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(p.yaml), &doc); err != nil {
+		return p, err
+	}
+	spec, _ := doc["spec"].(map[string]any)
+	delete(spec, "options")
+	hooks, _ := spec["kprobes"].([]any)
+	for _, h := range hooks {
+		hook, _ := h.(map[string]any)
+		selectors, _ := hook["selectors"].([]any)
+		hook["selectors"] = slices.DeleteFunc(selectors, func(s any) bool {
+			selector, _ := s.(map[string]any)
+			return selector["matchActions"] != nil
+		})
+	}
+	data, err := yaml.Marshal(doc)
+	return tracingPolicy{p.name, string(data), tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY}, err
 }
 
 func read(name, file string, mode tetragon.TracingPolicyMode, values map[string]string) (tracingPolicy, error) {

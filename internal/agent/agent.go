@@ -41,7 +41,7 @@ const (
 	reportTimeout = 15 * time.Second
 	// startTimeout is how long the agent may take to start. That is seconds on
 	// a hosted runner, but can be minutes on a VM that is emulated.
-	startTimeout = 4 * time.Minute
+	startTimeout = 6 * time.Minute
 )
 
 // State says how far the agent is.
@@ -427,12 +427,12 @@ func (a *agent) report(ctx context.Context) *monitor.Report {
 			a.problem("Monitoring stopped working before the end of the job.")
 			fmt.Fprintln(a.log, "report:", err)
 		}
-	}
-	if lost, err := a.tetragon.Lost(ctx); err != nil {
-		a.monitor.Gap("Lost events could not be counted.")
-		fmt.Fprintln(a.log, "lost events:", err)
-	} else if lost > 0 {
-		a.monitor.Gap(fmt.Sprintf("Tetragon lost %d events.", lost))
+		if lost, err := a.tetragon.Lost(ctx); err != nil {
+			a.monitor.Gap("Lost events could not be counted.")
+			fmt.Fprintln(a.log, "lost events:", err)
+		} else if lost > 0 {
+			a.monitor.Gap(fmt.Sprintf("Tetragon lost %d events.", lost))
+		}
 	}
 	if a.events != nil {
 		if err := a.events.sync(ctx); err != nil {

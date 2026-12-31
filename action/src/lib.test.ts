@@ -107,9 +107,19 @@ test('only high-confidence alerts become warnings, once each', () => {
     lookups: [],
     requests: [],
     gaps: [],
-    alerts: [a, a, { ...a, steps: [] }, { ...a, name: 'raw-socket', high: false }],
+    alerts: [
+      a,
+      a,
+      { ...a, steps: [] },
+      { ...a, name: 'raw-socket', high: false },
+      { name: 'tampering', high: true, steps: [1], program: '', detail: 'monitoring stopped' },
+    ],
   }
-  assert.deepEqual(alertWarnings(report), ['runner-memory-access by head in step Build', 'runner-memory-access by head'])
+  assert.deepEqual(alertWarnings(report), [
+    'runner-memory-access by head in step Build',
+    'runner-memory-access by head',
+    'tampering, because monitoring stopped in step Build',
+  ])
 })
 
 test('an identity token is requested for the policy server only', async t => {

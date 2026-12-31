@@ -238,27 +238,22 @@ func TestPolicies(t *testing.T) {
 	// Without a policy in enforce mode, nothing is blocked.
 	p := protection()
 	list, err = p.policies()
-	if err != nil || len(list) != 1 || list[0].mode != tetragon.TracingPolicyMode_TP_MODE_MONITOR {
+	if err != nil || len(list) != 1 || list[0].mode != tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY {
 		t.Fatalf("got %+v, %v", list, err)
 	}
 	doc := parse(t, list[0])
-	if o := doc.Spec.Options[0]; o.Name != "policy-mode" || o.Value != "monitor" {
-		t.Errorf("got the option %+v", o)
+	if len(doc.Spec.Options) != 0 || len(doc.Spec.Kprobes) != 6 {
+		t.Errorf("got %+v", doc.Spec)
 	}
-	blocks := 0
 	for _, k := range doc.Spec.Kprobes {
-		first, last := k.Selectors[0], k.Selectors[len(k.Selectors)-1]
-		// Whatever isn't blocked still has to be reported.
-		if len(first.MatchActions) == 1 && first.MatchActions[0].Action == "Override" && len(last.MatchActions) == 0 {
-			blocks++
+		if len(k.Selectors) == 0 {
+			t.Errorf("%s: everything would match", k.Call)
 		}
-	}
-	if blocks != 6 {
-		t.Errorf("%d hooks can block and report", blocks)
-	}
-	if !strings.Contains(list[0].yaml, `"/home/runner/actions runner/.credentials"`) ||
-		!strings.Contains(list[0].yaml, `values: ["/home/runner/actions runner/bin/Runner.Worker", "/home/runner/actions runner/bin/Runner.Listener"]`) || !strings.Contains(list[0].yaml, `values: ["40", "50", "10", "11", "60"]`) {
-		t.Errorf("the runner's path or the processes are missing:\n%s", list[0].yaml)
+		for _, s := range k.Selectors {
+			if len(s.MatchActions) != 0 || len(s.MatchArgs) == 0 {
+				t.Errorf("%s: got %+v", k.Call, s)
+			}
+		}
 	}
 
 	p.Secrets, p.Egress = true, true
@@ -270,6 +265,22 @@ func TestPolicies(t *testing.T) {
 	for _, l := range list {
 		if o := parse(t, l).Spec.Options[0]; o.Name != "policy-mode" || o.Value != "enforce" || l.mode != tetragon.TracingPolicyMode_TP_MODE_ENFORCE {
 			t.Errorf("%s: got the option %+v", l.name, o)
+		}
+	}
+	for _, k := range parse(t, list[0]).Spec.Kprobes {
+		first, last := k.Selectors[0], k.Selectors[len(k.Selectors)-1]
+		// Whatever isn't blocked still has to be reported.
+		if len(first.MatchActions) != 1 || first.MatchActions[0].Action != "Override" || len(last.MatchActions) != 0 {
+			t.Errorf("%s: got %+v", k.Call, k.Selectors)
+		}
+	}
+	for _, want := range []string{
+		`"/home/runner/actions runner/.credentials"`,
+		`values: ["/home/runner/actions runner/bin/Runner.Worker", "/home/runner/actions runner/bin/Runner.Listener"]`,
+		`values: ["40", "50", "10", "11", "60"]`,
+	} {
+		if !strings.Contains(list[0].yaml, want) {
+			t.Errorf("no %s in:\n%s", want, list[0].yaml)
 		}
 	}
 	egress := parse(t, list[1]).Spec.Kprobes[0].Selectors[1]

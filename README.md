@@ -2,7 +2,7 @@
 
 Egress control and runtime monitoring for GitHub Actions.
 
-**Status: milestone 3.** In monitor mode it reports the names each step in a job looks up, what it connects to, and risky actions. In enforce mode it blocks everything that the job's policy doesn't allow.
+**Status: milestone 4.** In monitor mode it reports the names each step in a job looks up, what it connects to, and risky actions. In enforce mode it blocks everything that the job's policy doesn't allow, and raises an alert if a job goes on without it.
 
 As it comes, it only monitors. To enforce, make your own copy of the action and connect it to a [policy server](#policy-server), or use it in [standalone mode](#without-a-policy-server).
 
@@ -38,6 +38,9 @@ In monitor mode, a job gets a warning and carries on if monitoring can't start o
 | `process-memory-access` | A process attached to another process, as debuggers do. |
 | `credential-access` | A process opened an SSH key, cloud credentials or the runner's own credentials. |
 | `raw-socket` | A process opened a raw or packet socket, which can send traffic that isn't listed here. |
+| `tampering` | Something stopped ci-guard or tried to, or tried to read its memory. |
+
+"(blocked)" after an alert means that the attempt failed.
 
 ### What it leaves out
 
@@ -127,12 +130,26 @@ The error message of a refused request names the option. A job whose service con
 - Containers get the proxy's certificate in `/etc/ci-guard`, and variables such as `SSL_CERT_FILE` that lead to it. A program that ignores those fails for hosts that are limited by method or path.
 - Service containers start before the action, so they don't get the certificate, and their traffic is open until the action has started.
 
+### What Tetragon stops
+
+A policy gets these under `tetragon`. The strict default has both. They act in the kernel, on top of the firewall and the lock-down, and matter most in jobs that may use `sudo`.
+
+| | |
+| --- | --- |
+| `proxy-only-egress` | A TCP connection to anything but ports 53, 80 and 443 fails with "operation not permitted" before a packet is sent. Services on the VM still work, and so do private addresses if the policy allows containers. |
+| `protect-secrets` | Steps can't open the memory of the runner or of ci-guard, read the runner's own credential files, load eBPF programs, kernel modules or another kernel, or send signals to ci-guard. |
+
+- `protect-secrets` raises alerts in monitor mode too. Reading SSH keys or cloud credentials only raises an alert in either mode, because builds have good reasons to do it.
+- From a container, loading eBPF programs or kernel modules raises an alert and isn't blocked here. Only `docker: full` lets a container try.
+- A step that is root can get around this, for example by asking systemd to stop ci-guard. That is why the network then closes.
+
 ### When something stops
 
 | What stops | Effect |
 | --- | --- |
 | The gateway | The network stays closed until it is back, which takes less than a second. The job fails at the end. |
-| The agent | The rules stay. The job fails at the end. |
+| Monitoring, which is the agent or Tetragon | What Tetragon blocks stays blocked. Within 40 seconds the gateway cuts all connections and closes the network, except for what GitHub's runner needs to report the result. The job fails at the end. |
+| The firewall's rules | The agent sends a packet to a closed port every few seconds. If it isn't refused, there is a `tampering` alert and the job fails at the end. |
 | Setup | The network stays closed, steps lose `sudo`, and the job fails. |
 
 The end of the job is checked by a hook that runs as the job's own user. A step that got that far can tamper with the hook, but not with the network rules.
@@ -145,7 +162,7 @@ Without a policy server, the action still monitors and reports.
 
 ### Set it up
 
-1. **Create a GitHub App** in your organization with these repository permissions: Contents (read) and Actions (read). Turn its webhook off. Install it on the repositories that will use ci-guard and on the one that holds the policies. Create a private key.
+1. **Create a GitHub App** in your organization with these repository permissions: Contents (read) and Actions (read). Turn its webhook off, unless you want [alerts for jobs that never check in](#alerts-from-the-server). Install it on the repositories that will use ci-guard and on the one that holds the policies. Create a private key.
 2. **Create a private repository for central policies** that only your platform team can push to. Put one `.yml` file for each workflow in a folder, such as `policies/`. See [examples/central](examples/central), and check them with `ci-guard validate --central`.
 3. **Run the server** behind something that adds HTTPS. GitHub-hosted runners must be able to reach it over the internet.
 
@@ -182,13 +199,28 @@ If the repository has its own `.github/ci-policy.yml`, the server reads it from 
 
 `blocklist` in `settings.yml` names hosts that no job may reach, whatever its policy or mode. See [examples/central/settings.yml](examples/central/settings.yml).
 
+### Alerts from the server
+
+An agent reports to the server every 10 seconds that it still sees what the job does, and how many alerts of each kind there were. It reports a new kind of alert at once. The reports are signed with a key that only that agent has. The server writes alerts to its log as JSON lines with `"msg":"alert"`. Nothing inside a job can take them back.
+
+| Alert | Meaning |
+| --- | --- |
+| Those from [the job summary](#what-it-reports) | The agent reported them. |
+| `monitoring-stopped` | The agent says that it no longer sees what steps do. |
+| `agent-silent` | There was no report for 35 seconds, and GitHub says that the job still runs. |
+| `never-checked-in` | A job ran for 5 minutes, or to its end, without asking for its policy. |
+
+For `never-checked-in`, GitHub has to tell the server about jobs. Turn on the App's webhook with the address `https://ci-guard.example.com/v1/github/events`, a secret of at least 16 characters and the event **Workflow job**. Start the server with the same secret in `--webhook-secret-file`. It then expects every job of a repository that a central policy names, so a job that doesn't use the action raises an alert too. Jobs of pull requests from forks don't, because they can't identify themselves.
+
+With `--cancel-runs`, the server also cancels the run of a job in enforce mode that raised one of the last three. The App then needs Actions (read and write). If the run goes on after 30 seconds, the server forces it to stop.
+
 ### When something is down
 
 Once your copy of the action has a policy server, a job whose policy isn't known fails, because it might be one to enforce.
 
 | What is down | Running jobs | New jobs |
 | --- | --- | --- |
-| Policy server | Keep their policy | The agent tries for 60 seconds. The job then fails with its network closed. |
+| Policy server | Keep their policy. The server has no health reports, so it raises no alerts. | The agent tries for 60 seconds. The job then fails with its network closed. |
 | GitHub's API | Keep their policy | The same, unless the server already bound the job. |
 | The policy repository | Keep their policy | Use the last good policies, which the server keeps in `--data`. |
 
@@ -256,7 +288,8 @@ $ go run ./cmd/ci-guard explain --policies examples/central --repository example
 4. It starts the gateway, a service of its own with a DNS server, a proxy and the only access to the firewall. The kernel's firewall redirects all DNS queries and web connections to it, so programs don't need any settings.
 5. In enforce mode the agent then removes root access, puts a filter in front of Docker, and checks as the job's user that no known way to become root is left. BuildKit starts when the first image build connects. It runs in its own user and network namespaces, and the gateway is its only way out.
 6. The agent matches each event to a step. The runner's diagnostic log gives each step's name and process IDs. A process that detaches from its step keeps it. Containers don't descend from a step, so they are matched to the step that was talking to Docker at the time. Lookups and requests are matched to the program that made them by their source port.
-7. The `post` hook reads the report from the agent's socket, `/run/ci-guard/agent.sock`, and writes the job summary. The socket is read-only: nothing can change the agent through it, but any process on the VM can read the report.
+7. Every 10 seconds the agent makes sure that events still arrive, that the gateway answers and that the firewall refuses what it should. It then tells the gateway and the policy server.
+8. The `post` hook reads the report from the agent's socket, `/run/ci-guard/agent.sock`, and writes the job summary. The socket is read-only: nothing can change the agent through it, but any process on the VM can read the report.
 
 ## Development
 
@@ -266,4 +299,4 @@ $ go run ./cmd/ci-guard explain --policies examples/central --repository example
 | `npm ci && npm test` in `action/` | Action tests |
 | `scripts/build-dist.sh` | Rebuilds `dist/`, which the action runs. Commit the result; CI checks that it matches the source. |
 
-The `e2e` workflow runs the action on hosted runners. It compares the report with what the job did, tests the policy server with a real identity token, and tries in enforce mode to reach what is blocked and to become root.
+The `e2e` workflow runs the action on hosted runners. It compares the report with what the job did, tests the policy server with a real identity token, and tries in enforce mode to reach what is blocked, to become root, and as root to stop ci-guard.

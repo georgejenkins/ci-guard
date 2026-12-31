@@ -50,6 +50,12 @@ func TestReportHealth(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	go a.reportHealth(ctx, b)
 	r := <-got
+	// Something new doesn't wait for the next regular report.
+	start := time.Now()
+	a.monitor.Alert(time.Now(), monitor.Chain{{PID: 7}}, policy.AlertRunnerMemory, "", true)
+	if next := <-got; next.Number != 2 || next.Alerts[policy.AlertRunnerMemory] != 1 || time.Since(start) > api.HealthInterval/2 {
+		t.Errorf("got %+v after %v", next, time.Since(start))
+	}
 	cancel()
 	if want := (api.HealthReport{Job: "5-1", Number: 1, Alerts: map[string]int{policy.AlertTampering: 1}}); !reflect.DeepEqual(r, want) {
 		t.Errorf("got %+v, want %+v", r, want)

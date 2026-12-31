@@ -149,6 +149,17 @@ func TestHealthReports(t *testing.T) {
 	if got, want := f.alerts(), []string{AlertBlind}; !reflect.DeepEqual(got, want) {
 		t.Errorf("alerts %q, want %q", got, want)
 	}
+
+	// Without GitHub, the reports themselves say that the job goes on.
+	f.server.Watch.GitHub = nil
+	f.check(t, time.Second)
+	a.report(t, 9, false, nil)
+	f.check(t, time.Second)
+	f.check(t, api.HealthLimit+time.Second)
+	f.check(t, 10*time.Minute)
+	if n := len(f.server.Watch.jobs); n != 0 {
+		t.Errorf("%d jobs are still watched", n)
+	}
 }
 
 func TestSilentAgent(t *testing.T) {

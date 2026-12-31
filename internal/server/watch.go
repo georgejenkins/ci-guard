@@ -245,6 +245,7 @@ func (w *Watch) check(ctx context.Context, j *watched, now time.Time) {
 	log := w.Log.With(j.attrs()...)
 	w.mu.Lock()
 	missing := !j.bound && j.raised == ""
+	reports := now.Sub(j.last) <= api.HealthLimit
 	w.mu.Unlock()
 
 	var running bool
@@ -252,6 +253,8 @@ func (w *Watch) check(ctx context.Context, j *watched, now time.Time) {
 	var err error
 	mode := policy.ModeMonitor
 	switch {
+	case w.GitHub == nil && !missing && reports:
+		running = true
 	case w.GitHub == nil && !missing:
 		log.Info("the agent's reports have ended. Without a GitHub App, the server can't tell whether the job has too")
 	case w.GitHub == nil:

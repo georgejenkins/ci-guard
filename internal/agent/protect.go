@@ -85,27 +85,29 @@ func openAddresses(containers bool) ([]netip.Prefix, error) {
 // reportHealth tells the policy server every few seconds that the job is still
 // watched. The job goes on if the server is down.
 func (a *agent) reportHealth(ctx context.Context, b *binder) {
-	tick := time.NewTicker(api.HealthInterval)
+	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	var sent *api.HealthReport // the last one that arrived
+	var at time.Time           // when one was last sent
+	var n int64
 	last := ""
-	for n := int64(1); ; n++ {
-		r := &api.HealthReport{Job: b.job, Number: n, Working: !a.stopped.Load()}
-		a.mu.Lock()
-		if a.health.State == StateFailed {
-			r.Working = false
-		}
-		m := a.monitor
-		a.mu.Unlock()
-		if m != nil {
-			r.Alerts = m.AlertCounts()
-		}
-		err := b.report(ctx, r)
-		if ctx.Err() != nil {
-			return
-		}
-		if text := fmt.Sprint(err); text != last {
-			fmt.Fprintln(a.log, "health report:", text)
-			last = text
+	for {
+		if r := a.healthReport(); time.Since(at) >= api.HealthInterval || (sent != nil && isNews(sent, r)) {
+			n++
+			r.Job, r.Number = b.job, n
+			at = time.Now()
+			err := b.report(ctx, r)
+			if ctx.Err() != nil {
+				return
+			}
+			if text := fmt.Sprint(err); text != last {
+				fmt.Fprintln(a.log, "health report:", text)
+				last = text
+			}
+			// Without a server, the next attempt waits its turn.
+			if sent = r; err != nil {
+				sent = nil
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -113,6 +115,28 @@ func (a *agent) reportHealth(ctx context.Context, b *binder) {
 		case <-tick.C:
 		}
 	}
+}
+
+func (a *agent) healthReport() *api.HealthReport {
+	a.mu.Lock()
+	r := &api.HealthReport{Working: !a.stopped.Load() && a.health.State != StateFailed}
+	m := a.monitor
+	a.mu.Unlock()
+	if m != nil {
+		r.Alerts = m.AlertCounts()
+	}
+	return r
+}
+
+// isNews reports whether r has to be sent at once. The step that caused an
+// alert may be about to stop the agent.
+func isNews(sent, r *api.HealthReport) bool {
+	for name := range r.Alerts {
+		if sent.Alerts[name] == 0 {
+			return true
+		}
+	}
+	return sent.Working != r.Working
 }
 
 func (b *binder) report(ctx context.Context, r *api.HealthReport) error {

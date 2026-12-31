@@ -276,7 +276,9 @@ function alertWarnings(report) {
         if (!a.high)
             continue;
         const steps = a.steps.map(i => report.steps[i]?.name ?? 'unknown').join(' or ');
-        lines.add(`${a.name} by ${path.basename(a.program)}${steps ? ` in step ${steps}` : ''}`);
+        // ci-guard can't tell who stopped it.
+        const cause = a.program ? ` by ${path.basename(a.program)}` : a.detail ? `, because ${a.detail}` : '';
+        lines.add(`${a.name}${cause}${steps ? ` in step ${steps}` : ''}`);
     }
     // GitHub shows at most ten warnings from a step.
     return [...lines].slice(0, 9);
