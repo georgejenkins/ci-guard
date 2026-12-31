@@ -33,6 +33,11 @@ jobs:
   e2e.yml/*:
     mode: monitor
     kill_on: []
+  # It has a maximum policy, which allows example.com and enforces.
+  e2e.yml/standalone:
+    mode: monitor
+    dns: []
+    kill_on: []
   e2e.yml/own-policy:
     https:
       - { host: example.com, methods: [GET] }
