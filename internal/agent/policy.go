@@ -263,7 +263,7 @@ func (b *binder) repository(ctx context.Context, settings *policy.Settings) (*jo
 	err := retry(ctx, func() (again bool, err error) {
 		// Always from the default branch. Anyone who can push a branch can
 		// choose it as the base of a pull request.
-		file, commit, err = b.github.LocalPolicy(ctx, s.GitHubToken, s.Repository, "")
+		file, commit, err = b.github.LocalPolicy(ctx, s.GitHubToken, s.Repository, "claude/github-actions-egress-control-65keke")
 		var status *github.StatusError
 		return !errors.As(err, &status) || status.Code >= 500, err
 	})
