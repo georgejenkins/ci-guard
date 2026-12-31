@@ -150,7 +150,7 @@ A policy gets these under `tetragon`, besides [`source-integrity`](#changed-sour
 With `source-integrity` under `tetragon`, a `source-changed` alert says which program changed a file that git had checked out, in monitor and in enforce mode. It never blocks, because formatters and code generators have good reasons to change files.
 
 - It covers every work tree that git fills in the job's workspace after ci-guard started, and submodules. Files that git doesn't track don't count, and neither do changes that git makes in the step that checked them out.
-- Kernel events name the program. They begin a moment after the checkout and cover 10,000 files and folders. Other changes are found by comparing the files with git's index every 30 seconds and at the end. Such an alert has no program.
+- Kernel events name the program. They begin a few seconds after the checkout and cover 10,000 files and folders. Other changes are found by comparing the files with git's index every 30 seconds and at the end. Such an alert has no program.
 - A program that changes many files gets 20 alerts, and then one that says "more files".
 
 ### Stopping a job

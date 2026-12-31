@@ -18,6 +18,11 @@ const bash = command => {
   const r = spawnSync('bash', ['-c', command], { encoding: 'utf8', timeout: 60_000 })
   return { code: r.status ?? 'timeout', output: r.stdout + r.stderr }
 }
+// Waits until something is true.
+async function until(seconds, f) {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(500)) if (f()) return true
+  return f()
+}
 const curl = args => bash(`curl -sS -m 10 -o /dev/null -w '%{http_code}' ${args}`).output
 
 const parts = {
@@ -82,6 +87,7 @@ const parts = {
 
     const changes = report.alerts.filter(a => a.name === 'source-changed')
     console.log(changes.map(a => `${a.detail} by ${a.program} in ${a.steps.map(s => report.steps[s - 1]?.name)}${a.container ? ' (container)' : ''}`).join('\n'))
+    check('a file that changed right after the checkout', changes.some(a => a.detail === 'app/CHANGELOG.md'), JSON.stringify(changes))
     const by = (detail, program, container = false) => changes.some(a => a.detail === detail && program.test(a.program) && Boolean(a.container) === container)
     check('a file that a step appended to', by('app/README.md', /\/bash$/), JSON.stringify(changes))
     check('a file that sed replaced', by('app/package.json', /\/sed$/))
@@ -89,7 +95,7 @@ const parts = {
     check('a moved folder', by('app/src/', /\/mv$/))
     check('a file that a container changed', by('app/action.yml', /\/(busybox|sh)$/, true))
     check('git in a later step', by('app/LICENSE', /\/git$/))
-    check('nothing else', changes.every(a => ['app/README.md', 'app/package.json', 'app/LICENSE', 'app/src/', 'app/action.yml'].includes(a.detail)))
+    check('nothing else', changes.every(a => ['app/CHANGELOG.md', 'app/README.md', 'app/package.json', 'app/LICENSE', 'app/src/', 'app/action.yml'].includes(a.detail)))
 
     const args = ['suggest', '--data', data, '--repository-id', process.env.REPOSITORY_ID, '--workflow-ref', process.env.WORKFLOW_REF]
     const suggested = execFileSync(`${temp}/ci-guard`, args, { encoding: 'utf8' })
@@ -113,9 +119,11 @@ const parts = {
     const health = JSON.parse(bash('curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/health').output)
     check('the agent says why', health.stopped === 'runner-memory-access' && health.problems.some(p => p.startsWith('ci-guard stopped this job')), JSON.stringify(health))
     check('the network is closed', curl('https://example.com/').startsWith('000'))
-    check('what the runner needs stays open', curl('https://api.github.com/repos/actions/checkout -H "Authorization: Bearer $TOKEN"') === '200')
-    const log = readFileSync(`${temp}/server.log`, 'utf8')
-    check('the server knows', log.includes('"alert":"runner-memory-access"'), log)
+    // The gateway starts again with less.
+    check('what the runner needs is open', await until(10, () => curl('https://api.github.com/repos/actions/checkout -H "Authorization: Bearer $TOKEN"') === '200'))
+    check('the network stays closed', curl('https://example.com/').startsWith('000'))
+    const log = () => readFileSync(`${temp}/server.log`, 'utf8')
+    check('the server knows', await until(10, () => log().includes('"alert":"runner-memory-access"')), log())
   },
 }
 

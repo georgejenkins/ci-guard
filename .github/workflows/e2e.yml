@@ -363,6 +363,8 @@ jobs:
         with:
           repository: actions/checkout
           path: app
+      - name: Change a file at once
+        run: echo changed >> app/CHANGELOG.md
       - name: Read the files
         run: cat app/README.md app/src/*.ts | wc -l
       - name: Use the network
@@ -370,6 +372,8 @@ jobs:
       - name: Change files
         working-directory: app
         run: |
+          # It takes a few seconds until events about each file arrive.
+          sleep 10
           echo changed >> README.md
           sed -i 's/checkout/changed/' package.json
           rm LICENSE

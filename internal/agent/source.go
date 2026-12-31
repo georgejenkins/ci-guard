@@ -289,8 +289,10 @@ func (s *sources) add(ctx context.Context, index string) error {
 	if len(more) == 0 {
 		return err
 	}
-	fmt.Fprintf(s.log, "watching %d source files\n", len(names))
-	return errors.Join(err, s.tetragon.WatchFiles(ctx, more, moreFolders))
+	start := time.Now()
+	err = errors.Join(err, s.tetragon.WatchFiles(ctx, more, moreFolders))
+	fmt.Fprintf(s.log, "watching %d source files after %.1f s\n", len(names), time.Since(start).Seconds())
+	return err
 }
 
 // waitFor waits until a file was changed after a time.
