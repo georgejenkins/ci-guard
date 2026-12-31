@@ -86,6 +86,7 @@ Put it in the policy while it is still in monitor mode. Each program that is mis
 | If a step | Then |
 | --- | --- |
 | uses `sudo` to install packages | Install them without root, or use a job container that has them |
+| uses `sudo` for networks or mounts of its own, such as in tests | Run it with `podman unshare`. It is then root in a [user namespace](../reference/policy-file.md#parts-of-the-kernel), and has no power over the VM. If it connects to other ports there, leave [`proxy-only-egress`](../reference/policy-file.md#tetragon) out for that job. |
 | uses `docker/setup-buildx-action` or `docker/setup-qemu-action` | Remove those actions. `docker build` uses [BuildKit without root](containers.md). |
 | runs containers, `docker compose` or `services:` | Allow [`docker: restricted`](containers.md) for that job |
 | needs more than the others, or holds a token that the others don't need | Move it to a job of its own, with [its own rules](repository-policy.md#give-jobs-their-own-rules) |
