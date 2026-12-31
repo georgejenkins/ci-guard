@@ -18,6 +18,7 @@ type runner struct {
 	pids   []int
 	worker int    // the process that runs the job
 	exe    string // its program
+	parent string // the program that started it
 	uid    uint32 // its user
 	root   string // its folder, which varies between images
 	log    string // the open Worker_*.log
@@ -57,10 +58,20 @@ func findRunner(proc string) (*runner, error) {
 		return nil, err
 	}
 	r.uid = info.Sys().(*syscall.Stat_t).Uid
+	r.parent = parentProgram(proc, r.worker)
 	if r.log, err = openLog(filepath.Join(proc, strconv.Itoa(r.worker), "fd")); err != nil {
 		return nil, err
 	}
 	return r, nil
+}
+
+// parentProgram returns the program that started a process, if it still runs.
+func parentProgram(proc string, pid int) string {
+	status, _ := os.ReadFile(filepath.Join(proc, strconv.Itoa(pid), "status"))
+	_, after, _ := strings.Cut(string(status), "\nPPid:")
+	line, _, _ := strings.Cut(after, "\n")
+	exe, _ := os.Readlink(filepath.Join(proc, strings.TrimSpace(line), "exe"))
+	return exe
 }
 
 // tools returns the folder with the runner's copies of Node.js. The runner

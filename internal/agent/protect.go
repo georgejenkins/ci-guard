@@ -27,7 +27,7 @@ import (
 // policy lists them and is in enforce mode.
 func (a *agent) protect(ctx context.Context, c *gateway.Config) error {
 	p := &tetragon.Protection{
-		Runner: a.runner.exe, RunnerRoot: a.runner.root, RunnerPIDs: a.runner.pids,
+		Runner: []string{a.runner.exe}, RunnerRoot: a.runner.root, RunnerPIDs: a.runner.pids,
 		Guard: []int{os.Getpid(), a.tetragon.PID()},
 	}
 	if a.events != nil {
@@ -36,9 +36,15 @@ func (a *agent) protect(ctx context.Context, c *gateway.Config) error {
 			p.Guard = append(p.Guard, pid)
 		}
 	}
+	if tetragon.IsRunner(a.runner.parent) {
+		p.Runner = append(p.Runner, a.runner.parent)
+	}
 	if a.isEnforced() {
 		p.Secrets = slices.Contains(c.Policy.Tetragon, "protect-secrets")
 		p.Egress = slices.Contains(c.Policy.Tetragon, "proxy-only-egress")
+		if p.Secrets && len(p.Runner) == 1 {
+			return fmt.Errorf("the runner was started by an unknown program %q, so Tetragon can't tell which processes are the job's", a.runner.parent)
+		}
 		var err error
 		if p.Addresses, err = openAddresses(c.Containers); err != nil {
 			return err

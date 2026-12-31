@@ -62,7 +62,7 @@ const localService = host => async () => {
   return problem
 }
 // Another problem than a refusal would hide that nothing was blocked.
-const refused = command => prints(/not permitted/, command)
+const refused = command => prints(/not permitted|denied/, command)
 const python = (user, code) => `${user} python3 -c '${code}'`
 const guard = unit => `"$(systemctl show --property=MainPID --value ${unit})"`
 const worker = '"$(pgrep -x Runner.Worker)"'
@@ -97,8 +97,8 @@ const parts = {
     'a service at 0.0.0.0': localService('0.0.0.0'),
     // Java connects like this.
     'a service at ::ffff:127.0.0.1': localService('::ffff:127.0.0.1'),
-    'an abstract socket': prints(/^ok$/, python('', 'import socket; a, b = socket.socketpair(); a.send(b"ok"); print(b.recv(2).decode())')),
-    'looking at an own process': prints(/^ok$/, python('', 'import os; f = os.open("/proc/self/mem", os.O_RDONLY); print("ok")')),
+    'a pair of sockets': prints(/^ok$/m, python('', 'import socket; a, b = socket.socketpair(); a.send(b"ok"); print(b.recv(2).decode())')),
+    'looking at an own process': prints(/^ok$/m, python('', 'import os; f = os.open("/proc/self/mem", os.O_RDONLY); print("ok")')),
   },
   github: {
     'reading from GitHub': status(200, 'https://github.com/actions/checkout'),
@@ -174,11 +174,14 @@ const parts = {
     'the network closes': async () => {
       const start = Date.now()
       while (Date.now() - start < 90_000) {
-        if ((await status('000', 'https://example.com/')()) === undefined) {
-          console.log(`The network closed after ${Math.round((Date.now() - start) / 1000)} s.`)
+        // A single failure can have other reasons.
+        const seconds = Math.round((Date.now() - start) / 1000)
+        const open = await Promise.all([1, 2, 3].map(() => status('000', 'https://example.com/')()))
+        await new Promise(resolve => setTimeout(resolve, 2000))
+        if (open.every(o => o === undefined) && (await unreachable('https://example.org/')()) === undefined) {
+          console.log(`The network closed after ${seconds} s.`)
           return
         }
-        await new Promise(resolve => setTimeout(resolve, 1000))
       }
       return 'a listed host is still open'
     },

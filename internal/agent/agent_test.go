@@ -40,14 +40,21 @@ func fakeProc(t *testing.T, procs ...string) string {
 
 func TestFindRunner(t *testing.T) {
 	const root = "/home/runner/actions-runner/cached/2.339.0"
-	r, err := findRunner(fakeProc(t,
+	proc := fakeProc(t,
 		"1 /usr/lib/systemd/systemd",
 		"40 "+root+"/bin/Runner.Listener "+root+"/_diag/Runner_1.log",
 		"50 "+root+"/bin/Runner.Worker "+root+"/_diag/Worker_1-utc.log",
 		"60 /usr/bin/bash",
-	))
+	)
+	if err := os.WriteFile(filepath.Join(proc, "50", "status"), []byte("Name:\tRunner.Worker\nPid:\t50\nPPid:\t40\nTracerPid:\t0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := findRunner(proc)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if r.parent != root+"/bin/Runner.Listener" {
+		t.Errorf("the parent is %q", r.parent)
 	}
 	if !slices.Equal(r.pids, []int{40, 50}) || r.root != root || r.exe != root+"/bin/Runner.Worker" || r.log != root+"/_diag/Worker_1-utc.log" {
 		t.Errorf("got %+v", r)

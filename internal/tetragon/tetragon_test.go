@@ -169,7 +169,7 @@ func TestDetachedProcessKeepsItsStep(t *testing.T) {
 
 func protection() *Protection {
 	return &Protection{
-		Runner: "/home/runner/actions runner/bin/Runner.Worker", RunnerRoot: "/home/runner/actions runner",
+		Runner: []string{"/home/runner/actions runner/bin/Runner.Worker", "/home/runner/actions runner/bin/Runner.Listener"}, RunnerRoot: "/home/runner/actions runner",
 		RunnerPIDs: []int{40, workerPID}, Guard: []int{agentPID, 11, gatewayPID},
 	}
 }
@@ -256,7 +256,8 @@ func TestPolicies(t *testing.T) {
 	if blocks != 6 {
 		t.Errorf("%d hooks can block and report", blocks)
 	}
-	if !strings.Contains(list[0].yaml, `"/home/runner/actions runner/.credentials"`) || !strings.Contains(list[0].yaml, `values: ["40", "50", "10", "11", "60"]`) {
+	if !strings.Contains(list[0].yaml, `"/home/runner/actions runner/.credentials"`) ||
+		!strings.Contains(list[0].yaml, `values: ["/home/runner/actions runner/bin/Runner.Worker", "/home/runner/actions runner/bin/Runner.Listener"]`) || !strings.Contains(list[0].yaml, `values: ["40", "50", "10", "11", "60"]`) {
 		t.Errorf("the runner's path or the processes are missing:\n%s", list[0].yaml)
 	}
 
@@ -279,7 +280,7 @@ func TestPolicies(t *testing.T) {
 	for name, change := range map[string]func(p *Protection){
 		"path that changes the policy": func(p *Protection) { p.RunnerRoot = "/x\"\n- evil" },
 		"no runner":                    func(p *Protection) { p.RunnerPIDs = nil },
-		"no program":                   func(p *Protection) { p.Runner = "" },
+		"no program":                   func(p *Protection) { p.Runner = nil },
 	} {
 		p := protection()
 		if change(p); true {

@@ -884,7 +884,7 @@ func TestQuiet(t *testing.T) {
 	if _, _, err := get(t, client, "GET", "https://api.example/repos/example-org/x", nil); err == nil {
 		t.Error("the closed network lets the job reach what its policy allowed")
 	}
-	time.Sleep((maxQuietStart + 5) * tick)
+	time.Sleep(3 * maxQuiet * tick)
 	select {
 	case err := <-done:
 		t.Errorf("the closed gateway stopped: %v", err)

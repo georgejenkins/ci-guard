@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -48,9 +49,10 @@ func recording() (list []tracingPolicy, err error) {
 
 // Protection says what the policies that can block are for.
 type Protection struct {
-	// Runner is the program that runs the job, and RunnerRoot the runner's
-	// folder.
-	Runner, RunnerRoot string
+	// Runner is the program that runs the job and the one that started it, and
+	// RunnerRoot the runner's folder.
+	Runner     []string
+	RunnerRoot string
 	// RunnerPIDs are the processes of the runner, and Guard those of ci-guard.
 	// The first of them is the agent.
 	RunnerPIDs, Guard []int
@@ -64,17 +66,17 @@ type Protection struct {
 }
 
 func (p *Protection) policies() ([]tracingPolicy, error) {
-	if len(p.RunnerPIDs) == 0 || len(p.Guard) == 0 {
+	if len(p.Runner) == 0 || len(p.RunnerPIDs) == 0 || len(p.Guard) == 0 {
 		return nil, errors.New("the processes to protect are unknown")
 	}
-	for _, path := range []string{p.Runner, p.RunnerRoot} {
+	for _, path := range append(slices.Clone(p.Runner), p.RunnerRoot) {
 		// It goes into a quoted YAML string.
 		if path == "" || strings.ContainsAny(path, "\"\\\n{}") {
 			return nil, fmt.Errorf("unexpected characters in the runner's path %q", path)
 		}
 	}
 	values := map[string]string{
-		"MODE": "monitor", "RUNNER": p.Runner, "RUNNER_ROOT": p.RunnerRoot,
+		"MODE": "monitor", "RUNNER": `"` + strings.Join(p.Runner, `", "`) + `"`, "RUNNER_ROOT": p.RunnerRoot,
 		"RUNNER_PIDS": numbers(p.RunnerPIDs, "%d"), "RUNNER_IDS": numbers(p.RunnerPIDs, `"%d"`), "GUARD_IDS": numbers(p.Guard, `"%d"`),
 	}
 	mode := tetragon.TracingPolicyMode_TP_MODE_MONITOR

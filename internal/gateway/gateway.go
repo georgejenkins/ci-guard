@@ -78,9 +78,8 @@ const (
 	// and AliveInterval how often.
 	Alive         = "alive"
 	AliveInterval = checkInterval
-	// maxQuiet is how many checks in a row may find no such line. Starting to
-	// watch takes longer.
-	maxQuiet, maxQuietStart = 4, 30
+	// maxQuiet is how many checks in a row may find no such line.
+	maxQuiet = 4
 )
 
 // ErrQuiet means that nothing watches the job any more, so that its network has
@@ -140,7 +139,7 @@ func Run(ctx context.Context, c *Config, l net.Listener, ready func(), log io.Wr
 		} else {
 			quiet++
 		}
-		if c.enforce() && !c.closed && (quiet >= maxQuietStart || (heard > 0 && quiet >= maxQuiet)) {
+		if c.enforce() && !c.closed && (quiet >= maxQuiet) {
 			return ErrQuiet
 		}
 		if err := g.check(ctx, checkTimeout); err != nil && ctx.Err() == nil {

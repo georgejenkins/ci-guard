@@ -166,7 +166,6 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 	if a.events != nil {
 		a.events.handle = record(a.monitor)
 		go a.followGateway(ctx)
-		go a.sayAlive(ctx)
 	}
 	go a.checkHealth(ctx)
 	return nil
@@ -275,6 +274,7 @@ func (a *agent) startNetwork(ctx, startCtx context.Context, setup *Setup) (*gate
 	switch {
 	case err == nil:
 		a.events = new(events)
+		go a.sayAlive(ctx)
 	case enforce:
 		return c, errors.Join(policyErr, err)
 	default:
