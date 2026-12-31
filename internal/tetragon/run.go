@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/cilium/tetragon/api/v1/tetragon"
+	"github.com/georgejenkins/ci-guard/internal/monitor"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -135,11 +136,18 @@ func (t *Tetragon) Subscribe(ctx context.Context) (tetragon.FineGuidanceSensors_
 			// The first program of each container, and those of docker exec.
 			{
 				EventSet:          []tetragon.EventType{tetragon.EventType_PROCESS_EXEC},
-				ParentBinaryRegex: []string{`(^|/)(runc|containerd-shim[^/]*)$`},
+				ParentBinaryRegex: []string{containerRuntime},
+			},
+			// Only this event has the arguments of the dynamic loader.
+			{
+				EventSet:    []tetragon.EventType{tetragon.EventType_PROCESS_EXEC},
+				BinaryRegex: []string{monitor.Loader},
 			},
 		},
 	})
 }
+
+const containerRuntime = `(^|/)(runc|containerd-shim[^/]*)$`
 
 // Record loads the policies that record what happens.
 func (t *Tetragon) Record(ctx context.Context) error {

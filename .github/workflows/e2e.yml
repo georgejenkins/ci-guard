@@ -127,6 +127,7 @@ jobs:
         run: |
           for how in memory script deleted; do python3 e2e/hidden.py "$how"; done
           /lib64/ld-linux-x86-64.so.2 /usr/bin/python3 -c 'print("it ran")'
+          env /lib64/ld-linux-x86-64.so.2 --version > /dev/null
           ldd /usr/bin/python3
           docker run --rm -v "$PWD/e2e:/e2e:ro" python:3-alpine python3 /e2e/hidden.py memory
       - name: Settings

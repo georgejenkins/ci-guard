@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"fmt"
 	"net/netip"
-	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -60,6 +60,11 @@ func (h *Handler) Follow(s *Sources) { h.source.Store(s) }
 // before they are loaded.
 func (h *Handler) Protect(p *Protection) { h.protection.Store(p) }
 
+var (
+	byRuntime = regexp.MustCompile(containerRuntime)
+	loader    = regexp.MustCompile(monitor.Loader)
+)
+
 // Handle records one event.
 func (h *Handler) Handle(res *tetragon.GetEventsResponse) {
 	t := time.Now()
@@ -72,11 +77,16 @@ func (h *Handler) Handle(res *tetragon.GetEventsResponse) {
 		h.Monitor.Exit(t, int(p.GetPid().GetValue()), p.GetExecId())
 	case *tetragon.GetEventsResponse_ProcessExec:
 		p := ev.ProcessExec.GetProcess()
-		if strings.Contains(p.GetBinary(), "/ld-") || strings.HasSuffix(p.GetBinary(), "/uv") {
-			fmt.Fprintf(os.Stderr, "TRIAL exec at=%s pid=%d binary=%s version=%v flags=%s\n", t.Format("05.000000"), p.GetPid().GetValue(), p.GetBinary(), p.GetArguments() == "--version", p.GetFlags())
+		if byRuntime.MatchString(ev.ProcessExec.GetParent().GetBinary()) {
+			h.Monitor.Enter(t, int(p.GetPid().GetValue()), p.GetDocker())
 		}
-		h.Monitor.Enter(t, int(p.GetPid().GetValue()), p.GetDocker())
-		h.Monitor.Started(int(p.GetPid().GetValue()), p.GetArguments())
+		if loader.MatchString(p.GetBinary()) {
+			args := p.GetArguments()
+			if args == "" && strings.Contains(p.GetFlags(), "Args") {
+				args = "?" // Tetragon couldn't read them
+			}
+			h.Monitor.Loaded(t, int(p.GetPid().GetValue()), args)
+		}
 	case *tetragon.GetEventsResponse_ProcessKprobe:
 		h.kprobe(t, ev.ProcessKprobe)
 	}

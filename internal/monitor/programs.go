@@ -1,8 +1,6 @@
 package monitor
 
 import (
-	"fmt"
-	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -87,37 +85,43 @@ func (m *Monitor) Exec(t time.Time, chain Chain, s Start) {
 			m.alert(t, chain, policy.AlertHiddenProgram, loaderRan, true)
 			return
 		}
-		m.mu.Lock()
-		m.loaders[chain[0].PID] = loading{t, chain}
-		var pids []int
-		for _, p := range chain {
-			pids = append(pids, p.PID)
-		}
-		fmt.Fprintf(os.Stderr, "TRIAL loader at=%s pids=%v file=%s by=%s\n", t.Format("05.000000"), pids, s.File, chain[0].Binary)
-		m.mu.Unlock()
+		m.load(chain[0].PID, loading{at: t, chain: chain})
 	}
 }
 
 const loaderRan = "the dynamic loader ran it"
 
-// loading is a start of the dynamic loader whose arguments aren't known yet.
+// loading is what is known of a start of the dynamic loader: who starts it, or
+// else its arguments. They come in two events.
 type loading struct {
 	at    time.Time
 	chain Chain
+	args  string
 }
 
-// Started says that a process now runs its program, and with which arguments.
-// Exec comes first. uv asks the loader for its version, which runs no program.
-func (m *Monitor) Started(pid int, args string) {
+// Loaded says with which arguments a process now runs the dynamic loader. Exec
+// has the same start, a moment earlier.
+func (m *Monitor) Loaded(t time.Time, pid int, args string) {
+	m.load(pid, loading{at: t, args: strings.TrimSpace(args)})
+}
+
+// load raises an alert once both events of a start are there, in any order. uv
+// asks the loader for its version, which runs no program.
+func (m *Monitor) load(pid int, l loading) {
 	m.mu.Lock()
-	l, ok := m.loaders[pid]
-	if ok || strings.TrimSpace(args) == "--version" {
-		fmt.Fprintf(os.Stderr, "TRIAL started pid=%d waiting=%v version=%v empty=%v words=%d\n", pid, ok, strings.TrimSpace(args) == "--version", args == "", len(strings.Fields(args)))
+	start, run := m.loaders[pid], l
+	if l.chain != nil {
+		start, run = l, start
+	}
+	if start.chain == nil || run.at.IsZero() || run.at.Before(start.at) {
+		m.loaders[pid] = l
+		m.mu.Unlock()
+		return
 	}
 	delete(m.loaders, pid)
 	m.mu.Unlock()
-	if args = strings.TrimSpace(args); ok && args != "" && args != "--version" && args != "--help" {
-		m.alert(l.at, l.chain, policy.AlertHiddenProgram, loaderRan, false)
+	if run.args != "" && run.args != "--version" && run.args != "--help" {
+		m.alert(start.at, start.chain, policy.AlertHiddenProgram, loaderRan, false)
 	}
 }
 
@@ -127,7 +131,9 @@ func (m *Monitor) unseen(now time.Time) {
 	var late []loading
 	for pid, l := range m.loaders {
 		if now.Sub(l.at) > 5*time.Second {
-			late = append(late, l)
+			if l.chain != nil {
+				late = append(late, l)
+			}
 			delete(m.loaders, pid)
 		}
 	}
@@ -147,7 +153,10 @@ func IsRunnersNode(path string) bool { return runnersNode.MatchString(path) }
 // loader matches the program that the kernel starts for others. A step that
 // starts it by hand can have it run any file, and only the loader shows. ldd does
 // this too, to list a program's libraries.
-var loader = regexp.MustCompile(`/ld-(?:linux|musl|\d)[^/]*\.so(?:\.\d+)*$`)
+var loader = regexp.MustCompile(Loader)
+
+// Loader is the pattern of its path.
+const Loader = `/ld-(?:linux|musl|\d)[^/]*\.so(?:\.\d+)*$`
 
 // WatchRoot raises an alert for each program that a step runs as root after a
 // time. It is for jobs whose policy doesn't allow that.

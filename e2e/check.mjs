@@ -104,6 +104,7 @@ exactly('Environment of others', 'process-environment-access', 'cat: of the GitH
   check('hidden programs', has(/^it ran from memory$/) && has(/^its file was deleted: /) && has(/^the dynamic loader ran it$/), alerts)
   check('a hidden program in a container', has(/^it ran from memory$/, true), alerts)
   check('ldd is not one', !hidden.some(a => a.program.endsWith('/ldd')), alerts)
+  check("the loader's version is not one", !hidden.some(a => a.program.endsWith('/env')), alerts)
 }
 const tools = `${process.env.RUNNER_TEMP}/tools`
 exactly('Settings', 'risky-setting', 'tee: GITHUB_ENV sets GIT_SSH_COMMAND', `bash: ${tools} replaces unzip`)

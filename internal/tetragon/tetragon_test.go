@@ -667,6 +667,21 @@ func TestHiddenProgramEvents(t *testing.T) {
 			t.Errorf("got %+v", r.Alerts)
 		}
 	}
+	// The arguments of the dynamic loader come in an event of their own.
+	const ld = "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+	for args, want := range map[string]int{"--version": 0, "/tmp/miner": 1, "": 0, "truncated": 1} {
+		m := monitor.New(log, time.Now(), []int{workerPID})
+		h := &Handler{Monitor: m}
+		h.Handle(event("security_bprm_check", process(100, "/usr/bin/uv", "python find"), started(ld), num(1001), num(1001), num(1)))
+		p := process(100, ld, args)
+		if args == "truncated" {
+			p.Arguments, p.Flags = "", "execve errorArgs"
+		}
+		h.Handle(&tetragon.GetEventsResponse{Event: &tetragon.GetEventsResponse_ProcessExec{ProcessExec: &tetragon.ProcessExec{Process: p}}})
+		if r := m.Report(time.Now().Add(time.Minute)); len(r.Alerts) != want {
+			t.Errorf("%q: got %+v", args, r.Alerts)
+		}
+	}
 	// This one is said by name, because it has the job's secrets.
 	m := monitor.New(log, time.Now(), []int{workerPID})
 	h := &Handler{Monitor: m, Runner: []int{workerPID}}
