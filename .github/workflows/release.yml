@@ -22,7 +22,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
+      - uses: georgejenkins/ci-guard@35f1a141ea17175058c81c15c43c8c82338feb51 # v0.4.0
       - name: Check the branch and its tests
         env:
           GH_TOKEN: ${{ github.token }}
@@ -62,7 +62,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
+      - uses: georgejenkins/ci-guard@35f1a141ea17175058c81c15c43c8c82338feb51 # v0.4.0
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:

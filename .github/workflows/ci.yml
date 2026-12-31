@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
+      - uses: georgejenkins/ci-guard@35f1a141ea17175058c81c15c43c8c82338feb51 # v0.4.0
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 10
     permissions: {}
     steps:
-      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
+      - uses: georgejenkins/ci-guard@35f1a141ea17175058c81c15c43c8c82338feb51 # v0.4.0
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
+      - uses: georgejenkins/ci-guard@35f1a141ea17175058c81c15c43c8c82338feb51 # v0.4.0
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -70,7 +70,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
+      - uses: georgejenkins/ci-guard@35f1a141ea17175058c81c15c43c8c82338feb51 # v0.4.0
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
