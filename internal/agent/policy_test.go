@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -426,8 +427,11 @@ func TestRootOnly(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("this test needs root")
 	}
-	if err := rootOnly("/usr/lib"); err != nil {
-		t.Error(err)
+	// In a user namespace, the system's files seem to belong to nobody.
+	if info, _ := os.Stat("/"); info.Sys().(*syscall.Stat_t).Uid == 0 {
+		if err := rootOnly("/usr/lib"); err != nil {
+			t.Error(err)
+		}
 	}
 	if err := rootOnly(t.TempDir()); err == nil {
 		t.Error("a folder in /tmp passed")

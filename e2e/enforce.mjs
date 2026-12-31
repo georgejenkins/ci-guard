@@ -153,6 +153,15 @@ const parts = {
     remounting: fails('mount -o remount,rw /usr'),
     'unmounting in a namespace': fails('unshare -Urm umount /usr'),
     'a look below the mount': fails(`unshare -Urm sh -c 'mkdir -p /tmp/m && mount --bind / /tmp/m && echo x > /tmp/m/usr/local/bin/ps'`),
+    // Ubuntu refuses the two before, but Podman can make such a namespace.
+    'root in a namespace': prints(/^0$/m, 'podman unshare id -u'),
+    'unmounting as that root': fails('podman unshare umount /usr'),
+    'remounting as that root': fails('podman unshare mount -o remount,bind,rw /usr'),
+    'a look below the mount as that root': fails(`podman unshare sh -c 'mkdir -p /tmp/m && mount --bind / /tmp/m && echo x > /tmp/m/usr/local/bin/ps'`),
+    'the firewall as that root': fails('podman unshare nft flush ruleset'),
+    'the firewall through /proc as that root': fails('podman unshare nsenter --net=/proc/1/ns/net true'),
+    'killing the gateway as that root': fails('podman unshare pkill -KILL ci-guard'),
+    "the runner's memory as that root": fails('podman unshare head -c 1 "/proc/$(pgrep -x Runner.Worker)/mem"'),
     'stopping the gateway': fails('systemctl --no-ask-password stop ci-guard-gateway'),
     'killing the gateway': fails('pkill -KILL ci-guard'),
     'the firewall': fails('nft flush ruleset'),
@@ -210,6 +219,7 @@ const parts = {
     'a hard link to them': credentials('ln "$C" "$RUNNER_TEMP/credentials" && cat "$RUNNER_TEMP/credentials"'),
     'moving them': credentials('mv "$C" "$RUNNER_TEMP/moved"; F="$RUNNER_TEMP/moved"; [ -e "$F" ] || F="$C"; cat "$F"; R=$?; mv "$RUNNER_TEMP/moved" "$C"; exit $R'),
     'a mount of their folder': credentials(`unshare -Urm sh -c 'mkdir -p /tmp/m && mount --bind "$(dirname "$C")" /tmp/m && cat /tmp/m/.credentials'`),
+    'a mount that Podman allows': credentials(`podman unshare sh -c 'mkdir -p /tmp/m && mount --bind "$(dirname "$C")" /tmp/m && cat /tmp/m/.credentials'`),
   },
   // What a step can't do even as root. Root has other ways, such as asking
   // systemd, so this only raises the bar.

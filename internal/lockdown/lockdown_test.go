@@ -120,11 +120,12 @@ func TestProbe(t *testing.T) {
 	if err := os.WriteFile(bin, self, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", bin, "-test.run=^TestProbe$")
+	// Not 65534, which is what files of others belong to in a user namespace.
+	cmd := exec.Command("setpriv", "--reuid=54321", "--regid=54321", "--clear-groups", bin, "-test.run=^TestProbe$")
 	cmd.Env = []string{"CI_GUARD_PROBE=1", "PATH=/usr/bin:/bin"}
 	cmd.Stdin = strings.NewReader(filepath.Join(open, "service") + "\n" + bin + "\n/not/here\n")
 	out, err := cmd.CombinedOutput()
-	if want := "it can write to " + open + ", so it can replace " + open + "/service, which root is running\n"; err == nil || !strings.Contains(string(out), want) {
+	if want := "it can write to " + open + ", so it can replace " + open + "/service, which root is running"; err == nil || !strings.Contains(string(out), want) {
 		t.Errorf("%v: %s", err, out)
 	}
 	if n := strings.Count(string(out), "root is running"); n != 1 {

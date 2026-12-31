@@ -23,12 +23,32 @@ jobs:
   # It has a token that can write to this repository, and needs nothing else.
   release.yml/publish:
     https: []
-  # Its tests become root, start containers and open raw sockets.
+  # It builds the policy server's image, which fetches Go modules, and runs it.
   ci.yml/go:
-    mode: monitor
-  # It builds the site with a container.
+    dns:
+      - registry-1.docker.io
+      - auth.docker.io
+      # Docker Hub serves layers from one of these, by where the runner is.
+      - production.cloudfront.docker.com
+      - production.cloudflare.docker.com
+      - docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
+    privileges: { docker: restricted }
+    build_proxy: true
+  # Its tests are root in a user namespace. They connect to all kinds of ports in
+  # networks of their own, so only the firewall closes those of the VM.
+  ci.yml/root-tests:
+    tetragon: [protect-secrets, hidden-programs, protect-actions, source-integrity]
+    privileges: { user_namespaces: true }
+  # It builds this site and checks an example, both with containers.
   ci.yml/docs:
-    mode: monitor
+    dns:
+      - registry-1.docker.io
+      - auth.docker.io
+      # Docker Hub serves layers from one of these, by where the runner is.
+      - production.cloudfront.docker.com
+      - production.cloudflare.docker.com
+      - docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
+    privileges: { docker: restricted }
   # These test ci-guard itself, and do what would end a job.
   e2e.yml/*:
     mode: monitor
@@ -38,6 +58,7 @@ jobs:
     mode: monitor
     dns: []
     kill_on: []
+    privileges: { user_namespaces: true }
   e2e.yml/own-policy:
     https:
       - { host: example.com, methods: [GET] }

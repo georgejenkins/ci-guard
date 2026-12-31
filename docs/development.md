@@ -20,11 +20,11 @@ You need Go 1.27, and Node.js 24 for the action.
 
 ```console
 $ go test ./...
-$ go test -exec sudo ./internal/agent ./internal/docker ./internal/gateway ./internal/lockdown ./internal/resolver
+$ go test -exec 'podman unshare' ./internal/agent ./internal/docker ./internal/gateway ./internal/lockdown ./internal/resolver
 $ cd action && npm ci && npm test
 ```
 
-The second line runs the tests that need root.
+The second line runs the tests that need root, as the root user of a user namespace. They then can't change your machine. `-exec sudo` works too.
 
 The `e2e` workflow runs the action on hosted runners. It compares the report with what the job did, and tests the policy server with a real identity token. In enforce mode it tries to reach what is blocked, to become root, and as root to stop ci-guard.
 

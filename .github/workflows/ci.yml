@@ -17,13 +17,28 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
-      - run: go test -race -exec sudo ./internal/agent ./internal/docker ./internal/gateway ./internal/lockdown ./internal/resolver
       - run: go test ./internal/resolver -run '^$' -fuzz FuzzMessages -fuzztime 20s -fuzzminimizetime 1x
       - run: go test ./internal/policy -run '^$' -fuzz FuzzParse -fuzztime 20s -fuzzminimizetime 1x
       - run: go test ./internal/redact -run '^$' -fuzz FuzzArgs -fuzztime 20s -fuzzminimizetime 1x
       - run: go test ./internal/source -run '^$' -fuzz FuzzIndex -fuzztime 20s -fuzzminimizetime 1x
       - run: docker build -t ci-guard-server .
       - run: docker run --rm --entrypoint /ci-guard ci-guard-server help
+  # These tests make networks and mounts of their own, which needs root. In a
+  # user namespace they are root only over what they make themselves. The kernel
+  # offers more to attack there, so this job has nothing worth stealing.
+  root-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false # other jobs would use what this one saves
+      # Ubuntu lets Podman make such a namespace, but not every program.
+      - run: go test -race -exec 'podman unshare' ./internal/agent ./internal/docker ./internal/gateway ./internal/lockdown ./internal/resolver
   action:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
