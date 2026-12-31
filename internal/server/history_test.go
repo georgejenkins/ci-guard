@@ -246,6 +246,11 @@ func TestProgramBaseline(t *testing.T) {
 
 func TestNewNamesAreLogged(t *testing.T) {
 	f := newFixture(t)
+	f.gh.commit = "expects"
+	f.gh.files["settings.yml"] = "version: 1\nexpected_alerts: [{alert: new-destination, detail: \"*.example.net\", reason: a mirror}]\n"
+	if err := f.server.Policies.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	a := f.agent(t, nil)
 	id := &f.jobsBinding(t, a.job).Identity
 	for run := range neededRuns {
@@ -257,12 +262,12 @@ func TestNewNamesAreLogged(t *testing.T) {
 	}
 	f.alerts()
 	for n := range 3 {
-		_, res := a.events(t, &api.EventsReport{Number: int64(n + 1), Destinations: []string{"a.example.com", "evil.example"}, Programs: []string{"/usr/bin/bash", "/tmp/evil"}}, api.PurposeEvents)
-		if !slices.Equal(res.Baseline.New, []string{"evil.example"}) || !slices.Equal(res.Baseline.NewPrograms, []string{"/tmp/evil"}) {
+		_, res := a.events(t, &api.EventsReport{Number: int64(n + 1), Destinations: []string{"a.example.com", "evil.example", "m.example.net"}, Programs: []string{"/usr/bin/bash", "/tmp/evil"}}, api.PurposeEvents)
+		if !slices.Equal(res.Baseline.New, []string{"evil.example", "m.example.net"}) || !slices.Equal(res.Baseline.NewPrograms, []string{"/tmp/evil"}) {
 			t.Errorf("got %+v", res.Baseline)
 		}
 	}
-	if logs := f.logs.String(); strings.Count(logs, "detail=evil.example") != 1 || strings.Count(logs, "detail=/tmp/evil") != 1 {
+	if logs := f.logs.String(); strings.Count(logs, "detail=evil.example") != 1 || strings.Count(logs, "detail=/tmp/evil") != 1 || strings.Contains(logs, "detail=m.example.net") {
 		t.Errorf("log: %s", logs)
 	}
 	if got := f.alerts(); !slices.Equal(got, []string{policy.AlertNewDestination, policy.AlertNewProgram}) {

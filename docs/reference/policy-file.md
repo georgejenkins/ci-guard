@@ -50,6 +50,8 @@ A file must be a single YAML document of at most 256 KiB, without aliases. Unkno
 | `privileges.rare_kernel_features` | `false` stops steps from using [parts of the kernel that builds rarely need](#parts-of-the-kernel). | `true` |
 | `build_proxy` | `true` lets `RUN` steps in a Dockerfile reach decrypted hosts. The job log then shows the URLs that they request. A local file can only turn it off. | `false` |
 | `kill_on` | A list of [alerts](alerts.md) that stop the job, in enforce mode | None |
+| `credentials` | [More files with credentials](#credentials) to watch, and programs that can read them without an alert | Only [the built-in list](alerts.md#credential-files) |
+| `expected_alerts` | [Alerts that are normal](#expected_alerts) for the job | None |
 | `tls_visibility` | Reserved. It has no effect yet and is only accepted in a central policy. | `false` |
 
 In a local file, a field that is left out changes nothing. An empty list, such as `dns: []`, allows nothing.
@@ -141,6 +143,64 @@ GitHub's `ubuntu-24.04` image already limits user namespaces through AppArmor: `
 
 `docker build` isn't affected, because BuildKit doesn't run as part of a step. In containers, [Docker's default profile](https://docs.docker.com/engine/security/seccomp/) already refuses user namespaces and, in current versions, `io_uring`.
 
+### `credentials`
+
+ci-guard knows [the credential files of common tools](alerts.md#credential-files), and raises `credential-access` when another program reads one. Add your own files here, or more programs to a file that it knows:
+
+```yaml
+credentials:
+  - file: ~/.config/acme/token   # another file
+    programs: [acme]
+  - file: ~/.kube/config         # a file in the built-in list
+    programs: [k9s]
+```
+
+| Field | Value | If left out |
+| --- | --- | --- |
+| `file` | A whole path. `~/` stands for any user's home folder, and `*/` for any folder, such as `*/.config/acme/token`. No other wildcards. | An error |
+| `programs` | [Programs](#program-patterns) that can read the file without an alert | None, if no other entry has the file |
+
+If several entries have a file, the programs of all of them count. This never blocks a program, and can't take a file or a program off the built-in list. A policy can have up to 100 entries.
+
+### `expected_alerts`
+
+An alert that is normal for a job [moves to a list of its own](alerts.md#expected-alerts) and doesn't stop the job:
+
+```yaml
+expected_alerts:
+  - alert: risky-setting
+    detail: "* sets GIT_SSH_COMMAND"
+    reason: The deploy key needs its own command.
+```
+
+| Field | Value |
+| --- | --- |
+| `alert` | The [name of the alert](alerts.md#from-a-job). Those marked **high** and `action-changed` can't be expected. |
+| `program` | [The program](#program-patterns) that raises it, which is the last one that the job summary shows for the alert |
+| `detail` | What the job summary shows as its detail. A `*` stands for any text. |
+| `reason` | Why it is normal. The job summary shows it. |
+
+`alert` and `reason` are always needed, and `program`, `detail` or both. For `new-destination` and `new-program`, use only `detail`, which is the host or the program that is new.
+
+{: .warning }
+> Make an entry as narrow as you can. A malicious step that does the same thing is expected too.
+
+### Program patterns
+
+These are for `credentials` and `expected_alerts`. [`programs`](#programs) has its own rules.
+
+| Pattern | Covers |
+| --- | --- |
+| `acme` | A program with this name, in any folder |
+| `acme*` | Every program whose name begins like this |
+| `/opt/acme/bin/acme` | This path only |
+| `/opt/acme/*`, `~/tools/*`, `*/acme/bin/*` | Every program below such a folder |
+
+A program can have any name, and a step can put one at most paths. So these lists are good against mistakes and careless thieves, not careful ones.
+
+{: .note }
+> `credentials` and `expected_alerts` need a release of ci-guard after `v0.1.0`. The action of an older one ignores them, and its policy server refuses the file.
+
 ## Hostnames
 
 - Write a full name in lower case, without a scheme, port or path. IP addresses aren't allowed.
@@ -194,6 +254,10 @@ enforce_unlisted_from: 2027-06-01
 | `version` | `1` | An error |
 | `blocklist` | [Hostnames](#hostnames) that no job can reach, whatever its policy says, in monitor mode too. Hosts that the runner needs aren't allowed here. | Nothing is blocked |
 | `enforce_unlisted_from` | The date from which the strict default is enforced | It never is |
+| `credentials` | As [in a policy](#credentials), for every job | Only the built-in list |
+| `expected_alerts` | As [in a policy](#expected_alerts), for every job | None |
+
+So what your tools have in common needs to be written only once. An entry in a policy is added to these.
 
 The server uses the file beside the policies. The copy in the action is for jobs that can't identify themselves, and for standalone mode.
 
@@ -207,5 +271,9 @@ The server uses the file beside the policies. The copy in the action is for jobs
 | `programs` | Only programs that both allow and neither denies |
 | `privileges` | The stricter value of each |
 | `build_proxy` | On only if the central policy turns it on and the local one doesn't turn it off |
+| `credentials` | The files of both. The programs in a local file only count for files that neither the central policy, the settings nor the built-in list has. |
+| `expected_alerts` | Only those of the central policy and the settings |
+
+What isn't used shows in the job summary under **Requested in this repository's own policy, but not applied**.
 
 `ci-guard explain` prints the result with the source of each part.

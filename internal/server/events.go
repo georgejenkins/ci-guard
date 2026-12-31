@@ -74,6 +74,9 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, f := range found {
+		if b.Policy.Expected(f.Alert, "", f.Detail) != "" {
+			continue
+		}
 		s.Log.With(refOf(&b.Identity).attrs()...).Warn("alert", "alert", f.Alert, "from", "server", "mode", b.Policy.Mode, "detail", f.Detail)
 	}
 	writeJSON(w, http.StatusOK, res)

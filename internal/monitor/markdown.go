@@ -74,26 +74,13 @@ func (r *Report) Markdown() string {
 	}
 
 	if len(r.Alerts) > 0 {
-		b.WriteString("### Alerts\n\n| Alert | Step | Program | Detail |\n| --- | --- | --- | --- |\n")
-		alerts := grouped(r.Alerts)
-		for i, a := range alerts {
-			if i == maxRows {
-				fmt.Fprintf(&b, "\n%s not shown.\n", count(len(alerts)-maxRows, "more alert"))
-				break
-			}
-			what := alertText[a.Name]
-			if a.High {
-				what = "**" + what + "**"
-			}
-			switch {
-			case a.Blocked:
-				what += " (blocked)"
-			case r.Mode != policy.ModeEnforce && (a.Name == policy.AlertProgramNotAllowed || a.Name == policy.AlertKernelFeature):
-				what += " (enforce mode would block it)"
-			}
-			fmt.Fprintf(&b, "| %s%s | %s | %s | %s |\n", what, times(a.Count), r.stepNames(a.ReportOrigin), a.led(), names(a.details, 10))
-		}
-		b.WriteString("\n")
+		b.WriteString("### Alerts\n\n")
+		r.alertTable(&b, r.Alerts, false)
+	}
+	if n := len(r.ExpectedAlerts); n > 0 {
+		fmt.Fprintf(&b, "<details><summary>Alerts that the policy expects (%d)</summary>\n\n", n)
+		r.alertTable(&b, r.ExpectedAlerts, true)
+		b.WriteString("</details>\n\n")
 	}
 
 	r.blockedTables(&b, blocked)
@@ -169,6 +156,38 @@ func (r *Report) Markdown() string {
 	return b.String()
 }
 
+// alertTable lists alerts, with the policy's reasons if it expects them.
+func (r *Report) alertTable(b *strings.Builder, list []ReportAlert, expected bool) {
+	column, line := "", ""
+	if expected {
+		column, line = " Reason |", " --- |"
+	}
+	fmt.Fprintf(b, "| Alert | Step | Program | Detail |%s\n| --- | --- | --- | --- |%s\n", column, line)
+	alerts := grouped(list)
+	for i, a := range alerts {
+		if i == maxRows {
+			fmt.Fprintf(b, "\n%s not shown.\n", count(len(alerts)-maxRows, "more alert"))
+			break
+		}
+		what := alertText[a.Name]
+		if a.High {
+			what = "**" + what + "**"
+		}
+		switch {
+		case a.Blocked:
+			what += " (blocked)"
+		case r.Mode != policy.ModeEnforce && (a.Name == policy.AlertProgramNotAllowed || a.Name == policy.AlertKernelFeature):
+			what += " (enforce mode would block it)"
+		}
+		fmt.Fprintf(b, "| %s%s | %s | %s | %s |", what, times(a.Count), r.stepNames(a.ReportOrigin), a.led(), names(a.details, 10))
+		if expected {
+			fmt.Fprintf(b, " %s |", text(a.Expected))
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
+}
+
 // alertRow is a row in the table of alerts.
 type alertRow struct {
 	ReportAlert
@@ -193,7 +212,7 @@ func grouped(list []ReportAlert) (out []alertRow) {
 		switch a.Name {
 		case policy.AlertSourceChanged, policy.AlertActionChanged, policy.AlertNewProgram, policy.AlertRiskySetting, policy.AlertHiddenProgram,
 			policy.AlertProgramNotAllowed, policy.AlertKernelFeature:
-			k := strings.Join([]string{a.Name, strconv.FormatBool(a.Blocked), stepsKey(a.Steps), a.Container, a.Program, string(a.Source)}, "\x00")
+			k := strings.Join([]string{a.Name, strconv.FormatBool(a.Blocked), stepsKey(a.Steps), a.Container, a.Program, string(a.Source), a.Expected}, "\x00")
 			if i, ok := index[k]; ok {
 				if !slices.Contains(out[i].details, a.Detail) {
 					out[i].details = append(out[i].details, a.Detail)

@@ -23,6 +23,9 @@ type Effective struct {
 	NoRareFeatures   bool     `json:"no_rare_kernel_features,omitempty"`
 	KillOn           []string `json:"kill_on"`
 	TLSVisibility    bool     `json:"tls_visibility"`
+	// Credentials are more files to watch, beside those that ci-guard knows.
+	Credentials    []Credential    `json:"credentials,omitempty"`
+	ExpectedAlerts []ExpectedAlert `json:"expected_alerts,omitempty"`
 	// Blocklist is the platform team's list of hosts that no job may reach,
 	// whatever its policy or mode.
 	Blocklist []string `json:"blocklist,omitempty"`
@@ -53,6 +56,8 @@ func Resolve(p *Policy) Effective {
 	setList(&e.HTTPS, p.HTTPS)
 	setList(&e.Tetragon, p.Tetragon)
 	setList(&e.KillOn, p.KillOn)
+	setList(&e.Credentials, p.Credentials)
+	setList(&e.ExpectedAlerts, p.ExpectedAlerts)
 	set(&e.BuildProxy, p.BuildProxy)
 	set(&e.TLSVisibility, p.TLSVisibility)
 	if p.Privileges != nil {

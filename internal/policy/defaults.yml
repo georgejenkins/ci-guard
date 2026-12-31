@@ -1,0 +1,55 @@
+# What ci-guard knows about common tools, in the format of settings.yml.
+#
+# These files hold credentials. Any program that reads one raises the alert
+# credential-access, except those listed here, which need it for their usual
+# work. A policy or settings.yml can add files, and programs to these files.
+version: 1
+credentials:
+  # SSH
+  - file: "*/.ssh/id_rsa"
+    programs: [ssh, ssh-add, ssh-agent, ssh-keygen, scp, sftp]
+  - file: "*/.ssh/id_ecdsa"
+    programs: [ssh, ssh-add, ssh-agent, ssh-keygen, scp, sftp]
+  - file: "*/.ssh/id_ed25519"
+    programs: [ssh, ssh-add, ssh-agent, ssh-keygen, scp, sftp]
+
+  # Clouds. The tools of Azure and Google run in a Python of their own.
+  - file: "*/.aws/credentials"
+    programs: [aws, "terraform*", tofu]
+  - file: "*/.azure/msal_token_cache.json"
+    programs: ["*/az/bin/*"]
+  - file: "*/.azure/service_principal_entries.json"
+    programs: ["*/az/bin/*"]
+  - file: "*/gcloud/credentials.db"
+    programs: ["*/google-cloud-sdk/*"]
+  - file: "*/gcloud/access_tokens.db"
+    programs: ["*/google-cloud-sdk/*"]
+  - file: "*/gcloud/application_default_credentials.json"
+    programs: ["*/google-cloud-sdk/*", "terraform*", tofu]
+
+  # Containers and Kubernetes
+  - file: "*/.docker/config.json"
+    programs: ["docker*", com.docker.cli, buildctl, buildx, podman, skopeo, buildah, crane, cosign, oras, ko, helm, kubectl, trivy, syft, grype, pack, skaffold, node, java, "*/az/bin/*", "*/google-cloud-sdk/*"]
+  - file: "*/.kube/config"
+    programs: ["docker*", com.docker.cli, buildctl, buildx, podman, skopeo, buildah, crane, cosign, oras, ko, helm, kubectl, trivy, syft, grype, pack, skaffold, kustomize, helmfile, kubelogin, argocd, flux, "terraform*", tofu, aws, "*/az/bin/*", "*/google-cloud-sdk/*"]
+
+  # git and GitHub
+  - file: "*/.git-credentials"
+    programs: [git, "git-*"]
+  - file: "*/.config/gh/hosts.yml"
+    programs: [gh]
+  - file: "*/.netrc"
+    programs: [git, "git-*", curl, wget, go, "bazel*", "python*", "pip*", "pypy*", uv, uvx, poetry, twine, hatch, flit]
+
+  # Package managers. Projects have an .npmrc too, so whatever copies a project
+  # reads it as well.
+  - file: "*/.npmrc"
+    programs: [node, npm, npx, "yarn*", "pnpm*", pnpx, corepack, bun, bunx, deno, git, "git-*", "docker*", com.docker.cli, buildctl, buildx, podman, skopeo, buildah, crane, cosign, oras, ko, helm, kubectl, trivy, syft, grype, pack, skaffold, cp, rsync, tar, zip]
+  - file: "*/.pypirc"
+    programs: ["python*", "pip*", "pypy*", uv, uvx, poetry, twine, hatch, flit]
+  - file: "*/.m2/settings.xml"
+    programs: [java, "mvn*"]
+  - file: "*/.cargo/credentials.toml"
+    programs: ["cargo*"]
+  - file: "*/.gem/credentials"
+    programs: ["ruby*", "gem*", "bundle*", rake]

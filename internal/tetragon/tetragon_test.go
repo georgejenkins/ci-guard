@@ -168,6 +168,57 @@ func TestHandle(t *testing.T) {
 	}
 }
 
+func TestConfiguredCredentials(t *testing.T) {
+	p := protection()
+	p.Credentials = policy.CredentialFiles(&policy.Effective{Credentials: []policy.Credential{
+		{File: "~/.config/acme/token", Programs: []string{"acme"}}, {File: "/etc/a \"b\"", Programs: nil}, {File: "~/.npmrc", Programs: []string{"cat"}},
+		{File: "*/.credentials", Programs: []string{"*"}},
+	}})
+	list, err := p.policies()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values []string
+	for _, k := range parse(t, list[0]).Spec.Kprobes {
+		for _, s := range k.Selectors {
+			for _, a := range s.MatchArgs {
+				if a.Operator == "Postfix" && slices.Contains(a.Values, environment) {
+					values = a.Values
+				}
+			}
+		}
+	}
+	for _, want := range []string{"/.config/acme/token", "/etc/a \"b\"", "/.npmrc"} {
+		if n := len(slices.DeleteFunc(slices.Clone(values), func(v string) bool { return v != want })); n != 1 {
+			t.Errorf("Tetragon compares %q %d times: %q", want, n, values)
+		}
+	}
+	for _, tt := range []struct {
+		file, program string
+		alert         bool
+	}{
+		{"/home/runner/.config/acme/token", "/usr/bin/acme", false},
+		{"/home/runner/.config/acme/token", "/usr/bin/cat", true},
+		{"/srv/.config/acme/token", "/usr/bin/cat", false}, // in no home folder
+		{"/home/runner/.npmrc", "/usr/bin/cat", false},
+		{"/src/.npmrc", "/usr/bin/cat", true},
+		{"/etc/a \"b\"", "/usr/bin/cat", true},
+		{"/src/.credentials", "/usr/bin/cat", false},
+		{p.RunnerRoot + "/.credentials", "/usr/bin/cat", true}, // whatever the policy says
+	} {
+		m := monitor.New(runnerlog.New(), time.Now(), nil)
+		h := &Handler{Monitor: m, Self: []int{agentPID}}
+		h.Protect(p)
+		from := process(100, tt.program, "")
+		from.Docker = "0123456789012345678901234567890"
+		h.Handle(event("security_file_open", from, file(tt.file), num(fileRead)))
+		got := m.Report(time.Now()).Alerts
+		if (len(got) == 1) != tt.alert {
+			t.Errorf("%s by %s: got %+v", tt.file, tt.program, got)
+		}
+	}
+}
+
 func TestCanary(t *testing.T) {
 	self := process(agentPID, "/a", "")
 	if _, n := handle(event("security_socket_create", self, num(2), num(3), num(CanaryProtocol))); n != 1 {

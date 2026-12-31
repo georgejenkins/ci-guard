@@ -223,14 +223,15 @@ func (a *agent) flush(ctx context.Context) {
 
 // raised stops the job if its policy says so for an alert.
 func (a *agent) raised(al monitor.ReportAlert) {
-	if slices.Contains(a.killOn, al.Name) {
+	if al.Expected == "" && slices.Contains(a.killOn, al.Name) {
 		go a.stopJob(al, true)
 	}
 }
 
 // isNew handles a destination or a program that is new to the workflow.
 func (a *agent) isNew(alert, detail string, last bool) {
-	if al := (monitor.ReportAlert{Name: alert, Detail: detail}); slices.Contains(a.killOn, al.Name) {
+	al := monitor.ReportAlert{Name: alert, Detail: detail, Expected: a.policy.Expected(alert, "", detail)}
+	if al.Expected == "" && slices.Contains(a.killOn, al.Name) {
 		// At the end, only the action's own hook is left. It has to say why.
 		go a.stopJob(al, !last)
 	}

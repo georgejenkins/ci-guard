@@ -63,6 +63,14 @@ func TestExplain(t *testing.T) {
 	if err := os.WriteFile(programs, []byte("version: 1\nprograms: {allow: [/usr/bin/git], deny: [/usr/bin/nc]}\nprivileges: {user_namespaces: false}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	alerts := filepath.Join(t.TempDir(), "alerts.yml")
+	if err := os.WriteFile(alerts, []byte("version: 1\ncredentials: [{file: ~/.config/acme/token, programs: [acme]}, {file: ~/.npmrc, programs: [cat]}]\nexpected_alerts: [{alert: raw-socket, program: ping, reason: it checks hosts}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	maximum := filepath.Join(t.TempDir(), "maximum.yml")
+	if err := os.WriteFile(maximum, []byte("version: 1\nmode: enforce\ncredentials: [{file: /etc/key}]\nexpected_alerts: [{alert: raw-socket, program: ping, detail: a*, reason: it checks hosts}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	bad := filepath.Join(t.TempDir(), "bad.yml")
 	if err := os.WriteFile(bad, []byte("version: 2\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -86,6 +94,11 @@ func TestExplain(t *testing.T) {
 		}},
 		{"programs", append(ref("heads/main"), "--local", programs), 0, []string{
 			"user_namespaces off " + programs, "rare_kernel_features on strict default", "the runner's own programs allowed", "/usr/bin/git allowed " + programs, "/usr/bin/nc denied " + programs,
+		}},
+		{"alerts", []string{"explain", "--maximum", maximum, "--repository", "example-org/api", "--local", alerts}, 0, []string{
+			"/etc/key none " + maximum, "~/.config/acme/token acme " + alerts, "19 common files the tools that need them built in",
+			"raw-socket by ping about a* it checks hosts " + maximum,
+			"credentials: ~/.npmrc: programs: cat, because only", "expected_alerts: raw-socket by ping, because only",
 		}},
 		{"invalid local file", append(ref("heads/main"), "--local", bad), 1, []string{"bad.yml:1:10: error: version must be 1"}},
 		{"missing local file", append(ref("heads/main"), "--local", bad+"x"), 2, []string{"no such file"}},

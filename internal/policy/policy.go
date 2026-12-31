@@ -48,17 +48,19 @@ const (
 // differs from an empty one: an omitted list changes nothing, while an empty
 // list allows nothing.
 type Policy struct {
-	Version       int
-	Match         *Match
-	Mode          *Mode
-	DNS           *[]string
-	HTTPS         *[]HTTPSRule
-	Tetragon      *[]string
-	Programs      *Programs
-	Privileges    *Privileges
-	BuildProxy    *bool
-	KillOn        *[]string
-	TLSVisibility *bool
+	Version        int
+	Match          *Match
+	Mode           *Mode
+	DNS            *[]string
+	HTTPS          *[]HTTPSRule
+	Tetragon       *[]string
+	Programs       *Programs
+	Privileges     *Privileges
+	BuildProxy     *bool
+	KillOn         *[]string
+	TLSVisibility  *bool
+	Credentials    *[]Credential
+	ExpectedAlerts *[]ExpectedAlert
 }
 
 // Match selects the jobs a central policy applies to. Every field present must

@@ -31,7 +31,7 @@ In [your own copy of the action](your-copy.md):
    ```
 
    Check it with `ci-guard validate --maximum maximum-policy.yml`.
-3. If you want a blocklist, or strict rules for repositories without a policy, add [`settings.yml`](../reference/policy-file.md#settings-for-every-job).
+3. If you want a blocklist, strict rules for repositories without a policy, or [settings for alerts](../reference/policy-file.md#credentials) that every repository shares, add [`settings.yml`](../reference/policy-file.md#settings-for-every-job).
 4. Commit the change and use the new commit in your workflows.
 
 ## Add a policy to a repository

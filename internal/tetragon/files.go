@@ -30,53 +30,6 @@ const (
 	SettingsFolder = "_runner_file_commands"
 )
 
-// credential is a file that holds a secret.
-type credential struct {
-	end string // of its path
-	// users are the programs that need it for their usual work, as patterns for
-	// path.Match. One with a slash is a part of the program's path instead, for
-	// those that run in a Python of their own. Reading the file with another
-	// program raises an alert. A program can have any name, so this only finds
-	// those that don't pretend.
-	users []string
-}
-
-var (
-	node       = []string{"node", "npm", "npx", "yarn*", "pnpm*", "pnpx", "corepack", "bun", "bunx", "deno"}
-	git        = []string{"git", "git-*"}
-	python     = []string{"python*", "pip*", "pypy*", "uv", "uvx", "poetry", "twine", "hatch", "flit"}
-	containers = []string{"docker*", "com.docker.cli", "buildctl", "buildx", "podman", "skopeo", "buildah", "crane", "cosign", "oras", "ko", "helm", "kubectl", "trivy", "syft", "grype", "pack", "skaffold"}
-	ssh        = []string{"ssh", "ssh-add", "ssh-agent", "ssh-keygen", "scp", "sftp"}
-	azure      = []string{"/az/bin/"}
-	gcloud     = []string{"/google-cloud-sdk/"}
-	terraform  = []string{"terraform*", "tofu"}
-	kubernetes = []string{"aws", "kustomize", "helmfile", "kubelogin", "argocd", "flux"} // beside those in containers
-)
-
-// credentials are the files that are watched.
-var credentials = []credential{
-	{"/.ssh/id_rsa", ssh},
-	{"/.ssh/id_ecdsa", ssh},
-	{"/.ssh/id_ed25519", ssh},
-	{"/.aws/credentials", slices.Concat(terraform, []string{"aws"})},
-	{"/.azure/msal_token_cache.json", azure},
-	{"/.azure/service_principal_entries.json", azure},
-	{"/gcloud/credentials.db", gcloud},
-	{"/gcloud/access_tokens.db", gcloud},
-	{"/gcloud/application_default_credentials.json", slices.Concat(gcloud, terraform)},
-	{"/.kube/config", slices.Concat(containers, kubernetes, terraform, azure, gcloud)},
-	// Projects have this one too, so whatever copies a project reads it as well.
-	{"/.npmrc", slices.Concat(node, git, containers, []string{"cp", "rsync", "tar", "zip"})},
-	{"/.netrc", slices.Concat(git, python, []string{"curl", "wget", "go", "bazel*"})},
-	{"/.pypirc", python},
-	{"/.git-credentials", git},
-	{"/.docker/config.json", slices.Concat(containers, azure, gcloud, []string{"node", "java"})},
-	{"/.m2/settings.xml", []string{"java", "mvn*"}},
-	{"/.cargo/credentials.toml", []string{"cargo*"}},
-	{"/.gem/credentials", []string{"ruby*", "gem*", "bundle*", "rake"}},
-	{"/.config/gh/hosts.yml", []string{"gh"}},
-}
-
 // temporaryFolders are the names of the runner's temporary folder: on the VM, in
 // a job's container and in the container of an action.
 func temporaryFolders(vm string) []string {
@@ -87,11 +40,23 @@ func temporaryFolders(vm string) []string {
 	return list
 }
 
-func watchedEnds() (list []string) {
-	for _, c := range credentials {
-		list = append(list, c.end)
+// watchedEnds returns how the paths of the files with credentials end, in quotes.
+func (p *Protection) watchedEnds() []string {
+	ends := []string{environment}
+	for _, c := range p.credentials() {
+		if end := c.Ending(); !slices.Contains(ends, end) {
+			ends = append(ends, end)
+		}
 	}
-	return append(list, environment)
+	list, _ := quote(ends)
+	return list
+}
+
+func (p *Protection) credentials() []policy.Credential {
+	if p.Credentials == nil {
+		return policy.CredentialFiles(nil)
+	}
+	return p.Credentials
 }
 
 func watchedStarts(temp string) (list []string) {
@@ -150,26 +115,24 @@ func (h *Handler) opened(t time.Time, chain monitor.Chain, k *tetragon.ProcessKp
 		}
 		return
 	}
-	var users []string
-	if i := slices.IndexFunc(credentials, func(c credential) bool { return strings.HasSuffix(file, c.end) }); i >= 0 {
-		users = credentials[i].users
-	} else if strings.HasPrefix(name, gitCredentials) {
-		users = append(git, "node")
-	} else {
+	list := p.credentials()
+	may, watched := policy.MayRead(list, file, chain[0].Binary)
+	switch {
+	case slices.Contains(RunnerCredentials(p.RunnerRoot), file):
+		watched = false // no policy can let a program read these
+	case strings.HasPrefix(name, gitCredentials):
+		may, watched = slices.Contains([]string{"git", "node"}, program) || strings.HasPrefix(program, "git-"), true
+	case !watched && slices.ContainsFunc(list, func(c policy.Credential) bool { return strings.HasSuffix(file, c.Ending()) }):
+		return // it only ends like a file in the list, which is all that Tetragon can compare
+	}
+	if !watched {
 		// The runner's own. There may be an event about its inode number too.
 		if p.Files == nil || !slices.Contains(slices.Collect(maps.Values(p.Files.Secrets)), file) {
 			alert(policy.AlertCredentials, redact.Text(file))
 		}
 		return
 	}
-	uses := func(pattern string) bool {
-		if strings.Contains(pattern, "/") {
-			return strings.Contains(path.Clean(chain[0].Binary), pattern)
-		}
-		ok, _ := path.Match(pattern, program)
-		return ok
-	}
-	if mode&fileRead != 0 && !slices.ContainsFunc(users, uses) {
+	if mode&fileRead != 0 && !may {
 		alert(policy.AlertCredentials, redact.Text(file))
 	}
 }

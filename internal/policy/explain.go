@@ -131,6 +131,46 @@ func (l *Layers) programs() (lines []Line) {
 	return lines
 }
 
+// Alerts lists the files with credentials that a policy adds and the alerts that
+// it expects.
+func (l *Layers) Alerts() (credentials, expected []Line) {
+	from := func(central bool, local bool) string {
+		switch {
+		case local:
+			return l.LocalName
+		case central:
+			return l.CentralName
+		}
+		return SettingsFile
+	}
+	c := l.Central
+	if c == nil {
+		c = new(Policy)
+	}
+	for _, x := range l.Merged.Credentials {
+		central := c.Credentials != nil && slices.ContainsFunc(*c.Credentials, func(o Credential) bool { return reflect.DeepEqual(o, x) })
+		credentials = append(credentials, Line{x.File, text(x.Programs), from(central, x.Local)})
+	}
+	files := builtIn().Credentials
+	credentials = append(credentials, Line{fmt.Sprintf("%d common files", len(files)), "the tools that need them", "built in"})
+	for _, x := range l.Merged.ExpectedAlerts {
+		central := c.ExpectedAlerts != nil && slices.Contains(*c.ExpectedAlerts, x)
+		expected = append(expected, Line{x.describe(), x.Reason, from(central, false)})
+	}
+	return credentials, expected
+}
+
+func (x *ExpectedAlert) describe() string {
+	s := x.Alert
+	if x.Program != "" {
+		s += " by " + x.Program
+	}
+	if x.Detail != "" {
+		s += " about " + x.Detail
+	}
+	return s
+}
+
 func httpsHosts(rules []HTTPSRule) (out []string) {
 	for _, r := range rules {
 		out = append(out, r.Host)

@@ -116,7 +116,7 @@ func (p *parser) document(data []byte) *yaml.Node {
 func (p *parser) policy(root *yaml.Node) *Policy {
 	pol := &Policy{}
 	fields, ok := p.mapping(root, "the policy", "version", "match", "mode", "dns", "https",
-		"tetragon", "programs", "privileges", "build_proxy", "kill_on", "tls_visibility")
+		"tetragon", "programs", "privileges", "build_proxy", "kill_on", "credentials", "expected_alerts", "tls_visibility")
 	if !ok {
 		return pol
 	}
@@ -176,6 +176,12 @@ func (p *parser) policy(root *yaml.Node) *Policy {
 	}
 	if n := fields["kill_on"]; n != nil {
 		pol.KillOn = p.enumList(n, "kill_on", Alerts)
+	}
+	if n := fields["credentials"]; n != nil {
+		pol.Credentials = p.credentials(n)
+	}
+	if n := fields["expected_alerts"]; n != nil {
+		pol.ExpectedAlerts = p.expectedAlerts(n)
 	}
 	if n := fields["tls_visibility"]; n != nil {
 		pol.TLSVisibility = p.boolean(n, "tls_visibility")

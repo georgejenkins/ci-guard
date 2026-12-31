@@ -51,9 +51,8 @@ type Baseline struct {
 // traffic that began after a time, because its names may not be known yet.
 func (r *Report) Events(until time.Time) []Event {
 	var out []Event
-	for i := range r.Alerts {
-		a := &r.Alerts[i]
-		out = append(out, Event{ID: id("alert", a.Name, a.Detail, a.Program, a.Container, a.Blocked, a.First), Alert: a})
+	for _, a := range slices.Concat(r.Alerts, r.ExpectedAlerts) {
+		out = append(out, Event{ID: id("alert", a.Name, a.Detail, a.Program, a.Container, a.Blocked, a.First), Alert: &a})
 	}
 	for _, g := range r.Gaps {
 		out = append(out, Event{ID: id("gap", g), Gap: g})

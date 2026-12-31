@@ -39,9 +39,10 @@ In a container, what `protect-secrets` and `hidden-programs` cover is reported a
 | File | Programs that raise no alert |
 | --- | --- |
 | The runner's own credentials | None |
-| `~/.ssh/id_rsa`, `id_ecdsa` and `id_ed25519` | `ssh`, `scp`, `ssh-add` and others of OpenSSH |
+| `~/.ssh/id_rsa`, `~/.ssh/id_ecdsa` and `~/.ssh/id_ed25519` | `ssh`, `scp`, `ssh-add` and others of OpenSSH |
 | `~/.aws/credentials` | The AWS CLI, Terraform |
-| The token files of the Azure CLI and of `gcloud` | The same tool, and Terraform for `gcloud`'s default credentials |
+| `~/.azure/msal_token_cache.json`, `~/.azure/service_principal_entries.json` | The Azure CLI |
+| `gcloud/credentials.db`, `gcloud/access_tokens.db`, `gcloud/application_default_credentials.json` | `gcloud`, and Terraform for the last one |
 | `~/.kube/config` | `kubectl`, Helm and other tools for Kubernetes, the CLIs of AWS, Azure and Google Cloud, Terraform |
 | The token that `actions/checkout` keeps in the runner's temporary folder | git and Node.js |
 | `.npmrc` | Node.js and its package managers, git, Docker and other image tools, and `cp`, `rsync`, `tar` and `zip`, because projects have such a file too |
@@ -50,6 +51,8 @@ In a container, what `protect-secrets` and `hidden-programs` cover is reported a
 | `~/.pypirc` | Python and its package managers |
 | `~/.git-credentials`, `~/.config/gh/hosts.yml` | git, and `gh` |
 | `~/.m2/settings.xml`, `~/.cargo/credentials.toml`, `~/.gem/credentials` | Java and Maven, Cargo, Ruby and Bundler |
+
+A file counts in every folder, not only in the home folder. Apart from the runner's own and the one of `actions/checkout`, the list comes from [defaults.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/internal/policy/defaults.yml). A policy can add files to it, and programs to its files, with [`credentials`](policy-file.md#credentials).
 
 Only reading counts, so a step can write such a file. ci-guard goes by the program's name. A malicious program can call itself `node`, and a script that Node.js runs is Node.js. So this finds careless thieves, not careful ones.
 
@@ -78,7 +81,17 @@ A step can set variables and add folders to `PATH` for later steps, with `GITHUB
 - **`ACTIONS_ALLOW_UNSECURE_COMMANDS`**, which lets a step's output set variables.
 - **Programs in `PATH`:** a folder that a step added has a program such as `git`, `bash`, `curl` or `tar`, or gets one later. The same goes for folders of `PATH` in the home folder, such as `~/.local/bin`.
 
-Some actions have a good reason to do this. One that sets up a deploy key often sets `GIT_SSH_COMMAND`, for example.
+Some actions have a good reason to do this. One that sets up a deploy key often sets `GIT_SSH_COMMAND`, for example. Your policy can [expect that alert](#expected-alerts).
+
+### Expected alerts
+
+If a build has a good reason for an alert, list it under [`expected_alerts`](policy-file.md#expected_alerts) in the policy, with the reason. Then it:
+
+- moves to **Alerts that the policy expects** in the job summary, with the reason
+- doesn't stop a job through `kill_on`
+- isn't in the server's log. The server's history keeps it.
+
+It changes nothing about what is blocked. These alerts can't be expected, because no build should raise them: those marked **high**, and `action-changed`.
 
 ## From the policy server
 

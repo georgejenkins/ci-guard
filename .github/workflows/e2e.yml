@@ -603,6 +603,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/policies"
           envsubst < e2e/examples/policy.yml > "$RUNNER_TEMP/policies/examples.yml"
+          cp e2e/examples/settings.yml "$RUNNER_TEMP/policies/"
           e2e/server.sh policies
       - name: Set up
         run: |

@@ -29,6 +29,8 @@ type Report struct {
 	Connections []ReportConnection `json:"connections"`
 	Programs    []ReportProgram    `json:"programs"`
 	Alerts      []ReportAlert      `json:"alerts"`
+	// ExpectedAlerts are those that the policy says are normal for the job.
+	ExpectedAlerts []ReportAlert `json:"expected_alerts"`
 	// Baseline is null if no policy server knows the job's workflow.
 	Baseline *Baseline `json:"baseline"`
 
@@ -133,6 +135,8 @@ type ReportAlert struct {
 	Blocked bool      `json:"blocked"` // the attempt failed
 	Count   int       `json:"count"`
 	First   time.Time `json:"first"`
+	// Expected is the policy's reason why the alert is normal, or empty.
+	Expected string `json:"expected,omitempty"`
 }
 
 // Report summarizes everything recorded so far. It gives up on finding the
@@ -149,20 +153,21 @@ func (m *Monitor) report(now time.Time, final bool) *Report {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := &Report{
-		Version:     1,
-		Mode:        policy.ModeMonitor,
-		Started:     m.start,
-		Finished:    now,
-		Gaps:        slices.Clone(m.gaps),
-		Steps:       []ReportStep{},
-		Policy:      m.policy,
-		Lookups:     []ReportLookup{},
-		Requests:    []ReportRequest{},
-		Connections: []ReportConnection{},
-		Programs:    []ReportProgram{},
-		Alerts:      []ReportAlert{},
-		Baseline:    m.baseline,
-		effective:   m.effective,
+		Version:        1,
+		Mode:           policy.ModeMonitor,
+		Started:        m.start,
+		Finished:       now,
+		Gaps:           slices.Clone(m.gaps),
+		Steps:          []ReportStep{},
+		Policy:         m.policy,
+		Lookups:        []ReportLookup{},
+		Requests:       []ReportRequest{},
+		Connections:    []ReportConnection{},
+		Programs:       []ReportProgram{},
+		Alerts:         []ReportAlert{},
+		ExpectedAlerts: []ReportAlert{},
+		Baseline:       m.baseline,
+		effective:      m.effective,
 	}
 	if m.policy != nil {
 		r.Mode = m.policy.Mode
@@ -244,12 +249,19 @@ func (m *Monitor) report(now time.Time, final bool) *Report {
 	m.reportRefused(r)
 	m.reportPrograms(r)
 
-	m.eachAlert(func(a *Alert, o ReportOrigin) {
-		r.Alerts = append(r.Alerts, m.reportAlert(a, o))
-	})
+	add := func(a ReportAlert) {
+		if a.Expected != "" {
+			r.ExpectedAlerts = append(r.ExpectedAlerts, a)
+		} else {
+			r.Alerts = append(r.Alerts, a)
+		}
+	}
+	m.eachAlert(func(a *Alert, o ReportOrigin) { add(m.reportAlert(a, o)) })
 	if m.baseline != nil {
-		r.Alerts = append(r.Alerts, r.newDestinations(m.baseline.New, policy.AlertNewDestination)...)
-		r.Alerts = append(r.Alerts, r.newPrograms(m.baseline.NewPrograms)...)
+		for _, a := range slices.Concat(r.newDestinations(m.baseline.New, policy.AlertNewDestination), r.newPrograms(m.baseline.NewPrograms)) {
+			a.Expected = m.effective.Expected(a.Name, "", a.Detail)
+			add(a)
+		}
 	}
 	return r
 }
@@ -275,7 +287,8 @@ func (m *Monitor) eachAlert(f func(*Alert, ReportOrigin)) {
 }
 
 func (m *Monitor) reportAlert(a *Alert, o ReportOrigin) ReportAlert {
-	r := ReportAlert{ReportOrigin: o, Name: a.Name, High: highConfidence(a.Name), Detail: a.Detail, Blocked: a.Blocked, Count: a.Count, First: a.Time}
+	r := ReportAlert{ReportOrigin: o, Name: a.Name, High: policy.HighConfidence(a.Name), Detail: a.Detail, Blocked: a.Blocked, Count: a.Count, First: a.Time}
+	r.Expected = m.expected(a)
 	if o.FromJob() {
 		r.Chain = m.chainOf(a.Chain)
 	}
@@ -292,12 +305,26 @@ func (m *Monitor) alertOrigin(a *Alert) ReportOrigin {
 	return ReportOrigin{Steps: []int{}, Source: SourceSystem}
 }
 
-// AlertCounts returns how many alerts of each name there are.
+// expected returns the policy's reason why an alert is normal, or nothing.
+func (m *Monitor) expected(a *Alert) string {
+	program := ""
+	if len(a.Chain) > 0 {
+		program = a.Chain[0].Binary
+	}
+	return m.effective.Expected(a.Name, program, a.Detail)
+}
+
+// AlertCounts returns how many alerts of each name there are, without those that
+// the policy expects.
 func (m *Monitor) AlertCounts() map[string]int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	counts := make(map[string]int)
-	m.eachAlert(func(a *Alert, _ ReportOrigin) { counts[a.Name] += a.Count })
+	m.eachAlert(func(a *Alert, _ ReportOrigin) {
+		if m.expected(a) == "" {
+			counts[a.Name] += a.Count
+		}
+	})
 	return counts
 }
 
@@ -333,14 +360,6 @@ func relevant(a *Alert, o ReportOrigin) bool {
 		return true
 	}
 	return o.Source != SourceSystem && o.Source != SourceRunner && !isDaemon(a.Chain[0])
-}
-
-func highConfidence(name string) bool {
-	switch name {
-	case policy.AlertRunnerMemory, policy.AlertKernelModule, policy.AlertEBPF, policy.AlertTampering, policy.AlertRootGained:
-		return true
-	}
-	return false
 }
 
 // internal reports whether an address can't be reached over the internet.

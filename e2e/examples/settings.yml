@@ -1,0 +1,3 @@
+version: 1
+expected_alerts:
+  - { alert: process-environment-access, program: /usr/bin/ps, reason: The build shows its own processes. }

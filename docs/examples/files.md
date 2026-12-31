@@ -38,6 +38,32 @@ When a program opens a file with a token, although it doesn't usually need it, t
 
 `npm` raises no alert for the same file. [Credential files](../reference/alerts.md#credential-files) lists all files and the programs that can read them.
 
+## Watch your own token files
+
+Tell ci-guard about the files of your own tools, and about more programs that read a known file:
+
+```yaml
+credentials:
+  - file: ~/.config/acme/token
+    programs: [acme]
+  - file: ~/.kube/config
+    programs: [k9s]
+```
+
+```yaml
+- name: Read a tool's token
+  run: |
+    mkdir -p ~/.config/acme
+    echo secret > ~/.config/acme/token
+    head -c 3 ~/.config/acme/token
+```
+
+| Alert | Step | Program | Detail |
+| --- | --- | --- | --- |
+| Opened a credential file | Read a tool's token | `bash › head` | `/home/runner/.config/acme/token` |
+
+`acme` raises no alert. If many repositories use the tool, put this in [`settings.yml`](../reference/policy-file.md#settings-for-every-job).
+
 ## Protect downloaded actions
 
 GitHub downloads all actions before the first step, and every step can write to them. A malicious step could change one that runs later with more secrets.

@@ -249,6 +249,60 @@ func TestReportAlerts(t *testing.T) {
 	}
 }
 
+func TestExpectedAlerts(t *testing.T) {
+	m := newJob(t)
+	m.SetPolicy(ReportPolicy{Mode: policy.ModeEnforce}, &policy.Effective{Mode: policy.ModeEnforce, ExpectedAlerts: []policy.ExpectedAlert{
+		{Alert: policy.AlertCredentials, Program: "cat", Reason: "it <b>copies</b> the file"},
+		{Alert: policy.AlertNewDestination, Detail: "*.example.com", Reason: "a mirror"},
+	}})
+	raised := map[string]string{}
+	m.OnAlert(func(a ReportAlert) { raised[a.Detail] = a.Expected })
+	m.Alert(sec(21), step(2, 210, "/usr/bin/cat"), policy.AlertCredentials, "/home/runner/.npmrc", false)
+	m.Alert(sec(21), step(2, 210, "/usr/bin/cat"), policy.AlertCredentials, "/home/runner/.npmrc", false)
+	m.Alert(sec(22), step(2, 211, "/usr/bin/head"), policy.AlertCredentials, "/home/runner/.netrc", true)
+	for i, name := range []string{"eu.example.com", "evil.example"} {
+		f := flow(fmt.Sprintf("127.0.0.1:%d", 4001+i), stub)
+		m.DNSSend(sec(23), step(2, 212, "/usr/bin/curl"), f)
+		m.Lookup(lookup1(23, f, name, fmt.Sprintf("192.0.2.%d", i+1)))
+		m.Connect(sec(24), step(2, 212, "/usr/bin/curl"), Flow{Protocol: "tcp", Server: dest(fmt.Sprintf("192.0.2.%d:443", i+1))})
+	}
+	m.SetBaseline(&Baseline{Runs: 5, Needed: 5, New: []string{"eu.example.com", "evil.example"}})
+	r := m.Report(sec(60))
+	list := func(alerts []ReportAlert) (out []string) {
+		for _, a := range alerts {
+			out = append(out, fmt.Sprintf("%s %s ×%d %s", a.Name, a.Detail, a.Count, a.Expected))
+		}
+		return out
+	}
+	if got, want := list(r.Alerts), []string{"credential-access /home/runner/.netrc ×1 ", "new-destination evil.example ×1 "}; !slices.Equal(got, want) {
+		t.Errorf("got %q", got)
+	}
+	if got, want := list(r.ExpectedAlerts), []string{"credential-access /home/runner/.npmrc ×2 it <b>copies</b> the file", "new-destination eu.example.com ×1 a mirror"}; !slices.Equal(got, want) {
+		t.Errorf("expected: got %q", got)
+	}
+	if got, want := raised, map[string]string{"/home/runner/.npmrc": "it <b>copies</b> the file", "/home/runner/.netrc": ""}; !maps.Equal(got, want) {
+		t.Errorf("raised %q", got)
+	}
+	if got, want := m.AlertCounts(), map[string]int{"credential-access": 1}; !maps.Equal(got, want) {
+		t.Errorf("counts %v", got)
+	}
+	reasons := 0
+	for _, e := range r.Events(sec(60)) {
+		if e.Alert != nil && e.Alert.Expected != "" {
+			reasons++
+		}
+	}
+	if reasons != 2 {
+		t.Errorf("%d events have a reason", reasons)
+	}
+	md := r.Markdown()
+	for _, want := range []string{"2 alerts", "Alerts that the policy expects (2)", "| Alert | Step | Program | Detail | Reason |", "it &#60;b&#62;copies"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("no %q in:\n%s", want, md)
+		}
+	}
+}
+
 func TestLimitsAreReported(t *testing.T) {
 	m := newJob(t)
 	c := step(1, 110, "/usr/bin/nmap")

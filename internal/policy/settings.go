@@ -18,6 +18,16 @@ type Settings struct {
 	// EnforceUnlistedFrom is when jobs that no central policy matches change
 	// from monitor to enforce mode. It is zero if they never do.
 	EnforceUnlistedFrom time.Time
+	// Credentials and ExpectedAlerts are as in a policy, for every job.
+	Credentials    []Credential
+	ExpectedAlerts []ExpectedAlert
+}
+
+// Apply adds what holds for every job to a policy.
+func (s *Settings) Apply(e *Effective) {
+	e.Blocklist = s.Blocklist
+	e.Credentials = slices.Concat(s.Credentials, e.Credentials)
+	e.ExpectedAlerts = slices.Concat(s.ExpectedAlerts, e.ExpectedAlerts)
 }
 
 // ParseSettings reads and validates a settings file, like Parse.
@@ -31,7 +41,7 @@ func ParseSettings(data []byte) (*Settings, []Problem) {
 }
 
 func (p *parser) settings(root *yaml.Node, s *Settings) {
-	fields, ok := p.mapping(root, "the settings", "version", "blocklist", "enforce_unlisted_from")
+	fields, ok := p.mapping(root, "the settings", "version", "blocklist", "enforce_unlisted_from", "credentials", "expected_alerts")
 	if !ok {
 		return
 	}
@@ -53,6 +63,12 @@ func (p *parser) settings(root *yaml.Node, s *Settings) {
 			p.errorf(n, "enforce_unlisted_from must be a date, such as 2027-03-31")
 		}
 		s.EnforceUnlistedFrom = t
+	}
+	if n := fields["credentials"]; n != nil {
+		setList(&s.Credentials, p.credentials(n))
+	}
+	if n := fields["expected_alerts"]; n != nil {
+		setList(&s.ExpectedAlerts, p.expectedAlerts(n))
 	}
 }
 

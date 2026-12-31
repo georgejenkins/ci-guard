@@ -115,7 +115,7 @@ func (s *Set) For(j policy.Job, repository string, now time.Time) (c *Central, e
 		reason = strings.TrimSpace("No central policy matches this job. " + reason)
 	}
 	e = e.WithRepository(repository)
-	e.Blocklist = s.Settings.Blocklist
+	s.Settings.Apply(&e)
 	return c, e, reason
 }
 

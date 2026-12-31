@@ -13,3 +13,5 @@ programs:
   allow: ["/usr/*", "/opt/hostedtoolcache/*"]
   deny: ["/usr/bin/nc*", "/usr/bin/socat*"]
 privileges: { user_namespaces: false, rare_kernel_features: false }
+credentials:
+  - { file: ~/.config/acme/token, programs: [acme] }

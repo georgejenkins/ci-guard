@@ -41,6 +41,7 @@ A short example for each feature: the part of the policy, a step of a workflow, 
 | --- | --- |
 | [Protect the runner's secrets](files.md#protect-the-runners-secrets) | |
 | [Notice who reads tokens](files.md#notice-who-reads-tokens) | |
+| [Watch your own token files](files.md#watch-your-own-token-files) | [settings.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/central/settings.yml) |
 | [Protect downloaded actions](files.md#protect-downloaded-actions) | |
 | [Notice settings that change later steps](files.md#notice-settings-that-change-later-steps) | |
 | [Notice changed source files](files.md#notice-changed-source-files) | [integration.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/central/integration.yml) |
@@ -59,6 +60,7 @@ A short example for each feature: the part of the policy, a step of a workflow, 
 | --- | --- |
 | [Stop a job on an alert](alerts.md#stop-a-job-on-an-alert) | [release.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/central/release.yml) |
 | [Fail a job on any alert, and keep its report](alerts.md#fail-a-job-on-any-alert) | [enforce.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/workflows/enforce.yml) |
+| [Expect an alert](alerts.md#expect-an-alert) | [settings.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/central/settings.yml) |
 | [Notice new destinations and programs](alerts.md#notice-what-is-new) | |
 | [Search what jobs did](alerts.md#search-what-jobs-did) | |
 | [Send events to a SIEM](alerts.md#send-events-to-a-siem) | [export.sh](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/server/export.sh) |

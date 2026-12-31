@@ -46,7 +46,7 @@ for (const [file, { html }] of pages) {
   }
 }
 
-const fields = ['version', 'match', 'mode', 'dns', 'https', 'tetragon', 'programs', 'tls_visibility', 'privileges', 'build_proxy', 'kill_on', 'blocklist', 'enforce_unlisted_from']
+const fields = ['version', 'match', 'mode', 'dns', 'https', 'tetragon', 'programs', 'credentials', 'expected_alerts', 'tls_visibility', 'privileges', 'build_proxy', 'kill_on', 'blocklist', 'enforce_unlisted_from']
 const temp = mkdtempSync(path.join(tmpdir(), 'docs-'))
 const validate = (kind, file) => spawnSync(guard, ['validate', ...kind, file], { encoding: 'utf8' })
 let policies = 0

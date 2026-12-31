@@ -38,7 +38,12 @@ Put a `settings.yml` beside the policies. It applies to every job:
 version: 1
 blocklist: ["*.ngrok.io", webhook.site]
 enforce_unlisted_from: 2027-06-01
+credentials:
+  - file: ~/.config/acme/token
+    programs: [acme]
 ```
+
+It can also have the [credential files of your own tools](../reference/policy-file.md#credentials) and [alerts that are normal for your builds](../reference/policy-file.md#expected_alerts).
 
 Check the files with [the `ci-guard` command](../reference/cli.md) before you push them:
 

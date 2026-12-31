@@ -130,6 +130,11 @@ func explain(args []string, stdout, stderr io.Writer) int {
 		table("Programs", programs)
 	}
 	table("Hosts that can be reached", hosts)
+	credentials, expected := l.Alerts()
+	table("Files with credentials, and who can read them without an alert", credentials)
+	if len(expected) > 0 {
+		table("Alerts that are expected", expected)
+	}
 	list := func(title string, items []string) {
 		if len(items) > 0 {
 			fmt.Fprintf(stdout, "\n%s\n", title)

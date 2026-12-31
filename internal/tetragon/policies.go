@@ -85,6 +85,9 @@ type Protection struct {
 	// Restrict blocks what the three fields above don't allow. Without it, there
 	// are only alerts.
 	Restrict bool
+	// Credentials are the files with secrets to watch. If it is nil, they are
+	// those that ci-guard knows.
+	Credentials []policy.Credential
 	// Temp is the runner's temporary folder, or empty.
 	Temp string
 	// SettingOpened is called when a process opens a file for writing that the
@@ -198,7 +201,7 @@ func (p *Protection) policies() ([]tracingPolicy, error) {
 	values := map[string]any{
 		"RUNNER": `"` + strings.Join(p.Runner, `", "`) + `"`, "RUNNER_ROOT": p.RunnerRoot,
 		"RUNNER_PIDS": items(p.RunnerPIDs, "%d"), "RUNNER_IDS": items(p.RunnerPIDs, `"%d"`), "GUARD_IDS": items(p.Guard, `"%d"`),
-		"TOKENS": items(watchedEnds(), `"%s"`), "SETTINGS": items(watchedStarts(p.Temp), `"%s"`),
+		"TOKENS": strings.Join(p.watchedEnds(), ", "), "SETTINGS": items(watchedStarts(p.Temp), `"%s"`),
 	}
 	secrets, err := read(secretsPolicy, "protect-secrets", tetragon.TracingPolicyMode_TP_MODE_ENFORCE, values)
 	if err == nil && !p.Secrets {

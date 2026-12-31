@@ -15,6 +15,7 @@ At the end of a job, ci-guard adds **ci-guard: network activity** to the job's s
 | First lines | The mode, how much was blocked, and the policy with its version |
 | This report is incomplete | What may be missing, and why |
 | Alerts | [Risky actions](alerts.md), with the step and the programs that led to them |
+| Alerts that the policy expects | Those under [`expected_alerts`](policy-file.md#expected_alerts), with the reason. The number at the top doesn't include them. |
 | Blocked | What was refused, and the reason |
 | Allowed, but failed | Requests that the policy allows but that didn't work, for example because the host doesn't exist |
 | Connections that enforce mode would block | Only in monitor mode with a policy |
@@ -84,8 +85,9 @@ The agent serves these on the socket `/run/ci-guard/agent.sock`. Any process in 
 | `requests` | `host`, `address`, `port`, `method`, `path`, `blocked`, `reason`, `count`, `first` |
 | `programs` | `started_by`, `count`, `first` |
 | `alerts` | `name`, `chain`, `high`, `detail`, `blocked`, `count`, `first` |
+| `expected_alerts` | The same, and `expected` with the policy's reason. `alerts` doesn't have these. |
 
-Entries of the last five also have:
+Entries of the last six also have:
 
 | Field | Content |
 | --- | --- |

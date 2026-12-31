@@ -60,6 +60,7 @@ func (a *agent) protect(ctx context.Context, c *gateway.Config, workspace string
 			return err
 		}
 	}
+	p.Credentials = policy.CredentialFiles(c.Policy)
 	if c.Policy != nil {
 		var err error
 		if p.Programs, err = a.runner.realPrograms(c.Policy.Programs); err != nil {

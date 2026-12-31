@@ -28,6 +28,8 @@ Send that log to your log system, and make a rule for this message. These alerts
 
 [Alerts](../reference/alerts.md) explains all of them.
 
+An alert that is normal for your builds can go under [`expected_alerts`](../reference/policy-file.md#expected_alerts), in one policy or in `settings.yml` for every job. The log then leaves it out. `ci-guard events` still prints it, with the reason under `alert.expected`.
+
 ## Look at one job
 
 `ci-guard events` prints what the server keeps, as one JSON object per line. The server's image has the command:

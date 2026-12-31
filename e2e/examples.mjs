@@ -45,7 +45,8 @@ function check() {
   const summary = readFileSync(`${temp}/summary.md`, 'utf8')
   console.log(summary)
   const part = title => rowsOf(summary.split(/^### /m).find(p => p.startsWith(`${title}\n`))?.replace(/^.*?\n\n(?=\|)/s, '').split('\n\n')[0] ?? '|\n')
-  const real = [...part('Alerts'), ...part('Blocked')].map(row => {
+  const expected = /<summary>Alerts that the policy expects.*?\n\n(.*?)\n\n/s.exec(summary)?.[1] ?? '|\n'
+  const real = [...part('Alerts'), ...part('Blocked'), ...rowsOf(expected)].map(row => {
     for (const k in row) {
       row[k] = row[k]
         .replace(/<br><sub>.*?<\/sub>/g, '') // arguments, which the pages leave out
@@ -61,7 +62,7 @@ function check() {
   for (const e of examples) {
     for (const want of e.rows) {
       const { Step, Detail, ...rest } = want
-      const ok = real.some(row => Object.keys(rest).every(k => row[k] === rest[k]) && (Detail === undefined || row.Detail?.includes(Detail)))
+      const ok = real.some(row => row.Reason === want.Reason && Object.keys(rest).every(k => row[k] === rest[k]) && (Detail === undefined || row.Detail?.includes(Detail)))
       console.log(`${ok ? 'ok  ' : 'FAIL'} ${Step}`)
       if (ok) continue
       failed++

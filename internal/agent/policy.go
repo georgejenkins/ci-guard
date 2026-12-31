@@ -196,7 +196,7 @@ func (b *binder) checkFirewall(ctx context.Context, j *jobPolicy) error {
 func (b *binder) unlisted(s *policy.Settings, why string) *jobPolicy {
 	e, when := s.Unlisted(time.Now())
 	e = e.WithRepository(b.setup.Repository)
-	e.Blocklist = s.Blocklist
+	s.Apply(&e)
 	return &jobPolicy{policy: &e, report: monitor.ReportPolicy{Mode: e.Mode, Reason: strings.TrimSpace(why + " " + when)}}
 }
 
@@ -278,7 +278,7 @@ func (b *binder) standalone(ctx context.Context, settings *policy.Settings) (*jo
 		return nil, policy.Invalid(fmt.Sprintf("%s at commit %.12s", policy.LocalFile, commit), problems)
 	}
 	central := policy.Resolve(maximum).WithRepository(s.Repository)
-	central.Blocklist = settings.Blocklist
+	settings.Apply(&central)
 	e, notApplied := policy.Merge(central, local)
 	return &jobPolicy{policy: &e, report: monitor.ReportPolicy{Name: policy.LocalFile, Version: commit, Mode: e.Mode, NotApplied: notApplied}}, nil
 }

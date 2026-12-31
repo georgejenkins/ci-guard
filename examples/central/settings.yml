@@ -5,3 +5,12 @@ blocklist: ["*.ngrok.io", "*.ngrok-free.app", webhook.site]
 # Jobs that no central policy matches use the strict default. Until this date
 # it only monitors. Without a date it never blocks.
 enforce_unlisted_from: 2027-06-01
+# Only this program reads the token of an internal tool. Others raise an alert.
+credentials:
+  - file: ~/.config/acme/token
+    programs: [acme]
+# Alerts that are normal for the builds here. The job summary still lists them.
+expected_alerts:
+  - alert: risky-setting
+    detail: "* sets GIT_SSH_COMMAND"
+    reason: The deploy key needs its own command.

@@ -44,7 +44,31 @@ It prints a line for each alert:
 credential-access: /home/runner/.npmrc by /usr/bin/cat
 ```
 
-An alert that you expect can be left out, for example with `jq -e '[.alerts[] | select(.name != "source-changed")] == []'`. [The report as JSON](../reference/job-summary.md#the-report-as-json) has all fields.
+Alerts that [the policy expects](#expect-an-alert) aren't in this list. Without a policy, leave one out with `jq -e '[.alerts[] | select(.name != "source-changed")] == []'`. [The report as JSON](../reference/job-summary.md#the-report-as-json) has all fields.
+
+## Expect an alert
+
+Some builds have a good reason for an alert. Say so in the policy, or in `settings.yml` for every job:
+
+```yaml
+expected_alerts:
+  - alert: process-environment-access
+    program: /usr/bin/ps
+    reason: The build shows its own processes.
+```
+
+```yaml
+- name: Show the processes
+  run: ps auxe > processes.txt
+```
+
+The alert is then in a list of its own, **Alerts that the policy expects**, and doesn't count for `kill_on`:
+
+| Alert | Step | Program | Reason |
+| --- | --- | --- | --- |
+| Read another process's environment variables | Show the processes | `bash › ps` | The build shows its own processes. |
+
+Anything that is blocked stays blocked.
 
 ## Notice what is new
 
