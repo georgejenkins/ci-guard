@@ -42,7 +42,7 @@ func HasErrors(problems []Problem) bool {
 // Parse reads and validates a policy file. It reports every problem it finds,
 // in file order. The policy is nil if any of them is an error.
 func Parse(data []byte, kind Kind) (*Policy, []Problem) {
-	p := &parser{kind: kind}
+	p := &parser{kind: kind, known: &builtIn().RiskySettings}
 	var pol *Policy
 	if root := p.document(data); root != nil {
 		pol = p.policy(root)
@@ -67,6 +67,7 @@ func checked[T any](p *parser, v *T) (*T, []Problem) {
 
 type parser struct {
 	kind     Kind
+	known    *RiskySettings // that ci-guard knows, or nil in its own file
 	problems []Problem
 }
 
@@ -116,7 +117,7 @@ func (p *parser) document(data []byte) *yaml.Node {
 func (p *parser) policy(root *yaml.Node) *Policy {
 	pol := &Policy{}
 	fields, ok := p.mapping(root, "the policy", "version", "match", "mode", "dns", "https",
-		"tetragon", "programs", "privileges", "build_proxy", "kill_on", "credentials", "expected_alerts", "tls_visibility")
+		"tetragon", "programs", "privileges", "build_proxy", "kill_on", "credentials", "risky_settings", "expected_alerts", "tls_visibility")
 	if !ok {
 		return pol
 	}
@@ -179,6 +180,9 @@ func (p *parser) policy(root *yaml.Node) *Policy {
 	}
 	if n := fields["credentials"]; n != nil {
 		pol.Credentials = p.credentials(n)
+	}
+	if n := fields["risky_settings"]; n != nil {
+		pol.RiskySettings = p.riskySettings(n)
 	}
 	if n := fields["expected_alerts"]; n != nil {
 		pol.ExpectedAlerts = p.expectedAlerts(n)

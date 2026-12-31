@@ -28,9 +28,10 @@ func Merge(central Effective, local *Policy) (merged Effective, notApplied []str
 	}
 	merged.Tetragon = union(central.Tetragon, local.Tetragon)
 	merged.KillOn = union(central.KillOn, local.KillOn)
-	var programs []string
+	var programs, paths []string
 	merged.Credentials, programs = mergeCredentials(central.Credentials, local.Credentials)
-	notApplied = append(notApplied, programs...)
+	merged.RiskySettings, paths = mergeRisky(&central.RiskySettings, local.RiskySettings)
+	notApplied = slices.Concat(notApplied, programs, paths)
 	if local.ExpectedAlerts != nil {
 		for _, x := range *local.ExpectedAlerts {
 			refuse("expected_alerts: %s, because only the platform team can expect alerts", x.describe())

@@ -64,11 +64,11 @@ func TestExplain(t *testing.T) {
 		t.Fatal(err)
 	}
 	alerts := filepath.Join(t.TempDir(), "alerts.yml")
-	if err := os.WriteFile(alerts, []byte("version: 1\ncredentials: [{file: ~/.config/acme/token, programs: [acme]}, {file: ~/.npmrc, programs: [cat]}]\nexpected_alerts: [{alert: raw-socket, program: ping, reason: it checks hosts}]\n"), 0o600); err != nil {
+	if err := os.WriteFile(alerts, []byte("version: 1\ncredentials: [{file: ~/.config/acme/token, programs: [acme]}, {file: ~/.npmrc, programs: [cat]}]\nrisky_settings: {variables: [{name: LD_LIBRARY_PATH, safe_paths: [/tmp]}, {name: MINE}], programs: [helm]}\nexpected_alerts: [{alert: raw-socket, program: ping, reason: it checks hosts}]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	maximum := filepath.Join(t.TempDir(), "maximum.yml")
-	if err := os.WriteFile(maximum, []byte("version: 1\nmode: enforce\ncredentials: [{file: /etc/key}]\nexpected_alerts: [{alert: raw-socket, program: ping, detail: a*, reason: it checks hosts}]\n"), 0o600); err != nil {
+	if err := os.WriteFile(maximum, []byte("version: 1\nmode: enforce\ncredentials: [{file: /etc/key}]\nrisky_settings: {variables: [{name: ACME_PATH, safe_paths: [/srv]}], programs: [kubectl]}\nexpected_alerts: [{alert: raw-socket, program: ping, detail: a*, reason: it checks hosts}]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	bad := filepath.Join(t.TempDir(), "bad.yml")
@@ -98,6 +98,8 @@ func TestExplain(t *testing.T) {
 		{"alerts", []string{"explain", "--maximum", maximum, "--repository", "example-org/api", "--local", alerts}, 0, []string{
 			"/etc/key none " + maximum, "~/.config/acme/token acme " + alerts, "19 common files the tools that need them built in",
 			"raw-socket by ping about a* it checks hosts " + maximum,
+			"ACME_PATH with a path outside /srv " + maximum, "MINE any value " + alerts, "kubectl in a folder of PATH " + maximum, "helm in a folder of PATH " + alerts,
+			"42 common variables with a risky value built in", "risky_settings: LD_LIBRARY_PATH: safe_paths: /tmp, because only",
 			"credentials: ~/.npmrc: programs: cat, because only", "expected_alerts: raw-socket by ping, because only",
 		}},
 		{"invalid local file", append(ref("heads/main"), "--local", bad), 1, []string{"bad.yml:1:10: error: version must be 1"}},

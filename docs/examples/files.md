@@ -90,7 +90,28 @@ A step can leave variables and programs for later steps. ci-guard reports those 
 | --- | --- | --- | --- |
 | Left a setting that changes what later steps run or trust | Leave a setting | `bash` | `GITHUB_ENV sets GIT_SSH_COMMAND` |
 
-[Risky settings](../reference/alerts.md#risky-settings) has the full list.
+[Risky settings](../reference/alerts.md#risky-settings) has the full list. Add the variables and programs that matter in your builds:
+
+```yaml
+risky_settings:
+  variables:
+    - name: PIP_INDEX_URL
+  programs: [kubectl]
+```
+
+```yaml
+- name: Send pip elsewhere
+  run: |
+    echo "PIP_INDEX_URL=https://pypi.example.net/simple" >> "$GITHUB_ENV"
+    mkdir -p /tmp/bin
+    cp /usr/bin/true /tmp/bin/kubectl
+    echo /tmp/bin >> "$GITHUB_PATH"
+```
+
+| Alert | Step | Program | Detail |
+| --- | --- | --- | --- |
+| Left a setting that changes what later steps run or trust | Send pip elsewhere | `bash` | `GITHUB_ENV sets PIP_INDEX_URL` |
+| Left a setting that changes what later steps run or trust | Send pip elsewhere | `bash` | `/tmp/bin replaces kubectl` |
 
 ## Notice changed source files
 

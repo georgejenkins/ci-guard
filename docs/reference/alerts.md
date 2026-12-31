@@ -75,11 +75,20 @@ Only a policy with [`programs`](policy-file.md#programs) raises `program-not-all
 
 A step can set variables and add folders to `PATH` for later steps, with `GITHUB_ENV` and `GITHUB_PATH`. The alert says what it was, but never a variable's value:
 
-- **Variables that load code:** `LD_PRELOAD`, `LD_AUDIT`, `GCONV_PATH`, `BASH_ENV`, `SHELLOPTS`, shell functions, `PYTHONHOME`, and `LD_LIBRARY_PATH` with folders outside `/opt` and `/usr`. `PERL5OPT`, `RUBYOPT` and Java's options count only if they load something.
-- **Variables that change git:** `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `GIT_EXEC_PATH`, `GIT_CONFIG_GLOBAL` and others like them.
-- **Variables that change what is trusted:** proxies, certificate lists other than the system's, and switches that turn checks off, such as `NODE_TLS_REJECT_UNAUTHORIZED=0`.
-- **`ACTIONS_ALLOW_UNSECURE_COMMANDS`**, which lets a step's output set variables.
-- **Programs in `PATH`:** a folder that a step added has a program such as `git`, `bash`, `curl` or `tar`, or gets one later. The same goes for folders of `PATH` in the home folder, such as `~/.local/bin`.
+| What a step leaves | When it counts |
+| --- | --- |
+| `LD_PRELOAD`, `LD_AUDIT`, `GCONV_PATH`, `BASH_ENV`, `SHELLOPTS`, `PYTHONHOME`, and shell functions (`BASH_FUNC_*`) | Always. They make other programs load code. |
+| `LD_LIBRARY_PATH` | With a folder outside `/opt` and `/usr` |
+| `PERL5OPT`, `RUBYOPT`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` | With an option that loads code, such as `-javaagent` |
+| `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_EXEC_PATH`, `GIT_EXTERNAL_DIFF`, `GIT_PROXY_COMMAND`, `GIT_TEMPLATE_DIR`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS` | Always. They change what git runs. |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `http_proxy`, `https_proxy`, `all_proxy` | Always |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH` | With other certificates than the system's or ci-guard's |
+| `GIT_SSL_NO_VERIFY` | Always. It turns a check off. |
+| `NODE_TLS_REJECT_UNAUTHORIZED`, `PYTHONHTTPSVERIFY` | With `0`, which turns a check off |
+| `ACTIONS_ALLOW_UNSECURE_COMMANDS` | Always. It lets a step's output set variables. |
+| A folder in `PATH` | If it has one of these programs, or gets one later: `awk`, `bash`, `cat`, `chmod`, `cp`, `curl`, `docker`, `env`, `find`, `git`, `gpg`, `grep`, `gzip`, `ls`, `mkdir`, `mv`, `rm`, `sed`, `sh`, `ssh`, `sudo`, `tar`, `unzip`, `wget`, `xargs`. The same goes for folders of `PATH` in the home folder, such as `~/.local/bin`. |
+
+The list comes from [defaults.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/internal/policy/defaults.yml). A policy can add variables and programs to it with [`risky_settings`](policy-file.md#risky_settings).
 
 Some actions have a good reason to do this. One that sets up a deploy key often sets `GIT_SSH_COMMAND`, for example. Your policy can [expect that alert](#expected-alerts).
 

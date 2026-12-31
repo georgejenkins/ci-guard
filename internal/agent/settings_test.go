@@ -33,7 +33,7 @@ func TestRiskyVariables(t *testing.T) {
 		{"byte order mark", "\ufeffLD_PRELOAD=/x", "LD_PRELOAD"},
 		{"wide text", "\xff\xfeB\x00A\x00S\x00H\x00_\x00E\x00N\x00V\x00=\x00/\x00x\x00", "BASH_ENV"},
 	} {
-		if got := strings.Join(riskyVariables(plain([]byte(tt.text))), " "); got != tt.want {
+		if got := strings.Join(riskyVariables(plain([]byte(tt.text)), policy.RiskySettingsOf(nil)), " "); got != tt.want {
 			t.Errorf("%s: got %q, want %q", tt.name, got, tt.want)
 		}
 	}
@@ -48,6 +48,9 @@ type settingsJob struct {
 }
 
 func newSettingsJob(t *testing.T, container bool) *settingsJob {
+	risky := policy.RiskySettingsOf(&policy.Effective{RiskySettings: policy.RiskySettings{
+		Variables: []policy.RiskyVariable{{Name: "ACME_*", SafePaths: []string{"/opt"}}}, Programs: []string{"kubectl"},
+	}})
 	work := t.TempDir()
 	j := &settingsJob{t: t, home: t.TempDir()}
 	workspace := filepath.Join(work, "api/api")
@@ -63,7 +66,7 @@ func newSettingsJob(t *testing.T, container bool) *settingsJob {
 	log := runnerlog.New()
 	log.Line("["+time.Now().UTC().Add(-time.Minute).Format("2006-01-02 15:04:05Z")+" INFO StepsRunner] Processing step: DisplayName='Run x'", time.Now())
 	var err error
-	j.settings, err = newSettings(monitor.New(log, time.Now(), []int{1}), []int{1}, workspace, j.home, container, func(s string) { j.problems = append(j.problems, s) })
+	j.settings, err = newSettings(monitor.New(log, time.Now(), []int{1}), risky, []int{1}, workspace, j.home, container, func(s string) { j.problems = append(j.problems, s) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,6 +230,28 @@ func TestSettingsInContainer(t *testing.T) {
 	j.finish()
 	if got, want := j.alerts(), []string{". /_temp/_github_home/.local/bin replaces ssh", ". /tools replaces git"}; !slices.Equal(got, want) {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestConfiguredSettings(t *testing.T) {
+	j := newSettingsJob(t, false)
+	program(t, filepath.Join(j.work, "tools/kubectl"))
+	program(t, filepath.Join(j.work, "tools/git"))
+	j.write(envFile+"1", "ACME_planted=/tmp/x\nACME_HOME=/opt/x\nBASH_ENV=/x\n")
+	j.write(pathFile+"1", j.work+"/tools\n")
+	j.wait(3)
+	// What the VM brought isn't an alert, but what a step adds later is.
+	program(t, filepath.Join(j.home, ".local/bin/kubectl"))
+	j.finish()
+	want := []string{". /tools replaces git, kubectl", ". GITHUB_ENV sets ACME_*", ". GITHUB_ENV sets BASH_ENV", ". ~/.local/bin replaces kubectl"}
+	if got := j.alerts(); !slices.Equal(got, want) {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestCertificateIsSafe(t *testing.T) {
+	if got := policy.RiskySettingsOf(nil).Variable("NODE_EXTRA_CA_CERTS", certificateFile); got != "" {
+		t.Error("the variable that ci-guard sets itself raises an alert")
 	}
 }
 

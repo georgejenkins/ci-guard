@@ -43,7 +43,7 @@ credentials:
     programs: [acme]
 ```
 
-It can also have the [credential files of your own tools](../reference/policy-file.md#credentials) and [alerts that are normal for your builds](../reference/policy-file.md#expected_alerts).
+It can also have the [credential files of your own tools](../reference/policy-file.md#credentials), [variables that a step shouldn't set for later ones](../reference/policy-file.md#risky_settings) and [alerts that are normal for your builds](../reference/policy-file.md#expected_alerts).
 
 Check the files with [the `ci-guard` command](../reference/cli.md) before you push them:
 

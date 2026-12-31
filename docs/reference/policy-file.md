@@ -51,6 +51,7 @@ A file must be a single YAML document of at most 256 KiB, without aliases. Unkno
 | `build_proxy` | `true` lets `RUN` steps in a Dockerfile reach decrypted hosts. The job log then shows the URLs that they request. A local file can only turn it off. | `false` |
 | `kill_on` | A list of [alerts](alerts.md) that stop the job, in enforce mode | None |
 | `credentials` | [More files with credentials](#credentials) to watch, and programs that can read them without an alert | Only [the built-in list](alerts.md#credential-files) |
+| `risky_settings` | [More variables and programs](#risky_settings) that a step shouldn't leave for later ones | Only [the built-in list](alerts.md#risky-settings) |
 | `expected_alerts` | [Alerts that are normal](#expected_alerts) for the job | None |
 | `tls_visibility` | Reserved. It has no effect yet and is only accepted in a central policy. | `false` |
 
@@ -162,6 +163,31 @@ credentials:
 
 If several entries have a file, the programs of all of them count. This never blocks a program, and can't take a file or a program off the built-in list. A policy can have up to 100 entries.
 
+### `risky_settings`
+
+A step can set variables for later steps through `GITHUB_ENV`, and add folders to `PATH`. ci-guard raises `risky-setting` for [those that change what later steps run or trust](alerts.md#risky-settings). Add your own here:
+
+```yaml
+risky_settings:
+  variables:
+    - name: PIP_INDEX_URL            # any value
+    - name: ACME_OPTIONS             # only with such an option
+      words: ["--plugin*"]
+    - name: LD_LIBRARY_PATH          # in the built-in list, with one more folder that is fine
+      safe_paths: [/srv/acme/lib]
+  programs: [kubectl, terraform]     # a folder in PATH shouldn't bring these
+```
+
+| Field of `variables` | Value |
+| --- | --- |
+| `name` | The variable. A `*` at the end stands for any text, as in `ACME_*`. The alert shows the name as it is here, and never the value. |
+| `words` | Patterns. The variable counts only if a word of its value is like one of them. A `*` stands for any text. |
+| `safe_paths` | Files and folders. The variable counts only if a path in its value is neither one of them nor below one. `~/` stands for any user's home folder. |
+
+With neither `words` nor `safe_paths`, every value counts except an empty one. `programs` are names without a folder. Each list can have up to 100 entries.
+
+If several entries have a variable, any of their `words` counts, and the `safe_paths` of all of them are fine. This never blocks a step, and can't take anything off the built-in list. If your builds have a good reason for one of its variables, such as `GIT_SSH_COMMAND`, [expect the alert](#expected_alerts).
+
 ### `expected_alerts`
 
 An alert that is normal for a job [moves to a list of its own](alerts.md#expected-alerts) and doesn't stop the job:
@@ -199,7 +225,7 @@ These are for `credentials` and `expected_alerts`. [`programs`](#programs) has i
 A program can have any name, and a step can put one at most paths. So these lists are good against mistakes and careless thieves, not careful ones.
 
 {: .note }
-> `credentials` and `expected_alerts` need ci-guard `v0.2.0` or later. The action of an older one ignores them, and its policy server refuses the file.
+> `credentials` and `expected_alerts` need ci-guard `v0.2.0` or later, and `risky_settings` a release after `v0.2.0`. The action of an older one ignores them, and its policy server refuses the file.
 
 ## Hostnames
 
@@ -255,6 +281,7 @@ enforce_unlisted_from: 2027-06-01
 | `blocklist` | [Hostnames](#hostnames) that no job can reach, whatever its policy says, in monitor mode too. Hosts that the runner needs aren't allowed here. | Nothing is blocked |
 | `enforce_unlisted_from` | The date from which the strict default is enforced | It never is |
 | `credentials` | As [in a policy](#credentials), for every job | Only the built-in list |
+| `risky_settings` | As [in a policy](#risky_settings), for every job | Only the built-in list |
 | `expected_alerts` | As [in a policy](#expected_alerts), for every job | None |
 
 So what your tools have in common needs to be written only once. An entry in a policy is added to these.
@@ -272,6 +299,7 @@ The server uses the file beside the policies. The copy in the action is for jobs
 | `privileges` | The stricter value of each |
 | `build_proxy` | On only if the central policy turns it on and the local one doesn't turn it off |
 | `credentials` | The files of both. The programs in a local file only count for files that neither the central policy, the settings nor the built-in list has. |
+| `risky_settings` | Everything that either lists. A local file can't add `safe_paths` for a variable that is listed already. |
 | `expected_alerts` | Only those of the central policy and the settings |
 
 What isn't used shows in the job summary under **Requested in this repository's own policy, but not applied**.

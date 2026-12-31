@@ -131,10 +131,10 @@ func (l *Layers) programs() (lines []Line) {
 	return lines
 }
 
-// Alerts lists the files with credentials that a policy adds and the alerts that
-// it expects.
-func (l *Layers) Alerts() (credentials, expected []Line) {
-	from := func(central bool, local bool) string {
+// Alerts lists what a policy adds to the files with credentials and to the risky
+// settings, and the alerts that it expects.
+func (l *Layers) Alerts() (credentials, risky, expected []Line) {
+	from := func(central, local bool) string {
 		switch {
 		case local:
 			return l.LocalName
@@ -143,21 +143,35 @@ func (l *Layers) Alerts() (credentials, expected []Line) {
 		}
 		return SettingsFile
 	}
-	c := l.Central
+	c, own := l.Central, new(RiskySettings)
 	if c == nil {
 		c = new(Policy)
 	}
+	if c.RiskySettings != nil {
+		own = c.RiskySettings
+	}
+	known := builtIn()
 	for _, x := range l.Merged.Credentials {
 		central := c.Credentials != nil && slices.ContainsFunc(*c.Credentials, func(o Credential) bool { return reflect.DeepEqual(o, x) })
 		credentials = append(credentials, Line{x.File, text(x.Programs), from(central, x.Local)})
 	}
-	files := builtIn().Credentials
-	credentials = append(credentials, Line{fmt.Sprintf("%d common files", len(files)), "the tools that need them", "built in"})
+	credentials = append(credentials, Line{fmt.Sprintf("%d common files", len(known.Credentials)), "the tools that need them", "built in"})
+	for _, x := range l.Merged.RiskySettings.Variables {
+		central := slices.ContainsFunc(own.Variables, func(o RiskyVariable) bool { return reflect.DeepEqual(o, x) })
+		risky = append(risky, Line{x.Name, x.describe(), from(central, x.Local)})
+	}
+	for _, x := range l.Merged.RiskySettings.Programs {
+		central := slices.Contains(own.Programs, x)
+		local := !central && l.Local != nil && l.Local.RiskySettings != nil && slices.Contains(l.Local.RiskySettings.Programs, x)
+		risky = append(risky, Line{x, "in a folder of PATH", from(central, local)})
+	}
+	risky = append(risky, Line{fmt.Sprintf("%d common variables", len(known.RiskySettings.Variables)), "with a risky value", "built in"},
+		Line{fmt.Sprintf("%d common programs", len(known.RiskySettings.Programs)), "in a folder of PATH", "built in"})
 	for _, x := range l.Merged.ExpectedAlerts {
 		central := c.ExpectedAlerts != nil && slices.Contains(*c.ExpectedAlerts, x)
 		expected = append(expected, Line{x.describe(), x.Reason, from(central, false)})
 	}
-	return credentials, expected
+	return credentials, risky, expected
 }
 
 func (x *ExpectedAlert) describe() string {

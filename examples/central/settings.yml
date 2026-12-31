@@ -9,6 +9,13 @@ enforce_unlisted_from: 2027-06-01
 credentials:
   - file: ~/.config/acme/token
     programs: [acme]
+# A step that points pip or npm to another registry decides what later steps
+# install.
+risky_settings:
+  variables:
+    - name: PIP_INDEX_URL
+    - name: NPM_CONFIG_REGISTRY
+  programs: [kubectl, terraform]
 # Alerts that are normal for the builds here. The job summary still lists them.
 expected_alerts:
   - alert: risky-setting

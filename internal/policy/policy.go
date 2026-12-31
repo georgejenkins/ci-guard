@@ -60,6 +60,7 @@ type Policy struct {
 	KillOn         *[]string
 	TLSVisibility  *bool
 	Credentials    *[]Credential
+	RiskySettings  *RiskySettings
 	ExpectedAlerts *[]ExpectedAlert
 }
 

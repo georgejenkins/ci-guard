@@ -17,6 +17,17 @@ func TestDefaults(t *testing.T) {
 			t.Errorf("docs/reference/alerts.md doesn't mention %s", c.File)
 		}
 	}
+	risky := RiskySettingsOf(nil)
+	for _, v := range risky.Variables {
+		if !strings.Contains(string(page), "`"+v.Name+"`") {
+			t.Errorf("docs/reference/alerts.md doesn't mention %s", v.Name)
+		}
+	}
+	for _, p := range risky.Programs {
+		if !strings.Contains(string(page), "`"+p+"`") {
+			t.Errorf("docs/reference/alerts.md doesn't mention %s", p)
+		}
+	}
 	for _, tt := range []struct {
 		file, program string
 		may, watched  bool

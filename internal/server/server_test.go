@@ -523,7 +523,7 @@ func TestSettings(t *testing.T) {
 	}{{"2020-01-01", policy.ModeEnforce}, {"2999-12-31", policy.ModeMonitor}} {
 		f.gh.commit = "s" + tt.date
 		f.gh.files["settings.yml"] = "version: 1\nblocklist: [evil.example]\nenforce_unlisted_from: " + tt.date + "\n" +
-			"credentials: [{file: ~/.config/acme/token}]\nexpected_alerts: [{alert: raw-socket, program: ping, reason: it checks hosts}]\n"
+			"credentials: [{file: ~/.config/acme/token}]\nrisky_settings: {programs: [kubectl]}\nexpected_alerts: [{alert: raw-socket, program: ping, reason: it checks hosts}]\n"
 		if err := f.server.Policies.Refresh(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -537,7 +537,7 @@ func TestSettings(t *testing.T) {
 		f.gh.job["id"] = 8000 + i
 		_, listed, _ := f.bind(t, f.is.token(map[string]any{"check_run_id": 8000 + i}), agentKey(t))
 		for _, e := range []policy.Effective{got.Policy, listed.Policy} {
-			if len(e.Credentials) != 1 || e.Expected(policy.AlertRawSocket, "/usr/bin/ping", "") != "it checks hosts" {
+			if len(e.Credentials) != 1 || len(e.RiskySettings.Programs) != 1 || e.Expected(policy.AlertRawSocket, "/usr/bin/ping", "") != "it checks hosts" {
 				t.Errorf("from %s: got %+v", tt.date, e)
 			}
 		}

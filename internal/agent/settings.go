@@ -48,11 +48,12 @@ const (
 // who opened it. Values are never recorded.
 type settings struct {
 	monitor   *monitor.Monitor
-	runner    []int  // process IDs
-	workspace string // on the VM, like the others
-	work      string // what a job in a container knows as /__w
-	temp      string // the runner's temporary folder
-	folder    string // has the files
+	risky     *policy.RiskySettings // what to look for
+	runner    []int                 // process IDs
+	workspace string                // on the VM, like the others
+	work      string                // what a job in a container knows as /__w
+	temp      string                // the runner's temporary folder
+	folder    string                // has the files
 	// container means that the job's steps run in one.
 	container bool
 	problem   func(string)
@@ -78,7 +79,7 @@ type settingFile struct {
 }
 
 type folder struct {
-	seen map[string]bool // core programs in it
+	seen map[string]bool // programs in it that shouldn't be
 }
 
 // writer is a process that opened a file to change it.
@@ -94,10 +95,10 @@ type finding struct {
 }
 
 // newSettings begins to follow the files. home is the runner's home folder.
-func newSettings(m *monitor.Monitor, runner []int, workspace, home string, container bool, problem func(string)) (*settings, error) {
+func newSettings(m *monitor.Monitor, risky *policy.RiskySettings, runner []int, workspace, home string, container bool, problem func(string)) (*settings, error) {
 	work := filepath.Join(workspace, "../..")
 	s := &settings{
-		monitor: m, runner: runner, workspace: workspace, work: work, temp: filepath.Join(work, "_temp"),
+		monitor: m, risky: risky, runner: runner, workspace: workspace, work: work, temp: filepath.Join(work, "_temp"),
 		container: container, problem: problem, watch: -1,
 		files: make(map[string]*settingFile), own: make(map[string]bool), folders: make(map[string]*folder), writers: make(map[string][]writer),
 	}
@@ -339,7 +340,7 @@ func (s *settings) read(name string, file *os.File) {
 		return
 	}
 	if strings.HasPrefix(name, envFile) {
-		for _, v := range riskyVariables(plain(data)) {
+		for _, v := range riskyVariables(plain(data), s.risky) {
 			s.find(name, "GITHUB_ENV sets "+v)
 		}
 		return
@@ -387,11 +388,11 @@ func (s *settings) locate(dir string) string {
 	return ""
 }
 
-// replaced says which core programs are new in a folder of PATH.
+// replaced says which programs that a folder of PATH shouldn't have are new in it.
 func (s *settings) replaced(dir string) string {
 	seen := s.folders[dir].seen
 	var list []string
-	for _, name := range corePrograms {
+	for _, name := range s.risky.Programs {
 		if !seen[name] && overrides(filepath.Join(dir, name)) {
 			seen[name] = true
 			list = append(list, name)
@@ -405,12 +406,6 @@ func (s *settings) replaced(dir string) string {
 		list, more = list[:maxOverridden], fmt.Sprintf(" and %d more", n)
 	}
 	return redact.Text(dir) + " replaces " + strings.Join(list, ", ") + more
-}
-
-// corePrograms are those that nearly every step uses, and that no tool brings.
-var corePrograms = []string{
-	"awk", "bash", "cat", "chmod", "cp", "curl", "docker", "env", "find", "git", "gpg", "grep", "gzip", "ls", "mkdir", "mv", "rm", "sed", "sh",
-	"ssh", "sudo", "tar", "unzip", "wget", "xargs",
 }
 
 // overrides reports whether there is a program that isn't just a link to the
@@ -482,10 +477,9 @@ func plain(data []byte) string {
 	return string(bytes.TrimPrefix(data, []byte("\ufeff")))
 }
 
-// riskyVariables returns the names of variables in GITHUB_ENV that make ordinary
-// programs run something else, or trust someone else. Where the runner stops
-// because of a mistake, so does this.
-func riskyVariables(text string) (list []string) {
+// riskyVariables returns the names of the risky variables in GITHUB_ENV. Where
+// the runner stops because of a mistake, so does this.
+func riskyVariables(text string, r *policy.RiskySettings) (list []string) {
 	line := func() (string, bool) {
 		l, rest, found := strings.Cut(text, "\n")
 		text = rest
@@ -519,55 +513,9 @@ func riskyVariables(text string) (list []string) {
 		default:
 			return list
 		}
-		if risky := riskyVariable(name, value); risky != "" && !slices.Contains(list, risky) {
+		if risky := r.Variable(name, value); risky != "" && !slices.Contains(list, risky) {
 			list = append(list, risky)
 		}
 	}
 	return list
-}
-
-// riskyVariable returns the name to report, or nothing.
-func riskyVariable(name, value string) string {
-	if strings.HasPrefix(name, "BASH_FUNC_") {
-		return "BASH_FUNC_*" // the rest is the step's own text
-	}
-	if strings.TrimSpace(value) == "" {
-		return ""
-	}
-	hasOption := func(prefixes ...string) bool {
-		return slices.ContainsFunc(strings.Fields(value), func(o string) bool {
-			return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(o, p) })
-		})
-	}
-	risky := false
-	switch name {
-	case "LD_PRELOAD", "LD_AUDIT", "GCONV_PATH", "BASH_ENV", "SHELLOPTS", "PYTHONHOME",
-		"GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_EXEC_PATH", "GIT_EXTERNAL_DIFF", "GIT_PROXY_COMMAND", "GIT_TEMPLATE_DIR",
-		"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS",
-		"GIT_SSL_NO_VERIFY",
-		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
-		// It lets the output of a step set variables, past the file.
-		"ACTIONS_ALLOW_UNSECURE_COMMANDS":
-		risky = true
-	case "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH":
-		// The system's own certificates, which have the gateway's too.
-		risky = value != certificateFile && !strings.HasPrefix(path.Clean(value)+"/", "/etc/ssl/certs/")
-	case "NODE_TLS_REJECT_UNAUTHORIZED", "PYTHONHTTPSVERIFY":
-		risky = strings.TrimSpace(value) == "0"
-	case "LD_LIBRARY_PATH":
-		// Tools that come with the VM, such as Python, set it.
-		risky = slices.ContainsFunc(strings.Split(value, ":"), func(dir string) bool {
-			return !strings.HasPrefix(path.Clean(dir), "/opt/") && !strings.HasPrefix(path.Clean(dir), "/usr/")
-		})
-	case "PERL5OPT":
-		risky = hasOption("-M", "-m", "-I", "-d", "M", "m", "I", "d")
-	case "RUBYOPT":
-		risky = hasOption("-r", "-I", "r", "I")
-	case "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS":
-		risky = hasOption("-javaagent", "-agentpath", "-agentlib", "-Xbootclasspath", "@")
-	}
-	if !risky {
-		return ""
-	}
-	return name
 }

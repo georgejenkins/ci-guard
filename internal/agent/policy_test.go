@@ -241,7 +241,7 @@ privileges: { docker: build }
 		{name: "narrowed", file: "version: 1\nmode: enforce\ndns: [pypi.org, evil.example]", maximum: maximum, check: func(j *jobPolicy) bool {
 			e := j.policy
 			return e.Mode == policy.ModeEnforce && e.AllowsHost("pypi.org") && !e.AllowsHost("registry.npmjs.org") && !e.AllowsHost("evil.example") &&
-				e.Blocks("blocked.example") && len(e.Credentials) == 1 && e.AllowsHost(storageHost) && len(j.report.NotApplied) == 1 && strings.Contains(j.report.NotApplied[0], "evil.example") &&
+				e.Blocks("blocked.example") && len(e.Credentials) == 1 && len(e.RiskySettings.Programs) == 1 && e.AllowsHost(storageHost) && len(j.report.NotApplied) == 1 && strings.Contains(j.report.NotApplied[0], "evil.example") &&
 				j.report.Name == policy.LocalFile && j.report.Mode == policy.ModeEnforce && strings.HasPrefix(j.report.Version, "0123")
 		}},
 		{name: "missing file", maximum: maximum, reason: "has no .github/ci-policy.yml", check: func(j *jobPolicy) bool {
@@ -253,7 +253,7 @@ privileges: { docker: build }
 	} {
 		gh := (&fakeGitHub{file: tt.file, broken: tt.broken}).start(t)
 		b := &binder{github: gh, limit: time.Minute, setup: &Setup{
-			Standalone: true, Maximum: tt.maximum, Settings: "version: 1\nblocklist: [blocked.example]\ncredentials: [{file: ~/.config/acme/token}]", Repository: "example-org/api", GitHubToken: "job-token",
+			Standalone: true, Maximum: tt.maximum, Settings: "version: 1\nblocklist: [blocked.example]\ncredentials: [{file: ~/.config/acme/token}]\nrisky_settings: {programs: [kubectl]}", Repository: "example-org/api", GitHubToken: "job-token",
 		}}
 		j, err := b.policy(t.Context())
 		switch {

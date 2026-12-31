@@ -240,7 +240,7 @@ func (a *agent) startSettings(setup *Setup) error {
 	if err != nil {
 		return err
 	}
-	a.settings, err = newSettings(a.monitor, a.runner.pids, setup.Workspace, u.HomeDir, containerOf(setup.Installer) != "", a.problem)
+	a.settings, err = newSettings(a.monitor, policy.RiskySettingsOf(a.policy), a.runner.pids, setup.Workspace, u.HomeDir, containerOf(setup.Installer) != "", a.problem)
 	return err
 }
 

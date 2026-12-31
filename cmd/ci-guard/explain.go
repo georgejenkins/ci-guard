@@ -130,8 +130,9 @@ func explain(args []string, stdout, stderr io.Writer) int {
 		table("Programs", programs)
 	}
 	table("Hosts that can be reached", hosts)
-	credentials, expected := l.Alerts()
+	credentials, risky, expected := l.Alerts()
 	table("Files with credentials, and who can read them without an alert", credentials)
+	table("Settings for later steps that raise an alert", risky)
 	if len(expected) > 0 {
 		table("Alerts that are expected", expected)
 	}

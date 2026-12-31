@@ -1,9 +1,10 @@
-# What ci-guard knows about common tools, in the format of settings.yml.
-#
+# What ci-guard knows about common tools, in the format of settings.yml. A policy
+# or settings.yml can add to it.
+version: 1
+
 # These files hold credentials. Any program that reads one raises the alert
 # credential-access, except those listed here, which need it for their usual
-# work. A policy or settings.yml can add files, and programs to these files.
-version: 1
+# work.
 credentials:
   # SSH
   - file: "*/.ssh/id_rsa"
@@ -53,3 +54,77 @@ credentials:
     programs: ["cargo*"]
   - file: "*/.gem/credentials"
     programs: ["ruby*", "gem*", "bundle*", rake]
+
+# A step can set these variables for later steps through GITHUB_ENV, or add a
+# folder to PATH that has one of these programs. Both raise the alert
+# risky-setting, because later steps then run or trust something else.
+risky_settings:
+  variables:
+    # These make other programs load code.
+    - name: LD_PRELOAD
+    - name: LD_AUDIT
+    - name: LD_LIBRARY_PATH # tools that come with the VM, such as Python, set it
+      safe_paths: [/opt, /usr]
+    - name: GCONV_PATH
+    - name: BASH_ENV
+    - name: SHELLOPTS
+    - name: BASH_FUNC_*
+    - name: PYTHONHOME
+    - name: PERL5OPT
+      words: ["-M*", "-m*", "-I*", "-d*", "M*", "m*", "I*", "d*"]
+    - name: RUBYOPT
+      words: ["-r*", "-I*", "r*", "I*"]
+    - name: JAVA_TOOL_OPTIONS
+      words: ["-javaagent*", "-agentpath*", "-agentlib*", "-Xbootclasspath*", "@*"]
+    - name: JDK_JAVA_OPTIONS
+      words: ["-javaagent*", "-agentpath*", "-agentlib*", "-Xbootclasspath*", "@*"]
+    - name: _JAVA_OPTIONS
+      words: ["-javaagent*", "-agentpath*", "-agentlib*", "-Xbootclasspath*", "@*"]
+
+    # These change what git runs and which settings it has.
+    - name: GIT_SSH
+    - name: GIT_SSH_COMMAND
+    - name: GIT_ASKPASS
+    - name: SSH_ASKPASS
+    - name: GIT_EXEC_PATH
+    - name: GIT_EXTERNAL_DIFF
+    - name: GIT_PROXY_COMMAND
+    - name: GIT_TEMPLATE_DIR
+    - name: GIT_CONFIG_GLOBAL
+    - name: GIT_CONFIG_SYSTEM
+    - name: GIT_CONFIG_COUNT
+    - name: GIT_CONFIG_PARAMETERS
+
+    # These send traffic through someone else, or change who is trusted. The
+    # system's own certificates have those of ci-guard too.
+    - name: HTTP_PROXY
+    - name: HTTPS_PROXY
+    - name: ALL_PROXY
+    - name: http_proxy
+    - name: https_proxy
+    - name: all_proxy
+    - name: SSL_CERT_FILE
+      safe_paths: [/etc/ssl/certs, /usr/local/share/ca-certificates/ci-guard.crt]
+    - name: SSL_CERT_DIR
+      safe_paths: [/etc/ssl/certs, /usr/local/share/ca-certificates/ci-guard.crt]
+    - name: NODE_EXTRA_CA_CERTS
+      safe_paths: [/etc/ssl/certs, /usr/local/share/ca-certificates/ci-guard.crt]
+    - name: REQUESTS_CA_BUNDLE
+      safe_paths: [/etc/ssl/certs, /usr/local/share/ca-certificates/ci-guard.crt]
+    - name: CURL_CA_BUNDLE
+      safe_paths: [/etc/ssl/certs, /usr/local/share/ca-certificates/ci-guard.crt]
+    - name: GIT_SSL_CAINFO
+      safe_paths: [/etc/ssl/certs, /usr/local/share/ca-certificates/ci-guard.crt]
+    - name: GIT_SSL_CAPATH
+      safe_paths: [/etc/ssl/certs, /usr/local/share/ca-certificates/ci-guard.crt]
+    - name: GIT_SSL_NO_VERIFY
+    - name: NODE_TLS_REJECT_UNAUTHORIZED
+      words: ["0"]
+    - name: PYTHONHTTPSVERIFY
+      words: ["0"]
+
+    # It lets the output of a step set variables, past the file.
+    - name: ACTIONS_ALLOW_UNSECURE_COMMANDS
+
+  # Nearly every step uses these, and no tool brings them.
+  programs: [awk, bash, cat, chmod, cp, curl, docker, env, find, git, gpg, grep, gzip, ls, mkdir, mv, rm, sed, sh, ssh, sudo, tar, unzip, wget, xargs]

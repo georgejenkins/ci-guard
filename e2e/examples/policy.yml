@@ -15,3 +15,6 @@ programs:
 privileges: { user_namespaces: false, rare_kernel_features: false }
 credentials:
   - { file: ~/.config/acme/token, programs: [acme] }
+risky_settings:
+  variables: [{ name: PIP_INDEX_URL }]
+  programs: [kubectl]

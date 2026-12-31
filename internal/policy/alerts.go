@@ -41,7 +41,7 @@ var defaults []byte
 
 // builtIn are the settings that come with ci-guard.
 var builtIn = sync.OnceValue(func() *Settings {
-	s, problems := ParseSettings(defaults)
+	s, problems := parseSettings(&parser{kind: Central}, defaults)
 	if len(problems) > 0 {
 		panic(Invalid("defaults.yml", problems))
 	}

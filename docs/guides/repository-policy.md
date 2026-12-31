@@ -18,7 +18,7 @@ https:
     paths: ["/repos/example-org/api/*"]
 ```
 
-It has the same fields as a central policy, without `match`. Fields that you leave out change nothing. It can only tighten: a host that the central policy doesn't allow stays blocked. It can name [more files with credentials](../reference/policy-file.md#credentials) to watch, but not make an alert go away.
+It has the same fields as a central policy, without `match`. Fields that you leave out change nothing. It can only tighten: a host that the central policy doesn't allow stays blocked. It can name [more files with credentials](../reference/policy-file.md#credentials) and [more risky settings](../reference/policy-file.md#risky_settings) to watch for, but not make an alert go away.
 
 ## Check it
 
