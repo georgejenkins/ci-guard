@@ -180,10 +180,8 @@ func TestServerPolicy(t *testing.T) {
 		}
 	}
 	// Without a server there is no policy, and that isn't a problem.
-	for _, s := range []*Setup{nil, {}} {
-		if j, _, err := get(s, time.Minute); err != nil || j.policy != nil || j.problem != "" {
-			t.Errorf("without a server: got %+v, %v", j, err)
-		}
+	if j, _, err := get(&Setup{Workspace: "/work"}, time.Minute); err != nil || j.policy != nil || j.problem != "" {
+		t.Errorf("without a server: got %+v, %v", j, err)
 	}
 }
 
@@ -271,8 +269,8 @@ privileges: { docker: build }
 
 func TestTakeSetup(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "setup.json")
-	if s, err := takeSetup(file); s != nil || err != nil {
-		t.Errorf("got %+v, %v", s, err)
+	if s, err := takeSetup(file); err == nil {
+		t.Errorf("without a file, got %+v", s)
 	}
 	os.WriteFile(file, []byte(`{"server": "https://policy.example.com", "token": "x"}`), 0o600)
 	s, err := takeSetup(file)

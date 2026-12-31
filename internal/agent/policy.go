@@ -56,7 +56,7 @@ type Setup struct {
 }
 
 // expectsPolicy reports whether the job must have a policy.
-func (s *Setup) expectsPolicy() bool { return s != nil && (s.Server != "" || s.Standalone) }
+func (s *Setup) expectsPolicy() bool { return s.Server != "" || s.Standalone }
 
 // setupFile hands the setup from the installer to the service. Only root can
 // read it, and the service deletes it.
@@ -78,9 +78,7 @@ type jobPolicy struct {
 
 func takeSetup(file string) (*Setup, error) {
 	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	} else if err != nil {
+	if err != nil {
 		return nil, err
 	}
 	if err := os.Remove(file); err != nil {

@@ -1,7 +1,7 @@
 # Runs the action on real hosted runners and checks what it reports.
-# GitHub runs an action's setup only if a repository and a ref name it, so the
-# jobs that do test what is on main. To test a branch's own version in them, put
-# its name there for a while. The others use the files of the commit.
+# GitHub runs an action's setup only if a repository and a ref name it. The job
+# "hooks" tests that with a released version. The others run the hooks of this
+# commit themselves.
 name: e2e
 on:
   push:
@@ -28,7 +28,9 @@ jobs:
           path: dist
           if-no-files-found: error
 
+  # Monitor mode without a policy server.
   report:
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -38,9 +40,17 @@ jobs:
     services:
       web:
         image: nginx:alpine
+    env:
+      TOKEN: ${{ github.token }}
     steps:
-      - uses: georgejenkins/ci-guard@main
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Set up
+        run: |
+          e2e/start.sh '{"server": "", "standalone": false}'
       - name: Direct connection
         run: curl -sS -o /dev/null https://example.com
       - name: Leave processes running
@@ -98,7 +108,9 @@ jobs:
       - name: Planted secrets
         run: node e2e/plant.mjs
       - name: Check the report
-        run: node e2e/check.mjs
+        run: |
+          node e2e/check.mjs
+          STATE_started=true STATE_enforced=false node "$RUNNER_TEMP/release/dist/post.js"
 
   # Tests the policy server with GitHub's real identity tokens. The server runs
   # in the job itself, so it can't be reached before the first step, and the
@@ -537,10 +549,20 @@ jobs:
 
   # Monitoring problems must never fail a job in monitor mode.
   agent-stopped:
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      TOKEN: ${{ github.token }}
     steps:
-      - uses: georgejenkins/ci-guard@main
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Set up
+        run: |
+          e2e/start.sh '{"server": "", "standalone": false}'
       - name: Kill the agent, then look up names
         run: |
           # The names don't exist, but every query must get an answer. Hosted
@@ -554,20 +576,34 @@ jobs:
           sudo systemctl kill --signal=KILL ci-guard-agent
           sleep 2
           ask after
+          STATE_started=true STATE_enforced=false node "$RUNNER_TEMP/release/dist/post.js"
+
   container-job:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     container: node:24-slim
+    env:
+      TOKEN: ${{ github.token }}
     steps:
-      - uses: georgejenkins/ci-guard@main
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: dist
           path: dist
+      - name: Set up
+        run: |
+          e2e/start.sh '{"server": "", "standalone": false}'
       - name: Connect from the job container
         run: |
           node -e "fetch('https://example.com').then(r => console.log(r.status))"
       - name: Check the report
         run: node e2e/check-container.mjs
+
+  # GitHub itself runs the hooks here. The commit is one that has dist/.
+  hooks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: georgejenkins/ci-guard@8df63b172ba559f9236b06700e1e9b7a87f020f8
+      - run: curl -sS --fail --unix-socket /run/ci-guard/agent.sock http://agent/health | grep '"state":"ready"'

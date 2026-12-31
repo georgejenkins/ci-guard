@@ -10,7 +10,7 @@ nav_order: 7
 
 | Input | Value |
 | --- | --- |
-| `github-token` | The job's own token, which is the default. The agent uses it to read public lists from GitHub, and in standalone mode the repository's policy. |
+| `github-token` | The job's own token, which is the default. With a policy server or in standalone mode, the agent uses it to read public lists from GitHub, and in standalone mode also the repository's policy. |
 
 There are no inputs for the mode, the policy or the server, because a workflow could then loosen its own rules.
 

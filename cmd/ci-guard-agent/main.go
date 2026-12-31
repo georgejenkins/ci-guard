@@ -33,7 +33,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	usage := errors.New("usage: ci-guard-agent install [--root DIR] [--setup FILE] | run | gateway | builder | cleanup | get RESOURCE")
+	usage := errors.New("usage: ci-guard-agent install [--root DIR] --setup FILE | run | gateway | builder | cleanup | get RESOURCE")
 	if len(args) == 0 {
 		return usage
 	}
@@ -73,15 +73,13 @@ func run(ctx context.Context, args []string) error {
 }
 
 func install(ctx context.Context, root, file string) error {
-	var setup *agent.Setup
-	if file != "" {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(data, &setup); err != nil {
-			return errors.New("the setup file isn't valid")
-		}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	setup := new(agent.Setup)
+	if err := json.Unmarshal(data, setup); err != nil {
+		return errors.New("the setup file isn't valid")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()

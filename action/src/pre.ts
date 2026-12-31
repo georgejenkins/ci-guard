@@ -31,7 +31,7 @@ async function pre(): Promise<void> {
       failed(`${reason}.`)
       return
     }
-    health = await install(__dirname, enforced ? await getSetup(release) : undefined)
+    health = await install(__dirname, await getSetup(release))
     enforced = health.enforced
   } catch (e) {
     failed(errorMessage(e))

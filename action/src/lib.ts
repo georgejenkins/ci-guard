@@ -135,7 +135,7 @@ export async function getSetup(release: Release, env = process.env, wait = 1000)
     token: '',
     error: '',
     repository: env['GITHUB_REPOSITORY'] ?? '',
-    github_token: env['INPUT_GITHUB-TOKEN'] ?? '',
+    github_token: expectsPolicy(release) ? (env['INPUT_GITHUB-TOKEN'] ?? '') : '',
     commit: env['GITHUB_WORKFLOW_SHA'] ?? '',
     workspace: env['GITHUB_WORKSPACE'] ?? '',
   }
@@ -244,26 +244,23 @@ export async function unpackAgent(dist: string, dir: string): Promise<string> {
 }
 
 /** Installs and starts the agent, with the runner's passwordless sudo or Docker. */
-export async function install(dist: string, setup?: Setup): Promise<Health> {
+export async function install(dist: string, setup: Setup): Promise<Health> {
   const dir = await fs.mkdtemp(path.join(process.env['RUNNER_TEMP'] || os.tmpdir(), 'ci-guard-'))
   try {
     const contained = await inContainer()
     const agent = await unpackAgent(dist, dir)
-    let file: string | undefined
-    if (setup) {
-      const workspace = contained && setup.workspace ? await onHost(setup.workspace) : setup.workspace
-      // An argument would be visible to every process.
-      file = path.join(dir, 'setup.json')
-      await fs.writeFile(file, JSON.stringify({ ...setup, workspace }), { mode: 0o600 })
-    }
+    const workspace = contained && setup.workspace ? await onHost(setup.workspace) : setup.workspace
+    // An argument would be visible to every process.
+    const file = path.join(dir, 'setup.json')
+    await fs.writeFile(file, JSON.stringify({ ...setup, workspace }), { mode: 0o600 })
     return JSON.parse(await (contained ? installOnHost(agent, file) : installWithSudo(agent, file))) as Health
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }
 }
 
-function installWithSudo(agent: string, setup?: string): Promise<string> {
-  const args = ['-n', agent, 'install', ...(setup ? ['--setup', setup] : [])]
+function installWithSudo(agent: string, setup: string): Promise<string> {
+  const args = ['-n', agent, 'install', '--setup', setup]
   return new Promise((resolve, reject) => {
     execFile('sudo', args, { timeout: setupLimit }, (err, stdout, stderr) => {
       if (err?.killed) reject(new Error(`the setup took more than ${setupLimit / 60_000} minutes`))

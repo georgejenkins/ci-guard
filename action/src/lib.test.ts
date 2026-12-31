@@ -146,6 +146,7 @@ test('an identity token is requested for the policy server only', async t => {
   const failed = await getSetup(release, env, 1)
   const none = await getSetup(release, {}, 1)
   const standalone = await getSetup({ ...release, server: '', standalone: true }, env, 1)
+  const monitored = await getSetup({ ...release, server: '' }, env, 1)
   mock.mock.restore()
 
   assert.deepEqual(good, { ...release, token: 'the-token', error: '', repository: 'example-org/api', github_token: 'job', commit: 'abc', workspace: '/work' })
@@ -157,6 +158,8 @@ test('an identity token is requested for the policy server only', async t => {
   // Pull requests from forks can't have a token. That isn't an error.
   assert.deepEqual(none, { ...release, token: '', error: '', repository: '', github_token: '', commit: '', workspace: '' })
   assert.equal(standalone.token + standalone.error, '')
+  // The agent needs neither token without a policy.
+  assert.deepEqual([monitored.token, monitored.github_token, monitored.workspace], ['', '', '/work'])
 })
 
 test('the policy server and standalone mode come from the release', async t => {

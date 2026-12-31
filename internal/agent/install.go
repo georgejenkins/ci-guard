@@ -50,12 +50,10 @@ func Install(ctx context.Context, root string, setup *Setup) (*Health, error) {
 	if err := tetragon.Install(ctx, runtime.GOARCH, filepath.Join(Dir, "tetragon")); err != nil {
 		return nil, err
 	}
-	if setup != nil {
-		if err := writeSetup(setup); err != nil {
-			return nil, err
-		}
-		defer os.Remove(setupFile)
+	if err := writeSetup(setup); err != nil {
+		return nil, err
 	}
+	defer os.Remove(setupFile)
 	// A system service isn't a child of this step, so the runner doesn't kill
 	// it when the step ends.
 	out, err := exec.CommandContext(ctx, "systemd-run", "--unit="+agentUnit, "--collect",
