@@ -364,14 +364,14 @@ const parts = {
       const { alerts, steps } = report()
       const of = steps.find(s => s.name === 'Hidden programs')?.index
       const names = ['hidden-program', 'process-environment-access', 'risky-setting', 'credential-access']
-      const list = alerts.filter(a => names.includes(a.name) && !a.detail.endsWith('/.credentials'))
+      const list = alerts.filter(a => names.includes(a.name) && !a.detail?.endsWith('/.credentials'))
       console.log(list.map(a => `${a.name} ${a.detail} by ${a.program} in ${a.steps.map(i => steps.find(s => s.index === i)?.name)}${a.blocked ? ' (blocked)' : ''} ×${a.count}`).join('\n'))
       const hidden = list.filter(a => a.name === 'hidden-program' && a.steps.includes(of))
       if (of !== undefined && (hidden.length !== 2 || hidden.some(a => !a.blocked))) return `${hidden.length} alerts for hidden programs`
       if (list.length > hidden.length) return 'an ordinary step is in it'
     },
     "attempts to read the runner's credentials are in it": async () => {
-      const list = report().alerts.filter(a => a.detail.endsWith('/.credentials'))
+      const list = report().alerts.filter(a => a.detail?.endsWith('/.credentials'))
       console.log(list.map(a => `${a.name} by ${a.program}${a.blocked ? ' (blocked)' : ''} ×${a.count}`).join('\n'))
       if (list.some(a => a.name !== 'credential-access' || !a.blocked)) return JSON.stringify(list)
     },
@@ -402,7 +402,7 @@ const parts = {
     'steps that became root are in it': async () => {
       const list = report().alerts.filter(a => a.name === 'root-gained')
       console.log(list.map(a => `${a.detail} by ${a.chain?.join(' › ')} ×${a.count}`).join('\n'))
-      const left = list.filter(a => a.detail.endsWith('/sleep') && a.chain[1] === 'sudo')
+      const left = list.filter(a => a.detail?.endsWith('/sleep') && a.chain[1] === 'sudo')
       if (process.env.ROOT_LEFT ? left.length === 0 : list.length > 0) return `${list.length} alerts`
       if (list.length > left.length) return 'too many'
     },

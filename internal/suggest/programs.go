@@ -16,7 +16,7 @@ const (
 
 // alwaysRuns reports whether a program is the runner's or ci-guard's own.
 func alwaysRuns(file string) bool {
-	return strings.HasPrefix(file, policy.Home+"/actions-runner/") || strings.HasPrefix(file, "/usr/lib/ci-guard/")
+	return monitor.IsRunnersNode(file) || strings.HasPrefix(file, policy.Home+"/actions-runner/") || strings.HasPrefix(file, "/usr/lib/ci-guard/")
 }
 
 // programPattern turns the path of a program in the record, which has * for

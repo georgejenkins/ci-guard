@@ -108,6 +108,7 @@ const parts = {
     const news = report.alerts.filter(a => a.name === 'new-program')
     const isNew = path => news.some(a => a.detail === path)
     console.log(news.map(a => `${a.detail} by ${a.chain.join(' › ')}`).join('\n'))
+    check("not the runner's own Node.js", news.every(a => !a.detail.includes('/externals/')), JSON.stringify(news))
     check('the new programs', news.some(a => a.detail === '/tmp/tmp.*/made' && a.chain.join(' › ') === 'bash › node › bash › made') && isNew('/bin/busybox') && !isNew('/usr/bin/curl') && !isNew('/usr/bin/bash'), JSON.stringify(news))
     check('the server knows them too', log.includes('"alert":"new-program"') && log.includes('"detail":"/tmp/tmp.*/made"'))
 
@@ -136,7 +137,7 @@ const parts = {
     const programs = readFileSync(`${temp}/suggested.yml`, 'utf8').replace(/^[^]*\nprograms:\n/, '')
     console.log(programs)
     const { code, output } = bash(`"${temp}/ci-guard" validate --central "${temp}/suggested.yml"`)
-    check('a list of programs', code === 0 && ['"/usr/bin/bash" # .*in Use the network', '"/tmp/tmp\\.\\*" # ', '"/usr/local/bin/node" # '].every(p => new RegExp(`^ {4}- ${p}`, 'm').test(programs)) && !/busybox/.test(programs), output)
+    check('a list of programs', code === 0 && ['"/usr/bin/bash" # in .*Use the network', '"/tmp/tmp\\.\\*" # ', '"/usr/local/bin/node" # '].every(p => new RegExp(`^ {4}- ${p}`, 'm').test(programs)) && !/busybox|externals/.test(programs), output)
   },
 
   // Leaves processes behind that the alert has to end too.

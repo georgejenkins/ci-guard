@@ -49,6 +49,7 @@ The policy server remembers where each workflow goes, separately for each branch
 The policy server does the same for programs: once five runs of a workflow have recorded theirs, one that none of them started raises [`new-program`](../reference/alerts.md). The same rules say which runs teach it, and when a program is forgotten.
 
 - Programs are compared by [their path without versions and random names](../reference/job-summary.md#programs).
+- The runner's own Node.js never counts, because GitHub's VMs keep it in different folders.
 - Those in containers and image builds are kept apart from those that steps start themselves.
 - A changed build often starts something new, so expect this alert after such a change. Something that starts from `/tmp`, or a shell below a tool that never used one, deserves a closer look.
 - The path says nothing about the content. A program that was replaced by another at the same path isn't new.

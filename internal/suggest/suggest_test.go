@@ -133,7 +133,7 @@ func TestPrograms(t *testing.T) {
 	}
 	jobs := []Job{
 		{Run: "1", Events: append(start(monitor.SourceStep, "/usr/bin/bash", "/usr/bin/git", "/usr/lib/git-core/git-remote-http",
-			"/home/runner/actions-runner/cached/2.*/externals/node24/bin/node", "/usr/lib/ci-guard/ci-guard-agent",
+			"/home/runner/actions-runner/cached/2.*/externals/node24/bin/node", "/opt/runner-cache/externals/node*/bin/node", "/usr/lib/ci-guard/ci-guard-agent",
 			"/opt/hostedtoolcache/go/1.*/x64/bin/go", "/opt/hostedtoolcache/go/1.*/x64/pkg/tool/linux_amd64/compile",
 			"/home/runner/work/api/api/node_modules/.bin/esbuild", "/home/runner/work/_temp/*.sh", "/home/runner/.cargo/bin/cargo",
 			"/home/runner/tool", "/tmp/go-build*/b001/exe/x", "/usr/lib/llvm-*/bin/clang", "/*/x", "(in memory)", "(path too long)", "/tmp/x (deleted)", "/usr/bin/a \"b\" # c",

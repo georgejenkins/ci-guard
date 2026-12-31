@@ -136,6 +136,8 @@ Holes in the kernel are a way to become root, and many were in parts that builds
 | `user_namespaces` | Creating a user namespace. Chrome needs `--no-sandbox` then. `bwrap`, `unshare -U` and rootless Podman don't work. |
 | `rare_kernel_features` | `io_uring`, and sockets other than Unix, IPv4, IPv6, netlink and packet ones, such as `AF_ALG` and `AF_VSOCK` |
 
+GitHub's `ubuntu-24.04` image already limits user namespaces through AppArmor: `unshare -Ur` fails there without ci-guard too. There are known ways around that limit, so set `user_namespaces: false` if your build doesn't need them.
+
 `docker build` isn't affected, because BuildKit doesn't run as part of a step. In containers, [Docker's default profile](https://docs.docker.com/engine/security/seccomp/) already refuses user namespaces and, in current versions, `io_uring`.
 
 ## Hostnames

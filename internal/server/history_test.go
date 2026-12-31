@@ -237,7 +237,8 @@ func TestProgramBaseline(t *testing.T) {
 		job(20+run, "push", "/usr/bin/bash", "container:/bin/sh", "/tmp/a\nb", "", strings.Repeat("x", 2000))
 	}
 	job(29, "pull_request", "/usr/bin/evil")
-	got := job(30, "push", "/usr/bin/bash", "container:/bin/sh", "/bin/sh", "/usr/bin/evil", "/tmp/a\nb")
+	// Where the runner keeps its Node.js depends on the VM.
+	got := job(30, "push", "/usr/bin/bash", "container:/bin/sh", "/bin/sh", "/usr/bin/evil", "/tmp/a\nb", "/opt/runner-cache/externals/node*/bin/node", "/home/runner/actions-runner/cached/*/externals/node*/bin/node")
 	if want := []string{"/bin/sh", "/usr/bin/evil"}; got.ProgramRuns != neededRuns || !slices.Equal(got.NewPrograms, want) {
 		t.Errorf("got %+v", got)
 	}

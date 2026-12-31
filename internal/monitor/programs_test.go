@@ -351,3 +351,22 @@ func BenchmarkExec(b *testing.B) {
 		m.Exec(time.Now(), chain, Start{File: "/home/runner/work/api/api/node_modules/.bin/esbuild"})
 	}
 }
+
+func TestIsRunnersNode(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/home/runner/actions-runner/cached/*/externals/node*/bin/node":        true,
+		"/home/runner/actions-runner/cached/2.338.2/externals/node24/bin/node": true,
+		"/home/runner/actions-runner/extracted/externals/node*/bin/node":       true,
+		"/opt/runner-cache/externals/node*/bin/node":                           true,
+		"/opt/runner-cache/externals/node*/bin/miner":                          false,
+		"/opt/runner-cache/externals/node*/x/bin/node":                         false,
+		"/opt/runner-cache/node":                                               false,
+		"/tmp/opt/runner-cache/externals/node*/bin/node":                       false,
+		"/usr/local/bin/node":                                                  false,
+		"container:/opt/runner-cache/externals/node*/bin/node":                 false,
+	} {
+		if got := IsRunnersNode(path); got != want {
+			t.Errorf("%s: %v", path, got)
+		}
+	}
+}

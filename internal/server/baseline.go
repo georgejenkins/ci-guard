@@ -97,7 +97,7 @@ func (h *History) compare(id *Identity, destinations, programs []string, last bo
 
 	res := &monitor.Baseline{Needed: neededRuns}
 	res.Runs, res.New = compareNames(id.RunID, b.Runs, b.Destinations, destinations)
-	res.ProgramRuns, res.NewPrograms = compareNames(id.RunID, b.ProgramRuns, b.Programs, programs)
+	res.ProgramRuns, res.NewPrograms = compareNames(id.RunID, b.ProgramRuns, b.Programs, slices.DeleteFunc(slices.Clone(programs), monitor.IsRunnersNode))
 	if id.BaseRef == "" && slices.Contains(teachers, id.EventName) && b.learn(id.RunID, destinations, programs, last, now) {
 		data, err := json.Marshal(b)
 		if err != nil {

@@ -85,6 +85,13 @@ func (m *Monitor) Exec(t time.Time, chain Chain, s Start) {
 	}
 }
 
+var runnersNode = regexp.MustCompile(`^/(?:home/runner/actions-runner/(?:cached/[^/]+|extracted)|opt/runner-cache)/externals/node[^/]*/bin/node$`)
+
+// IsRunnersNode reports whether a program in the record is the Node.js that the
+// runner brings for actions. GitHub's VMs differ in where they keep it, so that
+// it is there says nothing about a job.
+func IsRunnersNode(path string) bool { return runnersNode.MatchString(path) }
+
 // loader matches the program that the kernel starts for others. A step that
 // starts it by hand can have it run any file, and only the loader shows. ldd does
 // this too, to list a program's libraries.
