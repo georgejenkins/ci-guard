@@ -3,7 +3,7 @@
 name: recipes
 on:
   push:
-    paths: [docs/recipes/**, e2e/recipes/**, e2e/recipes.mjs, .github/workflows/recipes.yml]
+    paths: [docs/recipes/**, e2e/recipes/**, e2e/recipes.mjs, internal/policy/defaults.yml, .github/workflows/recipes.yml]
   workflow_dispatch:
 permissions:
   contents: read
