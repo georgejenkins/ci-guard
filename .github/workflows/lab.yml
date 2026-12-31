@@ -14,8 +14,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - uses: actions/setup-go@v5
-        with: { go-version-file: go.mod }
       - name: Try the rules
         run: |
           curl -fsSL -o /tmp/tg.tgz https://github.com/cilium/tetragon/releases/download/v1.8.0/tetragon-v1.8.0-amd64.tar.gz
