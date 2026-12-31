@@ -15,6 +15,7 @@ risky_settings:
   variables:
     - name: PIP_INDEX_URL
     - name: NPM_CONFIG_REGISTRY
+    - name: npm_config_registry
   programs: [kubectl, terraform]
 # Alerts that are normal for the builds here. The job summary still lists them.
 expected_alerts:

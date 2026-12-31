@@ -10,6 +10,10 @@ ci-guard shows what each step of a GitHub Actions job connects to and does. In e
 [Monitor your first job](get-started.md){: .btn .btn-primary .mr-2 }
 [How it works](concepts/how-it-works.md){: .btn }
 
+## Why
+
+A build runs actions, packages and tools that nobody on your team wrote, beside your secrets. Attackers have used that to steal credentials, through [tj-actions, Trivy, npm packages and others](why.md#real-attacks). ci-guard shows where such code connects, and in enforce mode keeps it from sending your secrets to hosts that you didn't allow. [Why ci-guard](why.md) lists what it helps with, and which attacks it stops.
+
 ## What it does
 
 | | Monitor mode | Enforce mode |
@@ -38,7 +42,7 @@ Only the policy server keeps a history of events, raises alerts when a workflow 
 
 - **You write workflows:** [monitor a job](get-started.md), [get a workflow ready for enforce mode](guides/enforce.md), copy [the recipe for your tools](recipes/index.md), or look up [an error message](troubleshooting.md).
 - **You run CI for others:** [set up the policy server](guides/policy-server.md), then read the [policy file reference](reference/policy-file.md).
-- **You review security:** start with [what it protects against, and what it doesn't](concepts/security-model.md) and [what happens when a part fails](concepts/failures.md).
+- **You review security:** start with [the attacks it protects against](why.md#attacks-it-protects-against), [what holds and what doesn't](concepts/security-model.md) and [what happens when a part fails](concepts/failures.md).
 
 ## Before you start
 

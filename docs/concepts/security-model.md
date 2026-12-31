@@ -6,7 +6,7 @@ nav_order: 2
 
 # Security model
 
-ci-guard assumes that any step of a build may be malicious: a dependency's install script, a compromised action, or the repository's own code. It limits where such a step can send secrets, and shows what it did.
+ci-guard assumes that any step of a build may be malicious: a dependency's install script, a compromised action, or the repository's own code. It limits where such a step can send secrets, and shows what it did. [Why ci-guard](../why.md#attacks-it-protects-against) lists the attacks.
 
 ## What holds
 

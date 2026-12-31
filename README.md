@@ -4,6 +4,10 @@ ci-guard shows what each step of a GitHub Actions job connects to and does. In e
 
 **[Read the documentation](https://georgejenkins.github.io/ci-guard/)**, or the same pages in [docs](docs/index.md).
 
+## Why
+
+A build runs actions, packages and tools that nobody on your team wrote, beside your secrets. ci-guard shows where such code connects, and in enforce mode keeps it from sending them to hosts that you didn't allow. [Why ci-guard](docs/why.md) lists the attacks it protects against, and what it does about real ones such as tj-actions, Trivy and Shai-Hulud.
+
 ## Quick start
 
 Make it the first step of a job. Its setup then runs before the setup of any later action.

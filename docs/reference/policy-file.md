@@ -180,7 +180,7 @@ risky_settings:
 
 | Field of `variables` | Value |
 | --- | --- |
-| `name` | The variable. A `*` at the end stands for any text, as in `ACME_*`. The alert shows the name as it is here, and never the value. |
+| `name` | The variable. Capital letters matter, so list `npm_config_registry` and `NPM_CONFIG_REGISTRY` if a tool reads both. A `*` at the end stands for any text, as in `ACME_*`. The alert shows the name as it is here, and never the value. |
 | `words` | Patterns. The variable counts only if a word of its value is like one of them. A `*` stands for any text. |
 | `safe_paths` | Files and folders. The variable counts only if a path in its value is neither one of them nor below one. `~/` stands for any user's home folder. |
 

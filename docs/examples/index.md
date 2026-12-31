@@ -1,6 +1,6 @@
 ---
 title: Examples
-nav_order: 5
+nav_order: 6
 has_children: true
 has_toc: false
 ---
@@ -43,7 +43,7 @@ A short example for each feature: the part of the policy, a step of a workflow, 
 | [Notice who reads tokens](files.md#notice-who-reads-tokens) | |
 | [Watch your own token files](files.md#watch-your-own-token-files) | [settings.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/central/settings.yml) |
 | [Protect downloaded actions](files.md#protect-downloaded-actions) | |
-| [Notice settings that change later steps](files.md#notice-settings-that-change-later-steps) | |
+| [Notice settings that change later steps](files.md#notice-settings-that-change-later-steps) | [settings.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/central/settings.yml) |
 | [Notice changed source files](files.md#notice-changed-source-files) | [integration.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/central/integration.yml) |
 
 ## Use Docker

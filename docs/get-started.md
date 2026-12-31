@@ -1,6 +1,6 @@
 ---
 title: Monitor your first job
-nav_order: 2
+nav_order: 3
 ---
 
 # Monitor your first job
