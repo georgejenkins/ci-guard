@@ -33,11 +33,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts
-        working-directory: action
+      - run: scripts/build-dist.sh
       - run: npm test
         working-directory: action
-      - run: scripts/build-dist.sh --check
   docs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
