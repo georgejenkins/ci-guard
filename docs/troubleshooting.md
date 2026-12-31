@@ -56,7 +56,8 @@ For GitHub's API, do the same with `api.github.com` and paths such as `/repos/ex
 | A certificate error in a `RUN` step | See [Build an image](guides/containers.md#build-an-image). |
 | `permission denied` or `read-only file system` in `/usr` or `/opt` | Write to the home folder. |
 | `operation not permitted` when connecting | `proxy-only-egress` stopped a connection to a port other than 53, 80 or 443. |
-| `operation not permitted` when starting a program | `hidden-programs` stopped a program that [has no file](reference/alerts.md#hidden-programs). |
+| `operation not permitted` when starting a program | Look at the alerts in the job summary. `hidden-program`: it [has no file or a very long path](reference/alerts.md#hidden-programs). `program-not-allowed`: add it to [`programs`](reference/policy-file.md#programs) in the policy, by the path in the alert. |
+| `operation not permitted` from a browser, `unshare` or `bwrap` | The policy has `user_namespaces: false`. Start Chrome with `--no-sandbox`, or ask for the setting to be removed. |
 
 ## The setup fails
 
@@ -96,6 +97,7 @@ The server's log has `"msg":"request refused"` with the reason:
 | `the GitHub App has no access to the repository` | Install the App on the repository. |
 | `the job isn't running` | A finished job, or a copy of its token, asked for a policy. |
 | `GitHub hasn't confirmed that the job is running` | GitHub's API is slow or down, or the App lacks the Actions (read) permission. |
+| `this release of the action doesn't know the policy's rules…` | Use a newer release of ci-guard in the workflow, or remove `programs`, `user_namespaces` and `rare_kernel_features` from the policy. |
 | `loading central policies` | The server has no valid set yet. The message names the file and the line. |
 
 ## The report is incomplete

@@ -40,7 +40,9 @@ After ci-guard has removed root access, it checks as the job's user that no know
 | | |
 | --- | --- |
 | Programs from the VM, the repository, a package manager or a compiler | Run, and are [recorded](job-summary.md#programs) |
-| Programs from memory, or whose file was deleted | Fail to start with "Operation not permitted", if the policy has `hidden-programs` |
+| Programs from memory, whose file was deleted, or whose path is longer than about 4,000 characters | Fail to start with "Operation not permitted", if the policy has `hidden-programs` |
+| Programs that [`programs`](policy-file.md#programs) in the policy doesn't allow | Fail to start with "Operation not permitted" |
+| User namespaces, `io_uring` and rare kinds of sockets | Work, unless the policy [switches them off](policy-file.md#parts-of-the-kernel) |
 
 ## Certificates
 

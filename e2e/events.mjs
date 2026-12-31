@@ -131,6 +131,12 @@ const parts = {
     const suggested = execFileSync(`${temp}/ci-guard`, args, { encoding: 'utf8' })
     console.log(suggested)
     check('a suggested policy', /^ {2}- example\.com #/m.test(suggested) && /- host: example\.org #.*\n +methods: \[GET\]\n +paths:\n +- "\/"\n/.test(suggested) && !/^ .*example\.net/m.test(suggested), suggested)
+
+    writeFileSync(`${temp}/suggested.yml`, execFileSync(`${temp}/ci-guard`, [...args, '--programs'], { encoding: 'utf8' }))
+    const programs = readFileSync(`${temp}/suggested.yml`, 'utf8').replace(/^[^]*\nprograms:\n/, '')
+    console.log(programs)
+    const { code, output } = bash(`"${temp}/ci-guard" validate --central "${temp}/suggested.yml"`)
+    check('a list of programs', code === 0 && ['"/usr/bin/bash" # .*in Use the network', '"/tmp/tmp\\.\\*" # ', '"/usr/local/bin/node" # '].every(p => new RegExp(`^ {4}- ${p}`, 'm').test(programs)) && !/busybox/.test(programs), output)
   },
 
   // Leaves processes behind that the alert has to end too.

@@ -63,8 +63,8 @@ Prints the policy that a job would get, and where each part comes from.
 ## suggest
 
 ```text
-ci-guard suggest --data DIR --repository-id ID --workflow-ref REF [--event LIST] [--since TIME]
-ci-guard suggest REPORT ...
+ci-guard suggest --data DIR --repository-id ID --workflow-ref REF [--event LIST] [--since TIME] [--programs]
+ci-guard suggest [--programs] REPORT ...
 ```
 
 Prints a policy that allows what earlier jobs did. It reads the policy server's data, or [reports](job-summary.md#the-report-as-json) that jobs saved.
@@ -75,6 +75,7 @@ Prints a policy that allows what earlier jobs did. It reads the policy server's 
 | `--repository-id`, `--workflow-ref` | Which workflow, as under `match`. The ref can end in `*`. |
 | `--event` | Only jobs that these events started, such as `push,schedule` |
 | `--since` | Only what the server got since then: a duration such as `72h`, or a date such as `2026-12-31` |
+| `--programs` | Also list the [programs](policy-file.md#programs) that steps started |
 
 ## events
 

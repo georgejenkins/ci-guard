@@ -1,0 +1,21 @@
+# A deployment does the same thing each time, so its policy can also say which
+# programs run and switch off parts of the kernel that it doesn't need.
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/deploy.yml@refs/heads/main
+mode: enforce
+dns: [registry.npmjs.org]
+https:
+  - host: deploy.example.com
+    methods: [POST]
+    paths: ["/api/releases/*"]
+tetragon: [proxy-only-egress, protect-secrets, hidden-programs, protect-actions]
+programs:
+  allow:
+    - /usr/bin/bash
+    - /usr/bin/curl
+    - /usr/bin/git
+    - "/usr/lib/git-core/*"
+    - /usr/local/bin/node
+privileges: { sudo: false, docker: none, user_namespaces: false, rare_kernel_features: false }

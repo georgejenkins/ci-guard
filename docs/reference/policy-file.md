@@ -43,8 +43,11 @@ A file must be a single YAML document of at most 256 KiB, without aliases. Unkno
 | `dns` | A list of [hostnames](#hostnames) that jobs can look up and connect to on ports 80 and 443. Their traffic isn't decrypted. | No hosts |
 | `https` | A list of [hosts to decrypt](#https), with the requests that are allowed | No hosts |
 | `tetragon` | A list of [`proxy-only-egress`, `protect-secrets`, `hidden-programs`, `protect-actions` and `source-integrity`](#tetragon) | All except `source-integrity` |
+| `programs` | [Which programs steps can start](#programs) | Every program |
 | `privileges.sudo` | `true` lets steps use `sudo`. They can then switch the rules off. | `false` |
 | `privileges.docker` | `none`, `build`, `restricted` or `full`. See [Build images and run containers](../guides/containers.md). | `build` |
+| `privileges.user_namespaces` | `false` stops steps from [creating user namespaces](#parts-of-the-kernel). Chrome's sandbox and rootless containers need them. | `true` |
+| `privileges.rare_kernel_features` | `false` stops steps from using [parts of the kernel that builds rarely need](#parts-of-the-kernel). | `true` |
 | `build_proxy` | `true` lets `RUN` steps in a Dockerfile reach decrypted hosts. The job log then shows the URLs that they request. A local file can only turn it off. | `false` |
 | `kill_on` | A list of [alerts](alerts.md) that stop the job, in enforce mode | None |
 | `tls_visibility` | Reserved. It has no effect yet and is only accepted in a central policy. | `false` |
@@ -90,6 +93,50 @@ These act in the kernel, on top of the firewall and the removal of `sudo`.
 The alerts for what `protect-secrets`, `hidden-programs` and `protect-actions` cover are raised whether or not the policy lists them.
 
 `protect-actions` lets steps add files next to an action's own, and use `chmod +x` on them. An action that rewrites its own files while it runs fails in enforce mode. If you can't replace such an action, leave `protect-actions` out of the policy.
+
+### `programs`
+
+A policy can say which programs steps start. In enforce mode, others fail with "Operation not permitted". In monitor mode there is only [an alert](alerts.md#programs-outside-the-policy).
+
+```yaml
+programs:
+  allow: [/usr/bin/git, "/usr/lib/git-core/*", "/opt/hostedtoolcache/node/*"]
+  deny: ["/usr/bin/python3*"]
+privileges: { user_namespaces: false }
+```
+
+| Field | Value | If left out |
+| --- | --- | --- |
+| `allow` | The programs that can run | Every program |
+| `deny` | Programs that can't run even if `allow` covers them | None |
+
+- Write whole paths. A `*` can only be the last character, and also covers folders below. `~/` is `/home/runner/`.
+- A program is known by its real path. If an entry is a link when the job begins, what it leads to is covered too. A link that a step makes later changes nothing.
+- A script needs both itself and its interpreter in the list, unless a step hands it to the interpreter, as in `bash script.sh`.
+- The runner's own programs, which include the Node.js that runs actions, and ci-guard can always run.
+- Programs in containers and in image builds aren't covered.
+
+`ci-guard suggest --programs` writes a list [from earlier runs](../guides/enforce.md#limit-the-programs-too).
+
+What a list can't do:
+
+- **Interpreters run any script.** If `bash`, `python3` or `node` can run, so can everything that is written for it.
+- **Folders that steps can write to** can get any program. `validate` warns about these, such as `~/`, `/tmp` and `/opt/hostedtoolcache`.
+- **In a user namespace, a step can put its own program at an allowed path**, such as `/usr/bin/git`. Set `user_namespaces: false` too.
+- **The dynamic loader** runs any file that it is given. If `allow` covers it, as `/usr/*` does, there is an alert, but the file runs. You can deny `/lib64/ld-linux-x86-64.so.2`. `ldd` then fails too, and other programs aren't affected.
+
+So a list stops tools that a build never needs, and most malware that brings its own program. A careful attacker can use what the build itself uses.
+
+### Parts of the kernel
+
+Holes in the kernel are a way to become root, and many were in parts that builds rarely use. A policy can switch these off for steps:
+
+| Setting | With `false`, these fail |
+| --- | --- |
+| `user_namespaces` | Creating a user namespace. Chrome needs `--no-sandbox` then. `bwrap`, `unshare -U` and rootless Podman don't work. |
+| `rare_kernel_features` | `io_uring`, and sockets other than Unix, IPv4, IPv6, netlink and packet ones, such as `AF_ALG` and `AF_VSOCK` |
+
+`docker build` isn't affected, because BuildKit doesn't run as part of a step. In containers, [Docker's default profile](https://docs.docker.com/engine/security/seccomp/) already refuses user namespaces and, in current versions, `io_uring`.
 
 ## Hostnames
 
@@ -154,6 +201,7 @@ The server uses the file beside the policies. The copy in the action is for jobs
 | `dns`, `https` | Only the hosts, methods and paths that both allow, wildcards included |
 | `tetragon`, `kill_on` | Everything that either lists |
 | `mode` | `enforce` if either says so |
+| `programs` | Only programs that both allow and neither denies |
 | `privileges` | The stricter value of each |
 | `build_proxy` | On only if the central policy turns it on and the local one doesn't turn it off |
 

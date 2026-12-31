@@ -364,11 +364,16 @@ const parts = {
       const { alerts, steps } = report()
       const of = steps.find(s => s.name === 'Hidden programs')?.index
       const names = ['hidden-program', 'process-environment-access', 'risky-setting', 'credential-access']
-      const list = alerts.filter(a => names.includes(a.name))
+      const list = alerts.filter(a => names.includes(a.name) && !a.detail.endsWith('/.credentials'))
       console.log(list.map(a => `${a.name} ${a.detail} by ${a.program} in ${a.steps.map(i => steps.find(s => s.index === i)?.name)}${a.blocked ? ' (blocked)' : ''} ×${a.count}`).join('\n'))
       const hidden = list.filter(a => a.name === 'hidden-program' && a.steps.includes(of))
       if (of !== undefined && (hidden.length !== 2 || hidden.some(a => !a.blocked))) return `${hidden.length} alerts for hidden programs`
       if (list.length > hidden.length) return 'an ordinary step is in it'
+    },
+    "attempts to read the runner's credentials are in it": async () => {
+      const list = report().alerts.filter(a => a.detail.endsWith('/.credentials'))
+      console.log(list.map(a => `${a.name} by ${a.program}${a.blocked ? ' (blocked)' : ''} ×${a.count}`).join('\n'))
+      if (list.some(a => a.name !== 'credential-access' || !a.blocked)) return JSON.stringify(list)
     },
     'attempts to change actions are in it': async () => {
       const list = report().alerts.filter(a => a.name === 'action-changed')
@@ -409,7 +414,7 @@ let failed = 0
 for (const part of process.argv.slice(2)) {
   const checks = Object.entries(parts[part]).map(([name, check]) => ({ name, check }))
   // Docker's checks depend on earlier ones.
-  const results = ['actions', 'images', 'containers', 'escapes', 'job-container', 'tamper', 'restart', 'stopped'].includes(part) ? [] : checks.map(c => c.check())
+  const results = ['actions', 'runner-files', 'images', 'containers', 'escapes', 'job-container', 'tamper', 'restart', 'stopped'].includes(part) ? [] : checks.map(c => c.check())
   for (const [i, c] of checks.entries()) {
     const problem = await (results[i] ?? c.check())
     console.log(`${problem === undefined ? 'ok  ' : 'FAIL'} ${part}: ${c.name}`)

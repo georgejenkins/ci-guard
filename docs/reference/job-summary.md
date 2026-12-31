@@ -38,7 +38,7 @@ In monitor mode without a policy, the hostname beside an address is one that the
 
 ## Programs
 
-The record has each program's real path, what started it, how often, and the first time. A script counts, and so does the interpreter that runs it. The arguments aren't recorded.
+The record has each program's real path, what started it, how often, and the first time. A script counts, and so does the interpreter that runs it. The arguments aren't recorded. A program that didn't start because it was blocked is only in the alerts.
 
 So that a path is the same in each run, versions, commit IDs and random names in it become `*`:
 

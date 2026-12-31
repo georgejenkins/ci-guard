@@ -9,7 +9,19 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
+
+// validate has to warn about lists of programs with these folders.
+func TestToolFoldersInPolicies(t *testing.T) {
+	for _, folder := range ToolFolders() {
+		_, problems := policy.Parse([]byte("version: 1\nprograms: {allow: ["+folder+"/x]}\n"), policy.Local)
+		if len(problems) != 1 || !strings.Contains(problems[0].String(), "is in "+folder+", where steps") {
+			t.Errorf("%s: got %v", folder, problems)
+		}
+	}
+}
 
 func TestParseMounts(t *testing.T) {
 	got := parseMounts([]byte(`25 30 0:23 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw

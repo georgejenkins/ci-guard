@@ -20,6 +20,8 @@ Alerts show in the job summary, whatever the mode is. With a policy server, they
 | `process-environment-access` | | A process read the environment variables of another one. They often hold secrets. | Not blocked |
 | `credential-access` | | A process opened a [file with a key or a token](#credential-files) that it doesn't usually need. | Only the runner's own are blocked |
 | `hidden-program` | | A step ran a program [in a way that hides what it is](#hidden-programs). | Blocked by `hidden-programs`, except through the dynamic loader |
+| `program-not-allowed` | | A step started a program [that the policy doesn't allow](#programs-outside-the-policy). | Blocked |
+| `kernel-feature-not-allowed` | | A step used a [part of the kernel](policy-file.md#parts-of-the-kernel) that the policy switches off. | Blocked |
 | `risky-setting` | | A step left something for later steps that [changes what they run or trust](#risky-settings). | Not blocked |
 | `raw-socket` | | A process opened a raw or packet socket. | Not blocked, but the firewall refuses what it sends |
 | `root-gained` | high | A step's process that is root started a program, although the policy doesn't allow `sudo`. It has found a way around the lock-down. Only in enforce mode. | Not blocked, but the network stays limited |
@@ -55,7 +57,14 @@ Malware often runs from memory, or deletes its own file, so that nobody can look
 
 - **It ran from memory.** The program never had a file.
 - **Its file was deleted** before it started.
+- **Its path is too long to read**, which takes more than 4,000 characters.
 - **The dynamic loader ran it.** With `ld-linux-x86-64.so.2 PROGRAM`, only the loader shows as the program. Some tools have a good reason for that, so it isn't blocked.
+
+### Programs outside the policy
+
+Only a policy with [`programs`](policy-file.md#programs) raises `program-not-allowed`. It names the program that was started and the one that started it. In monitor mode, "(enforce mode would block it)" follows the alert, and the program runs.
+
+`kernel-feature-not-allowed` says which part of the kernel it was. Some programs try such a part first and go on without it. If the step still works, the alert is harmless. Node.js and `dig` always try `io_uring`, so there is no alert for these.
 
 ### Risky settings
 

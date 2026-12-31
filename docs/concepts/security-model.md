@@ -26,6 +26,8 @@ This leaves a risk: an unknown hole in the kernel, or in a program that runs as 
 - The gateway notices within 40 seconds that monitoring stopped, and closes the network. A step that is root can prevent that too.
 - The policy server gets no more reports and raises `agent-silent`. A step can't stop that, because the server is elsewhere.
 
+A policy can make such holes harder to reach. It can [switch off parts of the kernel](../reference/policy-file.md#parts-of-the-kernel) that builds rarely need, and [limit which programs run](../reference/policy-file.md#programs).
+
 For the most valuable secrets, add a layer outside the VM. [GitHub's own firewall](../guides/github-firewall.md) is one.
 
 {: .warning }

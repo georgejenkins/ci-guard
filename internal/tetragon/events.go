@@ -163,6 +163,10 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 	if k.GetPolicyName() == featuresPolicy {
 		detail := "io_uring"
 		switch k.GetFunctionName() {
+		default:
+			if slices.Contains(ringUsers, path.Base(chain[0].Binary)) {
+				return
+			}
 		case "security_create_user_ns":
 			detail = "a user namespace"
 		case "security_socket_create":
@@ -301,6 +305,10 @@ func protocolName(s string) string {
 	}
 	return s
 }
+
+// ringUsers are programs that try io_uring whenever they start, and go on
+// without it. An alert about each of them would hide the others.
+var ringUsers = []string{"node", "dig", "host", "nslookup"}
 
 // familyName names a kind of socket that few programs use.
 func familyName(family int64) string {

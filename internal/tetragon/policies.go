@@ -118,7 +118,10 @@ type Files struct {
 func Device(st uint64) uint32 { return unix.Major(st)<<20 | unix.Minor(st) }
 
 func (f *Files) policy(runner []int, blockSecrets bool) (tracingPolicy, error) {
-	mode, options, _ := blocking(f.Block || blockSecrets && len(f.Secrets) > 0)
+	mode, options := tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, ""
+	if f.Block || blockSecrets && len(f.Secrets) > 0 {
+		mode, options = tetragon.TracingPolicyMode_TP_MODE_ENFORCE, `{name: "policy-mode", value: "enforce"}, `
+	}
 	_, _, action := blocking(f.Block)
 	_, _, secretAction := blocking(blockSecrets)
 	return read(runnerPolicy, "runner-files", mode, map[string]any{
@@ -300,23 +303,21 @@ func quote(list []string) (out []string, size int) {
 // watchFiles returns the policies that report changes to files, and to folders
 // that are moved as a whole.
 func watchFiles(number int, files, folders []string) (list []tracingPolicy, err error) {
-	files, _ = quote(files)
-	folders, _ = quote(folders)
-	for len(files) > 0 {
+	names, _ := quote(slices.Concat(files, folders))
+	for len(names) > 0 {
 		n, size := 0, 0
-		for n < len(files) && size < maxFileNames {
-			size += len(files[n]) + 2
+		for n < len(names) && size < maxFileNames {
+			size += len(names[n]) + 2
 			n++
 		}
 		p, err := read(filesPolicy+"-"+strconv.Itoa(number+len(list)), "source-files", tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, map[string]any{
-			"NAME": filesPolicy + "-" + strconv.Itoa(number+len(list)), "FILES": strings.Join(files[:n], ", "),
-			"FILES_AND_FOLDERS": strings.Join(slices.Concat(files[:n], folders), ", "),
+			"NAME": filesPolicy + "-" + strconv.Itoa(number+len(list)), "FILES": strings.Join(names[:n], ", "),
 		})
 		if err != nil {
 			return nil, err
 		}
 		list = append(list, p)
-		files, folders = files[n:], nil
+		names = names[n:]
 	}
 	return list, nil
 }

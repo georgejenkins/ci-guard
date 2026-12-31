@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -248,6 +249,91 @@ func parse(t *testing.T, p tracingPolicy) (doc spec) {
 	return doc
 }
 
+// checkSharedLists makes sure that a policy means what it says. Tetragon v1.8.0
+// loads all hooks of a policy together, unless the policy switches that off, and
+// then the lists of one hook replace those at the same place in the others.
+func checkSharedLists(t *testing.T, p tracingPolicy) {
+	t.Helper()
+	for _, o := range parse(t, p).Spec.Options {
+		if o.Name == "disable-kprobe-multi" && o.Value == "1" {
+			return
+		}
+	}
+	var doc struct {
+		Spec struct {
+			Kprobes []struct {
+				Call      string
+				Selectors []struct {
+					MatchArgs []struct {
+						Operator string
+						Values   []string
+					} `yaml:"matchArgs"`
+					MatchBinaries []struct {
+						Operator       string
+						Values         []string
+						FollowChildren bool `yaml:"followChildren"`
+					} `yaml:"matchBinaries"`
+				}
+			}
+		}
+	}
+	if err := yaml.Unmarshal([]byte(p.yaml), &doc); err != nil {
+		t.Fatal(err)
+	}
+	first := make(map[string]string)
+	for _, k := range doc.Spec.Kprobes {
+		number := make(map[string]int)
+		same := func(kind string, values any) {
+			place := fmt.Sprint(kind, " ", number[kind])
+			number[kind]++
+			if text := fmt.Sprint(values); first[place] == "" {
+				first[place] = text
+			} else if first[place] != text {
+				t.Errorf("%s: %s has %s, but another hook has %s at the same place", p.name, k.Call, text, first[place])
+			}
+		}
+		for _, s := range k.Selectors {
+			for _, a := range s.MatchArgs {
+				kind := strings.TrimPrefix(a.Operator, "Not")
+				if _, err := strconv.ParseInt(a.Values[0], 0, 64); err == nil && (kind == "Equal" || kind == "Mask") {
+					continue // these are part of the selector itself
+				}
+				same(kind, a.Values)
+			}
+			same("binaries", s.MatchBinaries)
+		}
+	}
+}
+
+func TestSharedLists(t *testing.T) {
+	list, err := recording()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout, err := read(checkoutPolicy, "source-checkout", tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, map[string]any{"FOLDER": "/w"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := watchFiles(3, []string{"/w/a", "/w/b/c"}, []string{"/w/b"})
+	if err != nil || len(files) != 1 || files[0].name != filesPolicy+"-3" || !strings.Contains(files[0].yaml, `values: ["/w/a", "/w/b/c", "/w/b"]`) {
+		t.Fatalf("got %+v, %v", files, err)
+	}
+	list = append(list, checkout, files[0])
+	for i := range 8 {
+		p := protection()
+		p.Files = &Files{Inodes: []uint64{7}, Devices: []uint32{1}, Secrets: map[uint64]string{9: "/r/.credentials"}}
+		p.NoNamespaces, p.NoRareFeatures, p.Secrets, p.Hidden, p.Restrict = true, true, i&1 != 0, i&2 != 0, i&4 != 0
+		more, err := p.policies()
+		if err != nil {
+			t.Fatal(err)
+		}
+		list = append(list, more...)
+	}
+	for _, p := range list {
+		checkSharedLists(t, p)
+	}
+}
+
 func TestPolicies(t *testing.T) {
 	list, err := recording()
 	if err != nil || len(list) != 3 {
@@ -402,7 +488,7 @@ func TestPolicies(t *testing.T) {
 		if list, err = p.policies(); err != nil || len(list) != 3 {
 			t.Fatalf("got %d policies, %v", len(list), err)
 		}
-		mode, options, action := tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, 0, "Post"
+		mode, options, action := tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, 1, "Post"
 		if block {
 			mode, options, action = tetragon.TracingPolicyMode_TP_MODE_ENFORCE, 2, "Override"
 		}
@@ -571,6 +657,10 @@ func TestRestrictedEvents(t *testing.T) {
 		}
 		send(featuresPolicy, action, "security_create_user_ns")
 		send(featuresPolicy, action, "__x64_sys_io_uring_setup")
+		// Node.js always tries, and goes on without it.
+		node := event("__x64_sys_io_uring_setup", process(101, "/usr/local/bin/node", ""))
+		node.GetProcessKprobe().PolicyName, node.GetProcessKprobe().Action = featuresPolicy, action
+		h.Handle(node)
 		send(featuresPolicy, action, "security_socket_create", num(38))
 		send(featuresPolicy, action, "security_socket_create", num(99))
 

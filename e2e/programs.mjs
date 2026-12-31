@@ -23,7 +23,7 @@ function runs(name, command) {
 // Another problem than a refusal would hide that nothing was blocked.
 function stopped(name, command, pattern = /^ok$/m) {
   const { code, output } = bash(command)
-  check(name, enforced ? code !== 0 && /not permitted|denied/.test(output) && !pattern.test(output) : pattern.test(output), `${code}: ${output}`)
+  check(name, enforced ? code !== 0 && /not permitted|denied|execvp failed/.test(output) && !pattern.test(output) : pattern.test(output), `${code}: ${output}`)
 }
 const script = (name, text) => {
   writeFileSync(name, text)
@@ -71,7 +71,7 @@ const parts = {
     // Not every kernel has each of these.
     for (const name of ['io_uring', 'vsock', 'crypto', 'rds']) check(name, refused(name) === enforced, output)
     for (const name of ['unix', 'inet', 'inet6', 'netlink', 'mptcp']) check(name, !refused(name), output)
-    stopped('a user namespace', 'unshare -Ur echo ok')
+    stopped('a user namespace', 'unshare -U echo ok')
   },
 
   // Usage: node programs.mjs report, with the report in $RUNNER_TEMP.

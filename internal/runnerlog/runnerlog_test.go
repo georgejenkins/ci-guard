@@ -2,6 +2,7 @@ package runnerlog
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -113,6 +114,39 @@ Process started with process id 5, waiting for process exit.
 `)
 	if s := l.Steps(); len(s) != 1 {
 		t.Errorf("got %v", s)
+	}
+}
+
+// A step that fails at once must not be taken for the one before it.
+func TestTailReadsAtOnce(t *testing.T) {
+	w, err := os.CreateTemp(t.TempDir(), "Worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	r, err := os.Open(w.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	l := New()
+	go Tail(t.Context(), r, l)
+	late := 0
+	for i := range 20 {
+		time.Sleep(13 * time.Millisecond)
+		// Near the end of a second, the line can arrive in the next one.
+		if ms := time.Now().UnixMilli() % 1000; ms > 900 {
+			time.Sleep(time.Duration(1010-ms) * time.Millisecond)
+		}
+		now := time.Now()
+		fmt.Fprintf(w, "[%s INFO StepsRunner] Processing step: DisplayName='%d'\n", now.UTC().Format("2006-01-02 15:04:05Z"), i)
+		time.Sleep(20 * time.Millisecond)
+		if steps := l.At(now.Add(20 * time.Millisecond)); len(steps) != 1 || steps[0] != i+1 {
+			late++
+		}
+	}
+	if late > 3 {
+		t.Errorf("%d of 20 steps were late", late)
 	}
 }
 

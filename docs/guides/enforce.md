@@ -56,6 +56,21 @@ https:
 
 ci-guard then decrypts the traffic to that host to check each request. Avoid wildcards for domains where anyone can create a name, such as `*.amazonaws.com`. `ci-guard validate` warns about them.
 
+### Limit the programs too
+
+This is optional, and suits workflows that do the same thing each time, such as a deployment. Add `--programs` to `suggest`, and the policy also gets a list of the programs that steps started:
+
+```yaml
+programs:
+  allow:
+    - "/opt/hostedtoolcache/node/*" # in Install
+    - "/usr/bin/bash" # in Install, Build
+    - "/usr/bin/git" # only in 1 of 5 runs; in Check out
+privileges: { user_namespaces: false }
+```
+
+Put it in the policy while it is still in monitor mode. Each program that is missing then raises [`program-not-allowed`](../reference/alerts.md#programs-outside-the-policy), and still runs. New versions of the runner's image can bring other paths, so prefer folders such as `/usr/lib/git-core/*` to single files in them. [What a list can't do](../reference/policy-file.md#programs) is part of the reference.
+
 ## 4. Prepare the workflow
 
 | If a step | Then |
@@ -69,9 +84,11 @@ ci-guard then decrypts the traffic to that host to check each request. Avoid wil
 
 [Enforce mode](../reference/enforce-mode.md) has the full list.
 
+If the policy limits [programs or parts of the kernel](../reference/policy-file.md#programs), use a release of ci-guard after `v0.1.0`. The policy server refuses older ones, because they would ignore these limits.
+
 ## 5. Switch
 
-Check the last runs' summaries. The tables **Names outside the policy** and **Connections that enforce mode would block** should be empty, or list only what you want to block. Then set the mode in the central policy:
+Check the last runs' summaries. The tables **Names outside the policy** and **Connections that enforce mode would block** should be empty, or list only what you want to block. The same goes for alerts with "(enforce mode would block it)". Then set the mode in the central policy:
 
 ```yaml
 mode: enforce

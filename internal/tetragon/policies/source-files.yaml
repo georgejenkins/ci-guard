@@ -4,6 +4,10 @@
 # security_file_open: opening one for writing. Mode bit 2 is FMODE_WRITE.
 # security_inode_rename: replacing one, or moving it or its folder away.
 # security_inode_unlink: deleting one.
+#
+# FILES are the names of the files, and of folders that could be moved. Every
+# hook has the same list, although only moving concerns folders: Tetragon v1.8.0
+# loads the hooks together, and then they share it.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicy
 metadata:
@@ -38,11 +42,11 @@ spec:
     - matchArgs:
       - index: 1
         operator: "Equal"
-        values: [{{.FILES_AND_FOLDERS}}]
+        values: [{{.FILES}}]
     - matchArgs:
       - index: 3
         operator: "Equal"
-        values: [{{.FILES_AND_FOLDERS}}]
+        values: [{{.FILES}}]
   - call: "security_inode_unlink"
     syscall: false
     args:

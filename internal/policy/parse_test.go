@@ -140,7 +140,7 @@ func TestParseProblems(t *testing.T) {
 		{"long program", Local, "version: 1\nprograms: { deny: [/" + strings.Repeat("x", 250) + "] }\n", "longer than 250"},
 		{"program twice", Local, "version: 1\nprograms: { deny: [/home/runner/x, ~/x] }\n", "warning: ~/x is listed twice"},
 		{"folder that steps can write to", Local, "version: 1\nprograms: { allow: [\"~/work/*\"] }\n", "warning: /home/runner/work/* is in /home/runner, where steps can put"},
-		{"parent of such a folder", Local, "version: 1\nprograms: { allow: [\"/usr/*\"] }\n", "warning: /usr/* covers /usr/share, where"},
+		{"parent of such a folder", Local, "version: 1\nprograms: { allow: [\"/usr/*\"] }\n", "warning: /usr/* covers /usr/share/dotnet, where"},
 		{"beginning of such a folder", Local, "version: 1\nprograms: { allow: [\"/tmp*\"] }\n", "warning: /tmp* covers /tmp, where"},
 		{"only denied programs", Central, "version: 1\nmatch: { repository_id: \"1\" }\nprograms: { deny: [/usr/bin/nc] }\n", "warning: without programs.allow"},
 		{"programs with namespaces", Central, "version: 1\nmatch: { repository_id: \"1\" }\nprograms: { allow: [/usr/bin/git] }\n", "3:11: warning: in a user namespace"},

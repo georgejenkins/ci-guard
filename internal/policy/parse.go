@@ -387,8 +387,10 @@ func (p *parser) privileges(n *yaml.Node) *Privileges {
 }
 
 // openFolders are those in which steps can make programs on GitHub's runners,
-// even without sudo.
-var openFolders = []string{Home, "/tmp", "/var/tmp", "/dev/shm", "/run/user", "/run/lock", "/mnt", "/opt", "/usr/share"}
+// even without sudo. The rest of /usr and /opt is read-only in enforce mode.
+var openFolders = []string{Home, "/tmp", "/var/tmp", "/dev/shm", "/run/user", "/run/lock", "/mnt",
+	"/opt/hostedtoolcache", "/opt/pipx", "/opt/pipx_bin", "/usr/share/dotnet", "/usr/share/miniconda", "/usr/share/swift",
+	"/usr/local/share/vcpkg", "/usr/local/lib/android", "/usr/local/.ghcup"}
 
 func (p *parser) programs(n *yaml.Node) *Programs {
 	fields, ok := p.mapping(n, "programs", "allow", "deny")
