@@ -108,6 +108,7 @@ GitHub's runner needs these, so a policy can't remove them:
 - `objects.githubusercontent.com`, `objects-origin.githubusercontent.com`
 - `github-releases.githubusercontent.com`, `github-registry-files.githubusercontent.com`, `release-assets.githubusercontent.com`
 - The storage accounts that GitHub publishes for logs, artifacts and caches
+- `hosted-compute-*.githubapp.com` and `glb-*-public-internal.githubapp.com`, which GitHub's own services on hosted runners report to. GitHub doesn't document these. They were seen on its runners.
 
 `github.com` and `api.github.com` are always there too, with limits. A job can read anything, which includes `git fetch`, but write only to its own repository. This stops a build from pushing secrets to another repository or a gist. To change the limits, list the host under `https`, and that entry replaces them. Listing it under `dns` doesn't lift them.
 

@@ -89,7 +89,7 @@ func (l *Layers) Explain() (settings, hosts []Line) {
 		}
 		hosts = append(hosts, Line{host, value, from})
 	}
-	for _, host := range runnerHosts {
+	for _, host := range slices.Concat(runnerHosts, runnerServices) {
 		hosts = append(hosts, Line{host, "any request", fromRunner})
 	}
 	return settings, hosts

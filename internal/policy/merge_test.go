@@ -225,6 +225,11 @@ https: [{host: "*.api.example.com", methods: [GET]}, {host: open.api.example.com
 		"a.api.example.com": Limited, "open.api.example.com": Limited,
 		"github.com": Limited, "api.github.com": Limited, "codeload.github.com": Open,
 		"evil.example.com": Denied, "x.blocked.actions.githubusercontent.com": Denied, "x.actions.githubusercontent.com": Open,
+		"hosted-compute-watchdog-prod-iad-01.githubapp.com": Open, "Hosted-Compute-x.githubapp.com.": Open,
+		"glb-2a3c35-public-internal.githubapp.com": Open, "glb-public-internal.githubapp.com": Denied,
+		"hosted-compute-.githubapp.com": Denied, "hosted-compute-a.b.githubapp.com": Denied, "a.hosted-compute-b.githubapp.com": Denied,
+		"glb-a.b-public-internal.githubapp.com": Denied, "other.githubapp.com": Denied, "githubapp.com": Denied,
+		"hosted-compute-x.githubapp.com.evil.example.net": Denied,
 		"": Denied, "127.0.0.1": Denied,
 	} {
 		if got := e.Access(host); got != want {
@@ -250,6 +255,10 @@ https: [{host: "*.api.example.com", methods: [GET]}, {host: open.api.example.com
 		if got := e.AllowsRequest(f[0], f[1], f[2]); got != want {
 			t.Errorf("%s: got %v", request, got)
 		}
+	}
+	e.Blocklist = []string{"*.githubapp.com"}
+	if e.AllowsHost("hosted-compute-x.githubapp.com") {
+		t.Error("the central blocklist doesn't come first")
 	}
 	unknown := StrictDefault().WithRepository("")
 	if unknown.AllowsRequest("api.github.com", "POST", "/repos//issues") || !unknown.AllowsRequest("github.com", "GET", "/x") {

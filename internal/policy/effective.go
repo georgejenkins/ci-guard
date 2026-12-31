@@ -97,6 +97,21 @@ var runnerHosts = slices.DeleteFunc(slices.Clone(RequiredHosts), func(h string) 
 	return slices.Contains(limitedHosts, h)
 })
 
+// runnerServices are the names of the services that GitHub's hosted runners
+// report to, and of the load balancers behind them. GitHub doesn't document
+// them. In each, * stands for a part of the first label. The rest of
+// githubapp.com isn't needed.
+var runnerServices = []string{"hosted-compute-*.githubapp.com", "glb-*-public-internal.githubapp.com"}
+
+func isRunnerService(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return slices.ContainsFunc(runnerServices, func(p string) bool {
+		before, after, _ := strings.Cut(p, "*")
+		return len(host) > len(before)+len(after) && strings.HasPrefix(host, before) && strings.HasSuffix(host, after) &&
+			strings.Count(host, ".") == strings.Count(p, ".")
+	})
+}
+
 // WithRepository adds the limits for GitHub's own hosts, except where the policy
 // has its own under https. Listing one under dns doesn't lift them. repository
 // is owner/name, or empty if not known.
@@ -138,7 +153,7 @@ func (e *Effective) Access(host string) Access {
 	switch rules, ok := (&names{e.DNS, e.HTTPS}).at(host); {
 	case e.Blocks(host):
 		return Denied
-	case coversAny(runnerHosts, host) || coversAny(e.RunnerHosts, host):
+	case coversAny(runnerHosts, host) || coversAny(e.RunnerHosts, host) || isRunnerService(host):
 		return Open
 	case ok && rules != nil:
 		return Limited
@@ -153,7 +168,8 @@ func (e *Effective) Blocks(host string) bool { return coversAny(e.Blocklist, hos
 
 // Destination returns the name for a host in a workflow's baseline. That is the
 // wildcard that the policy lists for it, if there is one, or else the host. It
-// is empty for hosts that every job needs.
+// is empty for hosts that every job needs. The services of hosted runners have a
+// name, because a step has no use for them.
 func (e *Effective) Destination(host string) string {
 	if coversAny(RequiredHosts, host) || coversAny(e.RunnerHosts, host) {
 		return ""
