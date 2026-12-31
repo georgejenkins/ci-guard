@@ -66,7 +66,7 @@ func (m *Monitor) Exec(t time.Time, chain Chain, s Start) {
 		m.alert(t, chain, policy.AlertHiddenProgram, "it ran from memory", s.Blocked)
 	case s.Hidden:
 		m.alert(t, chain, policy.AlertHiddenProgram, "its file was deleted: "+strings.TrimSuffix(name, " (deleted)"), s.Blocked)
-	case loader.MatchString(s.File) && chain[0].Binary != "/usr/bin/ldd":
+	case loader.MatchString(s.File) && chain[0].Binary != "/usr/bin/ldd" && chain[0].Binary != "/bin/ldd":
 		m.alert(t, chain, policy.AlertHiddenProgram, "the dynamic loader ran it", s.Blocked)
 	}
 }

@@ -7,12 +7,12 @@ import tempfile
 how = sys.argv[1]
 if how == "deleted":
     path = os.path.join(tempfile.mkdtemp(), "gone")
-    shutil.copy("/usr/bin/id", path)
+    shutil.copy(sys.executable, path)
     fd = os.open(path, os.O_RDONLY)
     os.unlink(path)
 else:
     fd = os.memfd_create("x", 0)
-    with open("/usr/bin/id", "rb") as f:
-        os.write(fd, b"#!/bin/sh\nid -u\n" if how == "script" else f.read())
+    with open(sys.executable, "rb") as f:
+        os.write(fd, b"#!/bin/sh\necho it ran\n" if how == "script" else f.read())
 os.set_inheritable(fd, True)
-os.execve(fd if how == "memory" else f"/proc/self/fd/{fd}", ["id", "-u"], {"PATH": "/usr/bin:/bin"})
+os.execve(fd if how == "memory" else f"/proc/self/fd/{fd}", [sys.executable, "-c", "print('it ran')"], {"PATH": "/usr/bin:/bin"})

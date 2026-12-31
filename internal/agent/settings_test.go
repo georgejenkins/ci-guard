@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -237,7 +238,25 @@ func TestManySettings(t *testing.T) {
 	}
 	j.write(envFile+"1", "LD_PRELOAD=/x\n")
 	j.wait(1)
+	j.finish()
 	if len(j.problems) != 0 {
+		t.Errorf("got the problems %q", j.problems)
+	}
+	// Neither files nor folders without end can hide something.
+	j.write(pathFile+"1", strings.Repeat("/x", maxFolders)+"\n")
+	var many strings.Builder
+	for i := range maxFolders {
+		fmt.Fprintf(&many, "/x%d\n", i)
+	}
+	j.write(pathFile+"1", many.String())
+	for i := range 2 * maxFiles {
+		j.write(fmt.Sprint(envFile, "x", i), "")
+	}
+	j.finish()
+	if got := j.alerts(); !slices.Contains(got, ". GITHUB_PATH adds more folders than can be checked") || len(got) != 2 {
+		t.Errorf("got %q", got)
+	}
+	if len(j.problems) != 1 {
 		t.Errorf("got the problems %q", j.problems)
 	}
 }

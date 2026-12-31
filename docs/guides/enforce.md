@@ -65,6 +65,7 @@ ci-guard then decrypts the traffic to that host to check each request. Avoid wil
 | runs containers, `docker compose` or `services:` | Ask for [`docker: restricted`](containers.md) in the central policy |
 | connects to a port other than 80 or 443 | Change it. Only DNS, HTTP and HTTPS leave the VM. |
 | writes to `/usr` or `/opt` | Write to the home folder. `npm install -g` does so by itself. |
+| raised [`hidden-program`](../reference/alerts.md#hidden-programs) | Find out what it ran. If the job needs it, list the other policies under [`tetragon`](../reference/policy-file.md#tetragon) without `hidden-programs`. |
 
 [Enforce mode](../reference/enforce-mode.md) has the full list.
 

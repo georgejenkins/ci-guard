@@ -126,8 +126,8 @@ jobs:
       - name: Hidden programs
         run: |
           for how in memory script deleted; do python3 e2e/hidden.py "$how"; done
-          /lib64/ld-linux-x86-64.so.2 /usr/bin/id -u
-          ldd /usr/bin/id
+          /lib64/ld-linux-x86-64.so.2 /usr/bin/python3 -c 'print("it ran")'
+          ldd /usr/bin/python3
           docker run --rm -v "$PWD/e2e:/e2e:ro" python:3-alpine python3 /e2e/hidden.py memory
       - name: Settings
         run: |
@@ -137,7 +137,9 @@ jobs:
           cp /usr/bin/true "$RUNNER_TEMP/tools/unzip"
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
       - name: Add a program
-        run: cp /usr/bin/true "$RUNNER_TEMP/tools/gpg"
+        run: |
+          sleep 1
+          cp /usr/bin/true "$RUNNER_TEMP/tools/gpg"
       - name: Planted secrets
         run: node e2e/plant.mjs
       - name: Check the report

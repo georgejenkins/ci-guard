@@ -40,7 +40,7 @@ In a container, what `protect-secrets` and `hidden-programs` cover is reported a
 | `~/.ssh/id_rsa`, `id_ecdsa` and `id_ed25519` | None |
 | `~/.aws/credentials`, `~/.kube/config`, the token files of the Azure CLI and of `gcloud` | None |
 | The token that `actions/checkout` keeps in the runner's temporary folder | git and Node.js |
-| `.npmrc` | Node.js and its package managers, git, Docker and other image tools |
+| `.npmrc` | Node.js and its package managers, git, Docker and other image tools, and `cp`, `rsync`, `tar` and `zip`, because projects have such a file too |
 | `~/.docker/config.json` | Docker and other image tools, Node.js, Java |
 | `~/.netrc` | git, curl, wget, Go, Bazel, Python and its package managers |
 | `~/.pypirc` | Python and its package managers |

@@ -58,8 +58,8 @@ var credentials = []credential{
 	{"/gcloud/access_tokens.db", nil},
 	{"/gcloud/application_default_credentials.json", nil},
 	{"/.kube/config", nil},
-	// Projects have this one too, so git and image builds read it as well.
-	{"/.npmrc", slices.Concat(node, git, containers)},
+	// Projects have this one too, so whatever copies a project reads it as well.
+	{"/.npmrc", slices.Concat(node, git, containers, []string{"cp", "rsync", "tar", "zip"})},
 	{"/.netrc", slices.Concat(git, python, []string{"curl", "wget", "go", "bazel*"})},
 	{"/.pypirc", python},
 	{"/.git-credentials", git},

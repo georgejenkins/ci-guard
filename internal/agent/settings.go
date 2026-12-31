@@ -32,13 +32,14 @@ const (
 	// maxSettings is more than the variables of a program can have together.
 	maxSettings   = 8 << 20
 	maxFolders    = 200
-	maxWriters    = 20 // for each file
+	maxFiles      = 100 // the runner only has a few at a time
+	maxWriters    = 20  // for each file
 	maxWritten    = 1000
 	maxOverridden = 5 // programs in an alert
 	// writerDelay is how long Tetragon's event about a file can take.
 	writerDelay = time.Second
 	// settingsPause limits how often files are read again while they change.
-	settingsPause = 50 * time.Millisecond
+	settingsPause = 10 * time.Millisecond
 )
 
 // settings looks at what steps leave for later ones in GITHUB_ENV and
@@ -55,6 +56,7 @@ type settings struct {
 	// container means that the job's steps run in one.
 	container bool
 	problem   func(string)
+	missed    bool // some settings may be missing, and problem was told
 
 	events *os.File
 	fd     int // of events
@@ -202,7 +204,7 @@ func (s *settings) handle(events []byte) {
 		events = events[end:]
 		switch {
 		case mask&syscall.IN_Q_OVERFLOW != 0:
-			s.problem("Too many files changed at once, so some settings that steps left for later ones may be missing.")
+			s.miss()
 			again = true
 		case wd != s.watch:
 			again = again || name == tetragon.SettingsFolder
@@ -221,6 +223,14 @@ func (s *settings) handle(events []byte) {
 	}
 	if begins {
 		s.lookAgain()
+	}
+}
+
+// miss says once that a step made more changes than can be followed.
+func (s *settings) miss() {
+	if !s.missed {
+		s.missed = true
+		s.problem("Too many files changed at once, so some settings that steps left for later ones may be missing.")
 	}
 }
 
@@ -272,6 +282,10 @@ func (s *settings) look(name string) {
 		if old, err := f.file.Stat(); err == nil && os.SameFile(old, info) {
 			return
 		}
+	}
+	if f == nil && len(s.files) >= maxFiles {
+		s.miss()
+		return
 	}
 	if f == nil {
 		f = &settingFile{found: make(map[string]bool)}
@@ -327,8 +341,12 @@ func (s *settings) read(name string, file *os.File) {
 	}
 	for dir := range strings.FieldsFuncSeq(plain(data), func(r rune) bool { return r == '\n' || r == '\r' }) {
 		dir = s.locate(dir)
-		if dir == "" || isSystemFolder(dir) || s.folders[dir] != nil || len(s.folders) >= maxFolders {
+		if dir == "" || isSystemFolder(dir) || s.folders[dir] != nil {
 			continue // lookAgain finds what is new in a folder that is known
+		}
+		if len(s.folders) >= maxFolders {
+			s.find(name, "GITHUB_PATH adds more folders than can be checked")
+			return
 		}
 		s.folders[dir] = &folder{seen: make(map[string]bool)}
 		if detail := s.replaced(dir); detail != "" {
