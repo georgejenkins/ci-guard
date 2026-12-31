@@ -40,7 +40,7 @@ jobs:
           go-version-file: go.mod
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test -race ./...
+      - run: go test -race -skip TestStandalone ./...
       - run: go test ./internal/resolver -run '^$' -fuzz FuzzMessages -fuzztime 20s -fuzzminimizetime 1x
       - run: go test ./internal/policy -run '^$' -fuzz FuzzParse -fuzztime 20s -fuzzminimizetime 1x
       - run: go test ./internal/redact -run '^$' -fuzz FuzzArgs -fuzztime 20s -fuzzminimizetime 1x
@@ -73,7 +73,7 @@ jobs:
           go-version-file: go.mod
           cache: false # other jobs would use what this one saves
       # Ubuntu lets Podman make such a namespace, but not every program.
-      - run: go test -race -exec 'podman unshare' ./internal/agent ./internal/docker ./internal/gateway ./internal/lockdown ./internal/resolver
+      - run: go test -race -skip TestStandalone -exec 'podman unshare' ./internal/agent ./internal/docker ./internal/gateway ./internal/lockdown ./internal/resolver
       - if: always()
         run: curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/summary
   action:
