@@ -98,6 +98,16 @@ func (s *Set) Find(j policy.Job) *Central {
 	return nil
 }
 
+// Candidates returns the policies that match some job of j's workflow.
+func (s *Set) Candidates(j policy.Job) (list []*Central) {
+	for i := range s.Policies {
+		if s.Policies[i].File.Match.CouldMatch(j) {
+			list = append(list, &s.Policies[i])
+		}
+	}
+	return list
+}
+
 // Covers reports whether a policy is for jobs of a repository.
 func (s *Set) Covers(repositoryID string) bool {
 	return slices.ContainsFunc(s.Policies, func(c Central) bool {

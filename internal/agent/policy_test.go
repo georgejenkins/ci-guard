@@ -46,6 +46,9 @@ func (f *fakeGitHub) start(t *testing.T) *github.Client {
 		case r.Header.Get("Authorization") != "Bearer job-token":
 			w.WriteHeader(http.StatusNotFound)
 		case f.broken != 0:
+			if f.broken == http.StatusTooManyRequests {
+				w.Header().Set("X-RateLimit-Remaining", "0")
+			}
 			w.WriteHeader(f.broken)
 		case r.URL.String() == "/repos/example-org/api/commits/HEAD":
 			io.WriteString(w, commit)
@@ -70,15 +73,15 @@ func TestServerPolicy(t *testing.T) {
 	requests := 0
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
-		if r.Method != "POST" || r.URL.Path != api.BindPath || r.Header.Get("Authorization") != "Bearer the-token" {
-			t.Errorf("got %s %s with %q", r.Method, r.URL, r.Header.Get("Authorization"))
+		if r.Method != "POST" || r.URL.Path != api.BindPath || r.Header.Get("Authorization") != "Bearer the-token" || r.Header.Get(api.JobHeader) != "build" {
+			t.Errorf("got %s %s with %q", r.Method, r.URL, r.Header)
 		}
 		handler(w, r)
 	}))
 	defer srv.Close()
 	client := srv.Client()
 	client.CheckRedirect = bindClient().CheckRedirect
-	id := &Setup{Server: srv.URL, Token: "the-token", Repository: "example-org/api", GitHubToken: "job-token"}
+	id := &Setup{Server: srv.URL, Token: "the-token", Repository: "example-org/api", GitHubToken: "job-token", Job: "build"}
 	gh := new(fakeGitHub).start(t)
 	give := policy.StrictDefault()
 	give.Mode = policy.ModeMonitor
@@ -179,10 +182,6 @@ func TestServerPolicy(t *testing.T) {
 			t.Errorf("without a token: got %+v, %v", j, err)
 		}
 	}
-	// Without a server there is no policy, and that isn't a problem.
-	if j, _, err := get(&Setup{Workspace: "/work"}, time.Minute); err != nil || j.policy != nil || j.problem != "" {
-		t.Errorf("without a server: got %+v, %v", j, err)
-	}
 }
 
 func TestAdjust(t *testing.T) {
@@ -247,6 +246,10 @@ privileges: { docker: build }
 		{name: "missing file", maximum: maximum, reason: "has no .github/ci-policy.yml", check: func(j *jobPolicy) bool {
 			return j.policy.Mode == policy.ModeMonitor && !j.policy.AllowsHost("pypi.org") && j.policy.AllowsRequest("github.com", "POST", "/example-org/api.git/git-receive-pack")
 		}},
+		{name: "rules for the job", file: "version: 1\njobs: {ci.yml/test: {dns: [pypi.org, evil.example], privileges: {sudo: true}}}", maximum: maximum, check: func(j *jobPolicy) bool {
+			e := j.policy
+			return e.AllowsHost("pypi.org") && !e.AllowsHost("registry.npmjs.org") && !e.AllowsHost("evil.example") && !e.Sudo && j.report.Entry == "ci.yml/test" && len(j.report.NotApplied) == 2
+		}},
 		{name: "invalid file", file: "version: 1\nmood: enforce", maximum: maximum, err: ".github/ci-policy.yml at commit 0123456789ab isn't valid"},
 		{name: "no access", file: "version: 1", maximum: maximum, broken: 403, err: "contents: read"},
 		{name: "missing maximum", file: "version: 1", err: "maximum-policy.yml in the action's release isn't valid"},
@@ -254,6 +257,7 @@ privileges: { docker: build }
 		gh := (&fakeGitHub{file: tt.file, broken: tt.broken}).start(t)
 		b := &binder{github: gh, limit: time.Minute, setup: &Setup{
 			Standalone: true, Maximum: tt.maximum, Settings: "version: 1\nblocklist: [blocked.example]\ncredentials: [{file: ~/.config/acme/token}]\nrisky_settings: {programs: [kubectl]}", Repository: "example-org/api", GitHubToken: "job-token",
+			WorkflowRef: "example-org/api/.github/workflows/ci.yml@refs/heads/main", Job: "test",
 		}}
 		j, err := b.policy(t.Context())
 		switch {
@@ -264,6 +268,73 @@ privileges: { docker: build }
 		case err != nil || !tt.check(j) || !strings.Contains(j.report.Reason, tt.reason):
 			t.Errorf("%s: got %+v %+v, %v", tt.name, j, j.policy, err)
 		}
+	}
+}
+
+// Without a policy server and a maximum policy, a repository's own policy is all
+// there is.
+func TestOwnPolicy(t *testing.T) {
+	const file = `
+version: 1
+mode: enforce
+https: [{host: registry.npmjs.org, methods: [GET]}]
+privileges: {sudo: false, docker: none}
+expected_alerts: [{alert: raw-socket, program: ping, reason: it checks hosts}]
+jobs:
+  ci.yml/test:
+    privileges: {sudo: true, docker: restricted}
+  release.yml/publish:
+    https: [{host: uploads.github.com, methods: [POST]}]
+  e2e.yml/*: {mode: monitor}
+`
+	for _, tt := range []struct {
+		name, file, workflow, job string
+		broken                    int
+		err, entry                string
+		check                     func(e *policy.Effective) bool
+	}{
+		{name: "no file", check: func(e *policy.Effective) bool { return e == nil }},
+		{name: "job without an entry", file: file, workflow: "ci.yml", job: "lint", check: func(e *policy.Effective) bool {
+			return e.Mode == policy.ModeEnforce && !e.Sudo && e.Docker == policy.DockerNone && e.AllowsHost("registry.npmjs.org") && !e.AllowsHost("uploads.github.com") &&
+				e.AllowsHost(storageHost) && len(e.ExpectedAlerts) == 1 && e.AllowsRequest("api.github.com", "POST", "/repos/example-org/api/issues") && !e.AllowsRequest("api.github.com", "POST", "/user/repos")
+		}},
+		{name: "more privileges", file: file, workflow: "ci.yml", job: "test", entry: "ci.yml/test", check: func(e *policy.Effective) bool {
+			return e.Sudo && e.Docker == policy.DockerRestricted && e.AllowsHost("registry.npmjs.org")
+		}},
+		{name: "other hosts", file: file, workflow: "release.yml", job: "publish", entry: "release.yml/publish", check: func(e *policy.Effective) bool {
+			return !e.Sudo && e.AllowsHost("uploads.github.com") && !e.AllowsHost("registry.npmjs.org")
+		}},
+		{name: "monitored", file: file, workflow: "e2e.yml", job: "x", entry: "e2e.yml/*", check: func(e *policy.Effective) bool { return e.Mode == policy.ModeMonitor }},
+		{name: "nothing said", file: "version: 1", workflow: "ci.yml", job: "test", check: func(e *policy.Effective) bool {
+			return e.Mode == policy.ModeEnforce && !e.AllowsHost("registry.npmjs.org")
+		}},
+		{name: "unknown job", file: file, workflow: "ci.yml", err: "didn't say which job"},
+		{name: "invalid file", file: file + "  ci.yml: {}", workflow: "other.yml", job: "x", err: "isn't a job"},
+		// Going on without a policy would let a job switch off that of others.
+		{name: "no access", broken: 404, err: "contents: read"},
+		{name: "limit used up", broken: 429, err: "can't be read: GitHub returned 429 for /repos/example-org/api/commits/HEAD, because its limit for requests is used up"},
+		{name: "GitHub is down", broken: 503, err: "can't be read: GitHub returned 503"},
+	} {
+		gh := (&fakeGitHub{file: tt.file, broken: tt.broken}).start(t)
+		b := &binder{github: gh, limit: time.Second / 2, setup: &Setup{
+			Repository: "example-org/api", GitHubToken: "job-token", WorkflowRef: "example-org/api/.github/workflows/" + tt.workflow + "@refs/heads/main", Job: tt.job,
+		}}
+		j, err := b.policy(t.Context())
+		switch {
+		case tt.err != "":
+			if err == nil || !strings.Contains(err.Error(), tt.err) {
+				t.Errorf("%s: got %v", tt.name, err)
+			}
+		case err != nil || !tt.check(j.policy) || j.report.Entry != tt.entry || len(j.report.NotApplied) > 0:
+			t.Errorf("%s: got %+v %+v, %v", tt.name, j, j.policy, err)
+		}
+	}
+	// A workflow that an organization requires isn't the repository's own.
+	b := &binder{github: (&fakeGitHub{file: file}).start(t), limit: time.Second, setup: &Setup{
+		Repository: "example-org/api", GitHubToken: "job-token", WorkflowRef: "example-org/other/.github/workflows/ci.yml@refs/heads/main", Job: "test",
+	}}
+	if j, err := b.policy(t.Context()); err != nil || j.policy.Sudo || j.report.Entry != "" {
+		t.Errorf("another repository's workflow: got %+v, %v", j, err)
 	}
 }
 

@@ -313,7 +313,7 @@ func (p *parser) expectedAlerts(n *yaml.Node) *[]ExpectedAlert {
 		out = append(out, x)
 	}
 	if p.kind == Local && len(out) > 0 {
-		p.warnf(n, "only the platform team can expect alerts, so this has no effect")
+		p.warnf(n, "this has no effect where the platform team has a policy, because then only that can expect alerts")
 	}
 	return &out
 }

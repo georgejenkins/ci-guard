@@ -39,7 +39,8 @@ type Report struct {
 
 // ReportPolicy is the policy that the job was given.
 type ReportPolicy struct {
-	// Name is the central policy's file, or empty for the strict default.
+	// Name is the central policy's file, or the repository's own where there is
+	// no policy server. It is empty for the strict default.
 	Name    string      `json:"name"`
 	Version string      `json:"version,omitempty"`
 	Mode    policy.Mode `json:"mode"`
@@ -48,6 +49,9 @@ type ReportPolicy struct {
 	Reason string `json:"reason,omitempty"`
 	// Local is the commit of the repository's own policy, if it has one.
 	Local string `json:"local,omitempty"`
+	// Entry is the entry under jobs in the repository's own policy that covers
+	// the job, such as ci.yml/build, if it has one.
+	Entry string `json:"entry,omitempty"`
 	// NotApplied lists what the repository's own policy asks for in vain.
 	NotApplied []string `json:"not_applied,omitempty"`
 	// Advisory says why a step can switch the rules off, if it can.

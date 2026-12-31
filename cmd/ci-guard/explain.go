@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -20,6 +21,7 @@ import (
 type job struct {
 	policy.Layers
 	reason     string // why there is no central policy
+	entry      string // what the repository's own policy says about the job
 	notApplied []string
 	server     string // only for the firewall command
 }
@@ -40,6 +42,7 @@ func readJob(name string, args []string, stdout, stderr io.Writer) (*job, int) {
 	fs.StringVar(&id.WorkflowRef, "workflow-ref", "", "")
 	fs.StringVar(&id.JobWorkflowRef, "job-workflow-ref", "", "")
 	fs.StringVar(&id.EventName, "event", "push", "")
+	fs.StringVar(&id.ID, "job", "", "")
 	if name == "firewall" {
 		fs.StringVar(&j.server, "server", "", "")
 	}
@@ -49,27 +52,61 @@ func readJob(name string, args []string, stdout, stderr io.Writer) (*job, int) {
 		}
 		return nil, 2
 	}
-	if fs.NArg() > 0 || (*policies == "") == (*maximum == "") || *repository == "" {
-		fmt.Fprintf(stderr, "ci-guard: %s needs --repository and either --policies or --maximum\n\n%s", name, usage)
+	bad := func(format string, args ...any) (*job, int) {
+		fmt.Fprintf(stderr, "ci-guard: "+format+"\n\n%s", append(args, usage)...)
 		return nil, 2
 	}
+	if fs.NArg() > 0 || (*policies != "" && *maximum != "") || *repository == "" {
+		return bad("%s needs --repository, and takes only one of --policies and --maximum", name)
+	}
 	if *policies != "" && (id.RepositoryID == "" || id.WorkflowRef == "") {
-		fmt.Fprintf(stderr, "ci-guard: --policies also needs --repository-id and --workflow-ref\n\n%s", usage)
-		return nil, 2
+		return bad("--policies also needs --repository-id and --workflow-ref")
 	}
 	if id.JobWorkflowRef == "" {
 		id.JobWorkflowRef = id.WorkflowRef // as GitHub does without a reusable workflow
 	}
+	workflow := policy.WorkflowFile(*repository, id.WorkflowRef)
+	if file, short, ok := strings.Cut(id.ID, "/"); ok {
+		if id.WorkflowRef != "" && file != workflow {
+			return bad("--job and --workflow-ref name different workflows")
+		}
+		workflow, id.ID = file, short
+	}
+	if id.ID != "" && (!policy.IsJobID(id.ID) || (workflow == "" && id.WorkflowRef == "")) {
+		return bad("--job must be a workflow file and the ID of a job in it, such as build.yml/test")
+	}
 
 	l := &j.Layers
-	l.LocalName = policy.LocalFile
-	if *maximum != "" {
+	file := *local
+	if file == "" {
+		file = policy.LocalFile
+	}
+	l.LocalName = file
+	if _, err := os.Stat(file); *local != "" || !errors.Is(err, os.ErrNotExist) {
+		var code int
+		if l.Local, code = parseFile(file, policy.Local, stdout, stderr); l.Local == nil {
+			return nil, code
+		}
+		j.entry = describeEntry(l.Local, workflow, id.ID)
+		l.Local, _ = l.Local.ForJob(workflow, id.ID)
+	}
+	switch {
+	case *maximum != "":
 		p, code := parseFile(*maximum, policy.Maximum, stdout, stderr)
 		if p == nil {
 			return nil, code
 		}
 		l.Central, l.CentralName, l.Base = p, *maximum, policy.Resolve(p).WithRepository(*repository)
-	} else {
+	case *policies == "":
+		// Nothing caps the repository's own policy.
+		if l.Local == nil {
+			fmt.Fprintf(stdout, "There is no %s, so ci-guard only monitors the jobs of this repository.\n", file)
+			return nil, 0
+		}
+		l.Merged = policy.Resolve(l.Local).WithRepository(*repository)
+		l.Central, l.CentralName, l.Local, l.Base = l.Local, l.LocalName, nil, l.Merged
+		return j, 0
+	default:
 		files, err := server.Dir(*policies).Load(context.Background(), "")
 		if err != nil {
 			fmt.Fprintf(stderr, "ci-guard: %v\n", err)
@@ -80,24 +117,34 @@ func readJob(name string, args []string, stdout, stderr io.Writer) (*job, int) {
 			fmt.Fprintln(stdout, err)
 			return nil, 1
 		}
+		if id.ID == "" && slices.ContainsFunc(set.Candidates(id), func(c *server.Central) bool { return len(c.File.Match.Job) > 0 }) {
+			return bad("a central policy has rules for single jobs of this workflow, so add --job")
+		}
 		var c *server.Central
 		if c, l.Base, j.reason = set.For(id, *repository, time.Now().UTC()); c != nil {
 			l.Central, l.CentralName = c.File, c.Name
 		}
 	}
-	file := *local
-	if file == "" {
-		file = policy.LocalFile
-	}
-	if _, err := os.Stat(file); *local != "" || !errors.Is(err, os.ErrNotExist) {
-		var code int
-		if l.Local, code = parseFile(file, policy.Local, stdout, stderr); l.Local == nil {
-			return nil, code
-		}
-		l.LocalName = file
-	}
 	l.Merged, j.notApplied = policy.Merge(l.Base, l.Local)
 	return j, 0
+}
+
+// describeEntry says what a repository's own policy has for one job.
+func describeEntry(p *policy.Policy, workflow, id string) string {
+	if e := p.Entry(workflow, id); e != nil && len(e.Fields) > 0 {
+		return fmt.Sprintf("Its entry %s sets %s. The rest is from the top of the file.", e, strings.Join(e.Fields, ", "))
+	} else if e != nil {
+		return fmt.Sprintf("Its entry %s sets nothing.", e)
+	} else if len(p.Jobs) == 0 {
+		return ""
+	} else if id != "" {
+		return fmt.Sprintf("It has no entry for %s/%s, so what is at the top of the file applies.", workflow, id)
+	}
+	var names []string
+	for _, j := range p.Jobs {
+		names = append(names, j.String())
+	}
+	return "This is for jobs without an entry of their own. To see another, add --job. There are entries for " + strings.Join(names, ", ") + "."
 }
 
 func explain(args []string, stdout, stderr io.Writer) int {
@@ -108,13 +155,18 @@ func explain(args []string, stdout, stderr io.Writer) int {
 	switch {
 	case l.Central == nil:
 		fmt.Fprintf(stdout, "%s\n", l.reason)
+	case l.CentralName == l.LocalName:
+		fmt.Fprintf(stdout, "Central policy: none, so nothing limits the repository's own\n")
 	default:
 		fmt.Fprintf(stdout, "Central policy: %s\n", l.CentralName)
 	}
-	if l.Local == nil {
+	if l.Local == nil && l.CentralName != l.LocalName {
 		fmt.Fprintf(stdout, "Repository's own policy: none\n")
 	} else {
 		fmt.Fprintf(stdout, "Repository's own policy: %s\n", l.LocalName)
+	}
+	if l.entry != "" {
+		fmt.Fprintln(stdout, l.entry)
 	}
 	settings, programs, hosts := l.Explain()
 	table := func(title string, lines []policy.Line) {

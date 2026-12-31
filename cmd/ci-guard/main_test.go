@@ -71,6 +71,20 @@ func TestExplain(t *testing.T) {
 	if err := os.WriteFile(maximum, []byte("version: 1\nmode: enforce\ncredentials: [{file: /etc/key}]\nrisky_settings: {variables: [{name: ACME_PATH, safe_paths: [/srv]}], programs: [kubectl]}\nexpected_alerts: [{alert: raw-socket, program: ping, detail: a*, reason: it checks hosts}]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	jobs := filepath.Join(t.TempDir(), "jobs.yml")
+	if err := os.WriteFile(jobs, []byte("version: 1\nmode: enforce\ndns: [example.com]\nprivileges: {docker: none}\nexpected_alerts: [{alert: raw-socket, program: ping, reason: it checks hosts}]\njobs:\n  build.yml/test: {mode: monitor, privileges: {sudo: true}}\n  release.yml/publish: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	own := func(args ...string) []string {
+		return append([]string{"explain", "--repository", "example-org/api", "--local", jobs}, args...)
+	}
+	folder := t.TempDir()
+	if err := os.WriteFile(filepath.Join(folder, "publish.yml"), []byte("version: 1\nmatch: {repository_id: \"1\", workflow_ref: a/b/.github/workflows/x.yml@refs/heads/main, job: [publish]}\nmode: monitor\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	central := func(args ...string) []string {
+		return append([]string{"explain", "--policies", folder, "--repository", "a/b", "--repository-id", "1", "--workflow-ref", "a/b/.github/workflows/x.yml@refs/heads/main"}, args...)
+	}
 	bad := filepath.Join(t.TempDir(), "bad.yml")
 	if err := os.WriteFile(bad, []byte("version: 2\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -104,7 +118,20 @@ func TestExplain(t *testing.T) {
 		}},
 		{"invalid local file", append(ref("heads/main"), "--local", bad), 1, []string{"bad.yml:1:10: error: version must be 1"}},
 		{"missing local file", append(ref("heads/main"), "--local", bad+"x"), 2, []string{"no such file"}},
-		{"no policies", []string{"explain", "--repository", "a/b"}, 2, []string{"needs --repository and either"}},
+		{"only the repository's own", own(), 0, []string{
+			"Central policy: none, so nothing limits the repository's own", "Repository's own policy: " + jobs, "add --job. There are entries for build.yml/test, release.yml/publish.",
+			"mode enforce " + jobs, "sudo off strict default", "docker none " + jobs, "example.com any request " + jobs, "raw-socket by ping it checks hosts " + jobs,
+		}},
+		{"one job of it", own("--job", "build.yml/test"), 0, []string{"Its entry build.yml/test sets mode, privileges. The rest is from the top of the file.", "mode monitor", "sudo on", "docker none", "example.com any request"}},
+		{"a job without an entry", own("--job", "build.yml/x"), 0, []string{"It has no entry for build.yml/x, so", "mode enforce"}},
+		{"a job on a server", append(ref("heads/main"), "--local", jobs, "--job", "test"), 0, []string{"Its entry build.yml/test sets", "Requested, not applied", "privileges: sudo: true"}},
+		{"a job of another workflow", append(ref("heads/main"), "--job", "release.yml/publish"), 2, []string{"name different workflows"}},
+		{"only the ID of a job", own("--job", "test"), 2, []string{"such as build.yml/test"}},
+		{"no job for a central policy with jobs", central(), 2, []string{"so add --job"}},
+		{"a job with a central policy", central("--job", "publish"), 0, []string{"Central policy: publish.yml"}},
+		{"no policy", []string{"explain", "--repository", "a/b"}, 0, []string{"There is no .github/ci-policy.yml, so ci-guard only monitors"}},
+		{"no repository", []string{"explain", "--local", jobs}, 2, []string{"needs --repository"}},
+		{"two kinds of policies", append(ref("heads/main"), "--maximum", maximum), 2, []string{"only one of"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -121,6 +148,18 @@ func TestExplain(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestValidateJobs(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), ".github")
+	os.MkdirAll(filepath.Join(folder, "workflows"), 0o755)
+	os.WriteFile(filepath.Join(folder, "workflows", "ci.yml"), []byte("jobs: {go: {}}\n"), 0o600)
+	name := filepath.Join(folder, "ci-policy.yml")
+	os.WriteFile(name, []byte("version: 1\nmode: enforce\njobs: {ci.yml/go: {}, ci.yml/og: {}}\n"), 0o600)
+	var out bytes.Buffer
+	if code := run([]string{"validate", name}, &out, &out); code != 0 || strings.Count(out.String(), "warning") != 1 || !strings.Contains(out.String(), "ci.yml has no job with the ID og") {
+		t.Errorf("exit code %d:\n%s", code, out.String())
 	}
 }
 

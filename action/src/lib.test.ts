@@ -133,7 +133,7 @@ test('an identity token is requested for the policy server only', async t => {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
   const { port } = server.address() as { port: number }
-  const env = { ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${port}/token?v=2`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret', GITHUB_REPOSITORY: 'example-org/api', 'INPUT_GITHUB-TOKEN': 'job', GITHUB_WORKFLOW_SHA: 'abc', GITHUB_WORKSPACE: '/work' }
+  const env = { ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${port}/token?v=2`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret', GITHUB_REPOSITORY: 'example-org/api', 'INPUT_GITHUB-TOKEN': 'job', GITHUB_WORKFLOW_SHA: 'abc', GITHUB_WORKFLOW_REF: 'example-org/api/.github/workflows/ci.yml@refs/heads/main', GITHUB_JOB: 'build', GITHUB_WORKSPACE: '/work' }
   const release = { server: 'https://policy.example.com', standalone: false, github_firewall: false, settings: 'version: 1', maximum: '' }
   let out = ''
   // The test runner writes its results, as bytes, to the same place.
@@ -149,17 +149,17 @@ test('an identity token is requested for the policy server only', async t => {
   const monitored = await getSetup({ ...release, server: '' }, env, 1)
   mock.mock.restore()
 
-  assert.deepEqual(good, { ...release, token: 'the-token', error: '', repository: 'example-org/api', github_token: 'job', commit: 'abc', workspace: '/work' })
+  assert.deepEqual(good, { ...release, token: 'the-token', error: '', repository: 'example-org/api', github_token: 'job', commit: 'abc', workflow_ref: 'example-org/api/.github/workflows/ci.yml@refs/heads/main', job: 'build', workspace: '/work' })
   assert.equal(requests[0], '/token?v=2&audience=https%3A%2F%2Fpolicy.example.com Bearer secret')
   assert.equal(printed, '::add-mask::the-token\n')
   assert.equal(failed.token, '')
   assert.match(failed.error, /status 500/)
   assert.equal(requests.length, 6)
   // Pull requests from forks can't have a token. That isn't an error.
-  assert.deepEqual(none, { ...release, token: '', error: '', repository: '', github_token: '', commit: '', workspace: '' })
+  assert.deepEqual(none, { ...release, token: '', error: '', repository: '', github_token: '', commit: '', workflow_ref: '', job: '', workspace: '' })
   assert.equal(standalone.token + standalone.error, '')
-  // The agent needs neither token without a policy.
-  assert.deepEqual([monitored.token, monitored.github_token, monitored.workspace], ['', '', '/work'])
+  // Without a server only the repository's own policy matters.
+  assert.deepEqual([monitored.token, monitored.github_token, monitored.job], ['', 'job', 'build'])
 })
 
 test('the policy server and standalone mode come from the release', async t => {
@@ -201,5 +201,9 @@ test('variables are set one per line', async t => {
 test('the policy is described', () => {
   assert.equal(describePolicy(null), '')
   assert.equal(describePolicy({ name: 'build.yml', mode: 'monitor' }), ' Policy: build.yml, monitor mode.')
+  assert.equal(
+    describePolicy({ name: '.github/ci-policy.yml', mode: 'enforce', entry: 'ci.yml/go' }),
+    ' Policy: .github/ci-policy.yml with the entry ci.yml/go, enforce mode.',
+  )
   assert.equal(describePolicy({ name: '', mode: 'enforce', reason: 'Why.' }), ' Policy: strict default, enforce mode. Why.')
 })

@@ -16,10 +16,10 @@ async function token(audience) {
 
 const newKey = () => generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64')
 
-async function bind(token, key) {
+async function bind(token, key, job = process.env.GITHUB_JOB) {
   const res = await fetch('http://127.0.0.1:8080/v1/bind', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, 'Ci-Guard-Job': job },
     body: JSON.stringify({ key }),
   })
   return { status: res.status, body: await res.json() }
@@ -32,6 +32,8 @@ console.log(claims)
 assert.equal(claims.check_run_id, process.env.CHECK_RUN_ID)
 
 const key = newKey()
+// The policy is for one job. An agent that doesn't say which one it is in gets nothing.
+assert.equal((await bind(mine, key, '')).status, 426)
 const first = await bind(mine, key)
 console.log(first)
 assert.equal(first.status, 200)
@@ -39,8 +41,9 @@ assert.equal(first.body.name, 'e2e.yml')
 assert.equal(first.body.key, key)
 assert.deepEqual(first.body.policy.dns, ['registry.npmjs.org'])
 
-// A second request can't change the policy, even with a new token and key.
+// A second request can't change the policy, even with a new token and key, or as another job.
 assert.deepEqual(await bind(await token(audience), newKey()), first)
+assert.deepEqual(await bind(await token(audience), newKey(), 'other'), first)
 // A token made for another service is refused.
 assert.equal((await bind(await token('https://other.example.com'), newKey())).status, 401)
 const [header, , signature] = mine.split('.')

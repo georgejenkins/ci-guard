@@ -250,6 +250,9 @@ func (r *Report) policyText(b *strings.Builder) {
 	if p.Local != "" {
 		name += ", narrowed by this repository's own policy at version " + code(shortVersion(p.Local))
 	}
+	if p.Entry != "" {
+		name += " with its entry " + code(p.Entry)
+	}
 	fmt.Fprintf(b, "Policy: %s, %s mode.", name, text(string(p.Mode)))
 	if p.Reason != "" {
 		b.WriteString(" " + text(p.Reason))

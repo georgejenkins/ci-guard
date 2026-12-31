@@ -16,6 +16,9 @@ import (
 // Binding ties a policy to one attempt of one job. It never changes.
 type Binding struct {
 	Identity Identity `json:"identity"`
+	// JobID is the job's ID in its workflow file. The agent said it, before the
+	// job's first step. It is empty if the agent is too old for that.
+	JobID string `json:"job_id,omitempty"`
 	// BindResponse is what the agent on the job's VM gets.
 	api.BindResponse
 }

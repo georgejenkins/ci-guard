@@ -39,9 +39,17 @@ type Client struct {
 type StatusError struct {
 	Path string
 	Code int
+	// Limited means that the token has no requests left for now.
+	Limited bool
 }
 
-func (e *StatusError) Error() string { return fmt.Sprintf("GitHub returned %d for %s", e.Code, e.Path) }
+func (e *StatusError) Error() string {
+	limited := ""
+	if e.Limited {
+		limited = ", because its limit for requests is used up"
+	}
+	return fmt.Sprintf("GitHub returned %d for %s%s", e.Code, e.Path, limited)
+}
 
 // IsStatus reports whether err is an answer from GitHub with this code.
 func IsStatus(err error, code int) bool {
@@ -80,7 +88,7 @@ func (c *Client) Call(ctx context.Context, method, resource, token, accept strin
 	}
 	p, _, _ := strings.Cut(resource, "?")
 	if res.StatusCode/100 != 2 {
-		return nil, &StatusError{p, res.StatusCode}
+		return nil, &StatusError{p, res.StatusCode, res.Header.Get("X-RateLimit-Remaining") == "0"}
 	}
 	if len(data) > maxResponse {
 		return nil, fmt.Errorf("GitHub's answer for %s is too large", p)

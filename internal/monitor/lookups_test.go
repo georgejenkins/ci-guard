@@ -245,4 +245,8 @@ func TestPolicyInReport(t *testing.T) {
 	if md := m.Report(time.Now()).Markdown(); !strings.Contains(md, "Policy: the strict default, enforce mode. No central policy matches this job") {
 		t.Errorf("got %s", md)
 	}
+	m.SetPolicy(ReportPolicy{Name: policy.LocalFile, Version: strings.Repeat("ab", 20), Mode: policy.ModeEnforce, Entry: "ci.yml/go"}, &e)
+	if md := m.Report(time.Now()).Markdown(); !strings.Contains(md, " with its entry "+code("ci.yml/go")+", enforce mode.") {
+		t.Errorf("got %s", md)
+	}
 }

@@ -141,6 +141,7 @@ func (p *parser) riskySettings(n *yaml.Node) *RiskySettings {
 		if f.Kind != yaml.SequenceNode {
 			p.errorf(f, "variables must be a list")
 		} else {
+			r.Variables = []RiskyVariable{}
 			if len(f.Content) > maxRisky {
 				p.errorf(f, "variables has more than %d entries", maxRisky)
 			}

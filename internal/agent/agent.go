@@ -114,7 +114,7 @@ func Run(ctx context.Context, log io.Writer) error {
 	}
 	a := &agent{log: log, canary: make(chan struct{}, 1), canaryBusy: make(chan struct{}, 1)}
 	// Until the policy is known, assume the worst.
-	a.health = Health{State: StateStarting, Enforced: setup.expectsPolicy(), Tetragon: tetragon.Version, Problems: []string{}}
+	a.health = Health{State: StateStarting, Enforced: true, Tetragon: tetragon.Version, Problems: []string{}}
 	served := make(chan error, 1)
 	go func() { served <- a.serve(ctx) }()
 
@@ -269,7 +269,7 @@ func (a *agent) startMonitor(ctx, startCtx context.Context, setup *Setup) error 
 		return err
 	}
 	steps := runnerlog.New()
-	if a.tetragon, err = tetragon.Start(startCtx, filepath.Join(Dir, "tetragon"), RunDir, setup.expectsPolicy(), a.log); err != nil {
+	if a.tetragon, err = tetragon.Start(startCtx, filepath.Join(Dir, "tetragon"), RunDir, a.log); err != nil {
 		return err
 	}
 	stream, err := a.tetragon.Subscribe(ctx)

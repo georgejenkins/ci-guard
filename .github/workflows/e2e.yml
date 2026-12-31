@@ -168,7 +168,7 @@ jobs:
           WORKFLOW_REF: ${{ github.workflow_ref }}
         run: |
           mkdir policies
-          printf 'version: 1\nmatch:\n  repository_id: "%s"\n  workflow_ref: %s\nmode: monitor\ndns: [registry.npmjs.org]\n' \
+          printf 'version: 1\nmatch:\n  repository_id: "%s"\n  workflow_ref: %s\n  job: [identity]\nmode: monitor\ndns: [registry.npmjs.org]\n' \
             "$REPOSITORY_ID" "$WORKFLOW_REF" | tee policies/e2e.yml
           go build -o server ./cmd/ci-guard-server
           ./server --audience https://policy.example.com --owner-id "$OWNER_ID" --data data --policy-dir policies \
@@ -688,8 +688,34 @@ jobs:
           cat "$RUNNER_TEMP/server.log"
           journalctl --no-pager -o cat -u ci-guard-agent -u ci-guard-gateway | grep -v '^level=info' | tail -60
 
-  # Without a policy server and without a policy in the repository, only the
-  # hosts that GitHub's runner needs are open.
+  # Without a policy server, the repository's own policy applies. The agent reads
+  # it from the default branch. The job has no permissions, because the repository
+  # is public.
+  own-policy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Set up
+        run: |
+          e2e/start.sh '{"server": "", "standalone": false}'
+      - name: Check the policy
+        run: node e2e/own-policy.mjs
+
+  # Which names a job in a reusable workflow has.
+  calls:
+    uses: ./.github/workflows/called.yml
+
+  # A maximum policy that allows only what the repository's own policy doesn't
+  # ask for leaves the hosts that GitHub's runner needs.
   standalone:
     needs: build
     runs-on: ubuntu-24.04

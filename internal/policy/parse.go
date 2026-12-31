@@ -114,10 +114,13 @@ func (p *parser) document(data []byte) *yaml.Node {
 	return doc.Content[0]
 }
 
+// ruleFields are the fields of a policy that say what jobs may do.
+var ruleFields = []string{"mode", "dns", "https", "tetragon", "programs", "privileges", "build_proxy", "kill_on",
+	"credentials", "risky_settings", "expected_alerts", "tls_visibility"}
+
 func (p *parser) policy(root *yaml.Node) *Policy {
 	pol := &Policy{}
-	fields, ok := p.mapping(root, "the policy", "version", "match", "mode", "dns", "https",
-		"tetragon", "programs", "privileges", "build_proxy", "kill_on", "credentials", "risky_settings", "expected_alerts", "tls_visibility")
+	fields, ok := p.mapping(root, "the policy", slices.Concat([]string{"version", "match"}, ruleFields, []string{"jobs"})...)
 	if !ok {
 		return pol
 	}
@@ -135,9 +138,26 @@ func (p *parser) policy(root *yaml.Node) *Policy {
 		pol.Match = p.match(n)
 	}
 
-	if n := fields["mode"]; n == nil && p.kind != Local {
-		p.warnf(root, "mode is missing, so this policy uses enforce")
+	if fields["mode"] == nil {
+		unless := ""
+		if p.kind == Local {
+			unless = ", unless the platform team's policy says something else"
+		}
+		p.warnf(root, "mode is missing, so this policy uses enforce%s", unless)
+	}
+	p.rules(fields, pol)
+
+	if n := fields["jobs"]; n != nil && p.kind != Local {
+		p.errorf(n, "jobs is only allowed in a repository's own policy; a central policy can name jobs under match")
 	} else if n != nil {
+		pol.Jobs = p.jobs(n)
+	}
+	return pol
+}
+
+// rules reads the fields in ruleFields.
+func (p *parser) rules(fields map[string]*yaml.Node, pol *Policy) {
+	if n := fields["mode"]; n != nil {
 		if s, ok := p.enum(n, "mode", string(ModeMonitor), string(ModeEnforce)); ok {
 			m := Mode(s)
 			pol.Mode = &m
@@ -171,9 +191,6 @@ func (p *parser) policy(root *yaml.Node) *Policy {
 	}
 	if n := fields["build_proxy"]; n != nil {
 		pol.BuildProxy = p.boolean(n, "build_proxy")
-		if p.kind == Local && pol.BuildProxy != nil && *pol.BuildProxy {
-			p.errorf(n, "build_proxy can only be turned on in a central policy")
-		}
 	}
 	if n := fields["kill_on"]; n != nil {
 		pol.KillOn = p.enumList(n, "kill_on", Alerts)
@@ -193,7 +210,6 @@ func (p *parser) policy(root *yaml.Node) *Policy {
 			p.errorf(n, "tls_visibility is only allowed in a central policy")
 		}
 	}
-	return pol
 }
 
 func (p *parser) version(root, n *yaml.Node) bool {
@@ -210,7 +226,7 @@ func (p *parser) version(root, n *yaml.Node) bool {
 var eventName = regexp.MustCompile(`^[a-z][a-z_]*$`)
 
 func (p *parser) match(n *yaml.Node) *Match {
-	fields, ok := p.mapping(n, "match", "repository_id", "workflow_ref", "job_workflow_ref", "event_name")
+	fields, ok := p.mapping(n, "match", "repository_id", "workflow_ref", "job_workflow_ref", "event_name", "job")
 	if !ok {
 		return nil
 	}
@@ -249,6 +265,21 @@ func (p *parser) match(n *yaml.Node) *Match {
 			}
 		}
 		m.EventName = names
+	}
+	if f := fields["job"]; f != nil {
+		ids, items, ok := p.strList(f, "job")
+		if ok && len(ids) == 0 {
+			p.errorf(f, "job is empty, so the policy would never match")
+		}
+		for i, s := range ids {
+			if !IsJobID(s) {
+				p.errorf(items[i], "%q isn't the ID of a job", s)
+			}
+		}
+		if fields["workflow_ref"] == nil && fields["job_workflow_ref"] == nil {
+			p.warnf(f, "add workflow_ref: any workflow can have a job with this ID")
+		}
+		m.Job = ids
 	}
 	if fields["repository_id"] == nil && len(fields) > 0 {
 		p.warnf(n, "add repository_id: a repository's name can be reused after it is renamed or deleted, but its ID can't")

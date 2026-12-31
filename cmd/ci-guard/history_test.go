@@ -43,7 +43,7 @@ func history(t *testing.T) string {
 		{"refs/heads/main", "push", "2", "other.example.com"},
 	} {
 		id := server.Identity{CheckRunID: strconv.Itoa(100 + i), RunID: strconv.Itoa(200 + i), RunAttempt: "1", Repository: "example-org/api", RepositoryID: j.repository, WorkflowRef: workflow + j.ref, EventName: j.event}
-		b := &server.Binding{Identity: id}
+		b := &server.Binding{Identity: id, JobID: "job" + strconv.Itoa(i)}
 		if _, _, err := store.Create(b); err != nil {
 			t.Fatal(err)
 		}
@@ -70,6 +70,7 @@ func TestSuggest(t *testing.T) {
 	}{
 		{"all", append(base, workflow+"refs/heads/main"), 0, "Started by: issue_comment (1), push (1).", "comment.example.com registry.npmjs.org"},
 		{"one event", append(base, workflow+"refs/heads/main", "--event", "push,schedule"), 0, "event_name: [push, schedule]", "registry.npmjs.org"},
+		{"one job", append(base, workflow+"refs/heads/main", "--job", "job1,job2"), 0, "job: [job1, job2]", "comment.example.com"},
 		{"pull requests", append(base, workflow+"refs/pull/*", "--since", "1h"), 0, "", "pull.example.com"},
 		{"none", append(base, workflow+"refs/heads/main", "--since", "2999-01-01"), 1, "no events of such a job", ""},
 		{"no workflow", base[:len(base)-1], 2, "also needs --repository-id and --workflow-ref", ""},

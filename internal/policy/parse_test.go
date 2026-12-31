@@ -148,7 +148,24 @@ func TestParseProblems(t *testing.T) {
 		{"programs with namespaces", Central, "version: 1\nmatch: { repository_id: \"1\" }\nprograms: { allow: [/usr/bin/git] }\n", "3:11: warning: in a user namespace"},
 		{"docker full", Local, "version: 1\nprivileges: { docker: full }\n", "warning: steps can become root"},
 		{"docker unknown", Local, "version: 1\nprivileges: { docker: yes }\n", "docker must be one of"},
-		{"local build proxy", Local, "version: 1\nbuild_proxy: true\n", "only be turned on in a central policy"},
+		{"no mode in local", Local, "version: 1\n", "warning: mode is missing, so this policy uses enforce, unless the platform team's"},
+		{"no mode in maximum", Maximum, "version: 1\n", "warning: mode is missing, so this policy uses enforce"},
+		{"jobs in central", Central, "version: 1\nmatch: { repository_id: \"1\" }\njobs: {}\n", "jobs is only allowed in a repository's own policy"},
+		{"jobs in maximum", Maximum, "version: 1\njobs: { ci.yml/a: {} }\n", "jobs is only allowed in a repository's own policy"},
+		{"jobs as a list", Local, "version: 1\njobs: [ci.yml/a]\n", "jobs must be a set of fields"},
+		{"job without a workflow", Local, "version: 1\njobs: { build: {} }\n", `2:9: error: "build" isn't a job; write the workflow's file name`},
+		{"job with a path", Local, "version: 1\njobs: { .github/workflows/ci.yml/a: {} }\n", "isn't a job"},
+		{"job with a wildcard", Local, "version: 1\njobs: { ci.yml/build-*: {} }\n", "isn't a job"},
+		{"every workflow", Local, "version: 1\njobs: { \"*/build\": {} }\n", "isn't a job"},
+		{"job twice", Local, "version: 1\njobs:\n  ci.yml/a: {}\n  ci.yml/a: {}\n", "4:3: error: ci.yml/a is set twice"},
+		{"job without a value", Local, "version: 1\njobs:\n  ci.yml/a:\n", "the entry for ci.yml/a must be a set of fields"},
+		{"alias for a job", Local, "version: 1\njobs:\n  ci.yml/a: &a {}\n  ci.yml/b: *a\n", "aliases aren't allowed"},
+		{"job with a match", Local, "version: 1\njobs: { ci.yml/a: { match: {} } }\n", `unknown field "match"`},
+		{"job with jobs", Local, "version: 1\njobs: { ci.yml/a: { jobs: {} } }\n", `unknown field "jobs"`},
+		{"mistake in a job", Local, "version: 1\njobs:\n  ci.yml/a: { dns: [localhost] }\n", "3:21: error: localhost"},
+		{"no job in match", Central, "version: 1\nmatch: { repository_id: \"1\", job: [] }\n", "job is empty"},
+		{"job of a workflow in match", Central, "version: 1\nmatch: { repository_id: \"1\", job: [ci.yml/a] }\n", `"ci.yml/a" isn't the ID of a job`},
+		{"job of any workflow", Central, "version: 1\nmatch: { repository_id: \"1\", job: [a] }\n", "warning: add workflow_ref: any workflow can have"},
 		{"local tls visibility", Local, "version: 1\ntls_visibility: false\n", "only allowed in a central policy"},
 		{"too large", Local, "version: 1\n#" + strings.Repeat("x", MaxFileSize), "larger than"},
 	}
@@ -191,6 +208,9 @@ func TestExamples(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, problems := Parse(data, kind)
+			problems = slices.DeleteFunc(problems, func(p Problem) bool {
+				return kind == Local && strings.HasPrefix(p.Message, "mode is missing")
+			})
 			if filepath.Base(f) == SettingsFile {
 				_, problems = ParseSettings(data)
 			}

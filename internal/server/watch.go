@@ -372,16 +372,25 @@ func (r *run) expected(s *Set, j jobRef, now time.Time) (why string, mode policy
 		// Policies for pull requests cover all of them.
 		refs = []string{"refs/pull/0/merge"}
 	}
-	name, e := "none", policy.Effective{}
+	name, mode := "none", policy.ModeMonitor
 	for _, ref := range refs {
 		at := j.Repository + "/" + r.workflow() + "@" + ref
-		if c := s.Find(policy.Job{RepositoryID: j.RepositoryID, WorkflowRef: at, JobWorkflowRef: at, EventName: r.Event}); c != nil {
-			name, e = c.Name, policy.Resolve(c.File)
+		// Several can cover a workflow, each for some of its jobs.
+		var names []string
+		for _, c := range s.Candidates(policy.Job{RepositoryID: j.RepositoryID, WorkflowRef: at, JobWorkflowRef: at, EventName: r.Event}) {
+			names = append(names, c.Name)
+			if policy.Resolve(c.File).Mode == policy.ModeEnforce {
+				mode = policy.ModeEnforce
+			}
+		}
+		if len(names) > 0 {
+			name = strings.Join(names, " or ")
 			break
 		}
 	}
 	if name == "none" {
-		e, _ = s.Settings.Unlisted(now)
+		e, _ := s.Settings.Unlisted(now)
+		mode = e.Mode
 	}
-	return "the job didn't ask for its policy. Its workflow may not start with ci-guard, or the runner isn't supported. Workflow: " + r.workflow() + ", event: " + r.Event + ", central policy: " + name, e.Mode
+	return "the job didn't ask for its policy. Its workflow may not start with ci-guard, or the runner isn't supported. Workflow: " + r.workflow() + ", event: " + r.Event + ", central policy: " + name, mode
 }

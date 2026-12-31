@@ -17,6 +17,10 @@ const (
 	RulesHeader = "Ci-Guard-Rules"
 	// Rules is 2 for agents that know what policy.Effective.Restricts is about.
 	Rules = 2
+	// JobHeader has the ID of the job in its workflow file. Older agents don't
+	// send it. It isn't part of the request's body, because older servers refuse
+	// what they don't know there.
+	JobHeader = "Ci-Guard-Job"
 )
 
 // BindRequest asks for a job's policy. The identity token goes in the
@@ -41,6 +45,8 @@ type BindResponse struct {
 	// Local is the commit that the repository's own policy is from, or empty
 	// if it has none.
 	Local string `json:"local,omitempty"`
+	// Entry is the entry under jobs in it that covers the job, or empty.
+	Entry string `json:"entry,omitempty"`
 	// NotApplied lists what the repository's own policy asks for but the
 	// central one doesn't allow.
 	NotApplied []string         `json:"not_applied,omitempty"`

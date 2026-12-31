@@ -1,0 +1,16 @@
+# Called by e2e.yml. A repository's own policy names a job in such a workflow by
+# the workflow that calls it, and by the job's ID in here.
+name: called
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  inner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          env | grep -E '^GITHUB_(JOB|WORKFLOW|WORKFLOW_REF|REPOSITORY)='
+          test "$GITHUB_JOB" = inner
+          [[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/e2e.yml@refs/"* ]]

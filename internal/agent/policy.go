@@ -27,8 +27,8 @@ import (
 	"github.com/georgejenkins/ci-guard/internal/resolver"
 )
 
-// Setup is what the action passes to the agent. The parts that a step could
-// not have chosen come from the action's own release.
+// Setup is what the action passes to the agent, before the job's first step. The
+// parts that a workflow must not choose come from the action's own release.
 type Setup struct {
 	// Server is the policy server's address, or empty if there is none.
 	Server string `json:"server"`
@@ -36,8 +36,9 @@ type Setup struct {
 	Token string `json:"token"`
 	// Error says why a token that should be available isn't.
 	Error string `json:"error"`
-	// Standalone means that the repository's own policy applies, capped by
-	// Maximum. There is no policy server then.
+	// Standalone means that Maximum caps the repository's own policy, and that
+	// jobs of a repository without one get the strict default. There is no
+	// policy server then.
 	Standalone bool   `json:"standalone"`
 	Maximum    string `json:"maximum"` // a policy file
 	// Settings is a settings file for jobs that the policy server can't know.
@@ -49,15 +50,16 @@ type Setup struct {
 	// Repository is owner/name, and GitHubToken the job's own token.
 	Repository  string `json:"repository"`
 	GitHubToken string `json:"github_token"`
+	// WorkflowRef says which workflow this is, as in the identity token, and Job
+	// is the job's ID in it.
+	WorkflowRef string `json:"workflow_ref"`
+	Job         string `json:"job"`
 	// Workspace is the folder on the VM that the job builds in.
 	Workspace string `json:"workspace"`
 	// Installer is the process that waits for the agent. The action doesn't set
 	// it.
 	Installer int `json:"installer"`
 }
-
-// expectsPolicy reports whether the job must have a policy.
-func (s *Setup) expectsPolicy() bool { return s.Server != "" || s.Standalone }
 
 // setupFile hands the setup from the installer to the service. Only root can
 // read it, and the service deletes it.
@@ -126,13 +128,10 @@ var (
 	commitID       = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 )
 
-// policy returns the job's policy. An error means that the job should have one
-// but it isn't known.
+// policy returns the job's policy. An error means that the job should have one,
+// or could, but it isn't known.
 func (b *binder) policy(ctx context.Context) (*jobPolicy, error) {
 	s := b.setup
-	if !s.expectsPolicy() {
-		return new(jobPolicy), nil
-	}
 	settings := new(policy.Settings)
 	if s.Settings != "" {
 		var problems []policy.Problem
@@ -148,8 +147,8 @@ func (b *binder) policy(ctx context.Context) (*jobPolicy, error) {
 	var j *jobPolicy
 	var err error
 	switch {
-	case s.Standalone:
-		j, err = b.standalone(ctx, settings)
+	case s.Server == "":
+		j, err = b.repository(ctx, settings)
 	case s.Error != "":
 		err = errors.New(s.Error)
 	case s.Token == "":
@@ -157,8 +156,8 @@ func (b *binder) policy(ctx context.Context) (*jobPolicy, error) {
 	default:
 		j, err = b.server(ctx)
 	}
-	if err != nil {
-		return nil, err
+	if err != nil || j.policy == nil {
+		return j, err
 	}
 	b.adjust(j)
 	return j, errors.Join(b.checkFirewall(ctx, j), b.addStorage(ctx, j))
@@ -248,12 +247,16 @@ func retry(ctx context.Context, f func() (again bool, err error)) error {
 	}
 }
 
-// standalone reads the repository's own policy, and caps it.
-func (b *binder) standalone(ctx context.Context, settings *policy.Settings) (*jobPolicy, error) {
+// repository reads the repository's own policy. In standalone mode it caps it.
+// Otherwise nothing does, and a repository without one gets no policy.
+func (b *binder) repository(ctx context.Context, settings *policy.Settings) (*jobPolicy, error) {
 	s := b.setup
-	maximum, problems := policy.Parse([]byte(s.Maximum), policy.Maximum)
-	if maximum == nil {
-		return nil, policy.Invalid("maximum-policy.yml in the action's release", problems)
+	var maximum *policy.Policy
+	if s.Standalone {
+		var problems []policy.Problem
+		if maximum, problems = policy.Parse([]byte(s.Maximum), policy.Maximum); maximum == nil {
+			return nil, policy.Invalid("maximum-policy.yml in the action's release", problems)
+		}
 	}
 	var file []byte
 	var commit string
@@ -264,23 +267,38 @@ func (b *binder) standalone(ctx context.Context, settings *policy.Settings) (*jo
 		var status *github.StatusError
 		return !errors.As(err, &status) || status.Code >= 500, err
 	})
+	// The job can't go on without a policy then, or using up the API's rate limit
+	// would switch off the policy of later jobs.
 	var status *github.StatusError
-	if errors.As(err, &status) && status.Code < 500 {
-		return nil, fmt.Errorf("the repository's own policy can't be read. The job needs the contents: read permission: %w", err)
+	if errors.As(err, &status) && status.Code < 500 && !status.Limited {
+		return nil, fmt.Errorf("whether this repository has a policy of its own can't be read. The job needs the contents: read permission: %w", err)
 	} else if err != nil {
-		return nil, fmt.Errorf("the repository's own policy can't be read: %w", err)
+		return nil, fmt.Errorf("whether this repository has a policy of its own can't be read: %w", err)
 	}
-	if file == nil {
+	if file == nil && maximum == nil {
+		return new(jobPolicy), nil
+	} else if file == nil {
 		return b.unlisted(settings, "This repository has no "+policy.LocalFile+" on its default branch."), nil
 	}
 	local, problems := policy.Parse(file, policy.Local)
 	if local == nil {
 		return nil, policy.Invalid(fmt.Sprintf("%s at commit %.12s", policy.LocalFile, commit), problems)
 	}
-	central := policy.Resolve(maximum).WithRepository(s.Repository)
-	settings.Apply(&central)
-	e, notApplied := policy.Merge(central, local)
-	return &jobPolicy{policy: &e, report: monitor.ReportPolicy{Name: policy.LocalFile, Version: commit, Mode: e.Mode, NotApplied: notApplied}}, nil
+	if len(local.Jobs) > 0 && s.Job == "" {
+		return nil, fmt.Errorf("%s has rules for single jobs, but the action didn't say which job this is", policy.LocalFile)
+	}
+	local, entry := local.ForJob(policy.WorkflowFile(s.Repository, s.WorkflowRef), s.Job)
+	top := maximum
+	if top == nil {
+		top = local
+	}
+	e := policy.Resolve(top).WithRepository(s.Repository)
+	settings.Apply(&e)
+	var notApplied []string
+	if maximum != nil {
+		e, notApplied = policy.Merge(e, local)
+	}
+	return &jobPolicy{policy: &e, report: monitor.ReportPolicy{Name: policy.LocalFile, Version: commit, Mode: e.Mode, Entry: entry, NotApplied: notApplied}}, nil
 }
 
 // server asks the policy server for the job's policy.
@@ -299,7 +317,7 @@ func (b *binder) server(ctx context.Context) (*jobPolicy, error) {
 	}
 	b.key, b.job = private, res.Job
 	j := &jobPolicy{policy: &res.Policy, report: monitor.ReportPolicy{
-		Name: res.Name, Version: res.Version, Mode: res.Policy.Mode, Reason: res.Reason, Local: res.Local, NotApplied: res.NotApplied,
+		Name: res.Name, Version: res.Version, Mode: res.Policy.Mode, Reason: res.Reason, Local: res.Local, Entry: res.Entry, NotApplied: res.NotApplied,
 	}}
 	if res.Key != key {
 		// The policy still holds, because the server never changes it.
@@ -327,6 +345,7 @@ func bind(ctx context.Context, client *http.Client, id *Setup, key string) (res 
 	req.Header.Set("Authorization", "Bearer "+id.Token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(api.RulesHeader, strconv.Itoa(api.Rules))
+	req.Header.Set(api.JobHeader, id.Job)
 	r, err := client.Do(req)
 	if err != nil {
 		return nil, true, fmt.Errorf("the policy server can't be reached: %w", errors.Unwrap(err))

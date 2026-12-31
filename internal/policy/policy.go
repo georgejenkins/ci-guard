@@ -1,7 +1,8 @@
 // Package policy defines the ci-guard policy file format and its validation.
 //
 // Central policies and a repository's .github/ci-policy.yml share one format.
-// A local file can't contain match, and can only tighten the central policy.
+// A local file can't contain match, but it can have rules for single jobs. Where
+// there is a central policy or a maximum one, it can only tighten that.
 package policy
 
 import "slices"
@@ -62,15 +63,19 @@ type Policy struct {
 	Credentials    *[]Credential
 	RiskySettings  *RiskySettings
 	ExpectedAlerts *[]ExpectedAlert
+	// Jobs is only in a repository's own policy.
+	Jobs []JobRules
 }
 
 // Match selects the jobs a central policy applies to. Every field present must
-// match the job's identity token.
+// match the job.
 type Match struct {
 	RepositoryID   string
 	WorkflowRef    string
 	JobWorkflowRef string
 	EventName      []string
+	// Job has the IDs of jobs. Unlike the rest, it isn't in the identity token.
+	Job []string
 }
 
 // HTTPSRule is a host to decrypt, with the requests allowed to it. Nil methods

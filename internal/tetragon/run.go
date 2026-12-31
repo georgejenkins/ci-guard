@@ -40,9 +40,9 @@ type Tetragon struct {
 }
 
 // Start runs Tetragon from dir, with its socket in runDir, and waits until it
-// answers. Its log goes to log. If stay is set, its policies go on blocking
-// after it has stopped.
-func Start(ctx context.Context, dir, runDir string, stay bool, log io.Writer) (*Tetragon, error) {
+// answers. Its log goes to log. Its policies go on blocking after it has stopped,
+// because the job's own policy may not be known yet.
+func Start(ctx context.Context, dir, runDir string, log io.Writer) (*Tetragon, error) {
 	socket := filepath.Join(runDir, "tetragon.sock")
 	empty := filepath.Join(runDir, "no-policies")
 	if err := os.MkdirAll(empty, 0o700); err != nil {
@@ -58,7 +58,7 @@ func Start(ctx context.Context, dir, runDir string, stay bool, log io.Writer) (*
 		"--metrics-server", metricsAddress,
 		"--health-server-address", "", // would listen on every interface
 		"--export-filename", "", // no events on disk
-		fmt.Sprintf("--keep-sensors-on-exit=%t", stay),
+		"--keep-sensors-on-exit",
 	)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
 	cmd.Stdout, cmd.Stderr = log, log

@@ -25,6 +25,7 @@ type filter struct {
 	since string
 	match policy.Match
 	names string // of events
+	jobs  string // their IDs
 	from  time.Time
 }
 
@@ -48,6 +49,9 @@ func (f *filter) parse(args []string, stderr io.Writer) (ok bool, code int) {
 	if f.names != "" {
 		f.match.EventName = strings.Split(f.names, ",")
 	}
+	if f.jobs != "" {
+		f.match.Job = strings.Split(f.jobs, ",")
+	}
 	if f.since != "" {
 		if d, err := time.ParseDuration(f.since); err == nil {
 			f.from = time.Now().Add(-d)
@@ -61,8 +65,8 @@ func (f *filter) parse(args []string, stderr io.Writer) (ok bool, code int) {
 	return true, 0
 }
 
-func (f *filter) matches(id *server.Identity) bool {
-	return f.match.Matches(policy.Job{RepositoryID: id.RepositoryID, WorkflowRef: id.WorkflowRef, JobWorkflowRef: id.JobWorkflowRef, EventName: id.EventName})
+func (f *filter) matches(b *server.Binding) bool {
+	return f.match.Matches(b.Identity.Job(b.JobID))
 }
 
 // read calls use with each job that has something new since the given time.
@@ -80,6 +84,7 @@ func suggestPolicy(args []string, stdout, stderr io.Writer) int {
 	f := newFilter("suggest", stderr)
 	f.fs.StringVar(&f.match.RepositoryID, "repository-id", "", "")
 	f.fs.StringVar(&f.names, "event", "", "")
+	f.fs.StringVar(&f.jobs, "job", "", "")
 	programs := f.fs.Bool("programs", false, "")
 	if ok, code := f.parse(args, stderr); !ok {
 		return code
@@ -87,7 +92,7 @@ func suggestPolicy(args []string, stdout, stderr io.Writer) int {
 	var jobs []suggest.Job
 	var match *policy.Match
 	if f.data == "" {
-		if f.fs.NArg() == 0 || f.match.RepositoryID+f.match.WorkflowRef+f.names+f.since != "" {
+		if f.fs.NArg() == 0 || f.match.RepositoryID+f.match.WorkflowRef+f.names+f.jobs+f.since != "" {
 			fmt.Fprintf(stderr, "ci-guard: suggest needs --data with --repository-id and --workflow-ref, or only the names of reports\n\n%s", usage)
 			return 2
 		}
@@ -105,7 +110,7 @@ func suggestPolicy(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		match = &f.match
-		err := f.read(func(b *server.Binding) bool { return b != nil && f.matches(&b.Identity) }, func(j *server.Job) error {
+		err := f.read(func(b *server.Binding) bool { return b != nil && f.matches(b) }, func(j *server.Job) error {
 			id := &j.Binding.Identity
 			jobs = append(jobs, suggest.Job{Run: id.RunID, Event: id.EventName, Repository: id.Repository, Time: j.Lines[0].Time, Events: j.Events()})
 			return nil
@@ -148,6 +153,7 @@ type eventLine struct {
 	Time        time.Time `json:"time"` // when the server got it
 	Repository  string    `json:"repository"`
 	WorkflowRef string    `json:"workflow_ref,omitempty"`
+	JobID       string    `json:"job_id,omitempty"`
 	EventName   string    `json:"event_name,omitempty"`
 	RunID       string    `json:"run_id"`
 	RunAttempt  string    `json:"run_attempt"`
@@ -175,7 +181,7 @@ func events(args []string, stdout, stderr io.Writer) int {
 	w := bufio.NewWriter(stdout)
 	e := json.NewEncoder(w)
 	e.SetEscapeHTML(false)
-	err := f.read(func(b *server.Binding) bool { return b == nil || f.matches(&b.Identity) }, func(j *server.Job) error {
+	err := f.read(func(b *server.Binding) bool { return b == nil || f.matches(b) }, func(j *server.Job) error {
 		return printJob(e, j, *repository, *run, f.match.WorkflowRef != "", *alerts)
 	})
 	if err = errors.Join(err, w.Flush()); err != nil {
@@ -189,7 +195,7 @@ func printJob(e *json.Encoder, j *server.Job, repository, run string, bound, ale
 	base := eventLine{CheckRunID: j.ID, RunAttempt: j.Attempt}
 	if b := j.Binding; b != nil {
 		id := &b.Identity
-		base.Repository, base.WorkflowRef, base.EventName, base.RunID = id.Repository, id.WorkflowRef, id.EventName, id.RunID
+		base.Repository, base.WorkflowRef, base.JobID, base.EventName, base.RunID = id.Repository, id.WorkflowRef, b.JobID, id.EventName, id.RunID
 	} else if base.Repository, base.RunID = j.Lines[0].Repository, j.Lines[0].Run; bound {
 		return nil
 	}

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,6 +75,11 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, nil, http.StatusBadRequest, "key must be an Ed25519 public key in base64", nil)
 		return
 	}
+	jobID := r.Header.Get(api.JobHeader)
+	if jobID != "" && !policy.IsJobID(jobID) {
+		s.fail(w, nil, http.StatusBadRequest, "the job's ID isn't valid", nil)
+		return
+	}
 
 	id, err := s.Verifier.Verify(ctx, token)
 	switch {
@@ -113,7 +119,7 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var problem *refusal
-		if b, problem = s.choose(ctx, id, req.Key); problem != nil {
+		if b, problem = s.choose(ctx, id, jobID, req.Key); problem != nil {
 			s.fail(w, id, problem.code, problem.message, problem.err)
 			return
 		}
@@ -133,7 +139,7 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 	log := s.Log.With(jobAttrs(id)...)
 	switch {
 	case created:
-		log.Info("policy bound", "policy", b.Name, "version", b.Version, "mode", b.Policy.Mode, "local", b.Local)
+		log.Info("policy bound", "job_id", b.JobID, "policy", b.Name, "version", b.Version, "mode", b.Policy.Mode, "local", b.Local, "entry", b.Entry)
 	case b.Key == req.Key:
 		log.Info("policy sent again")
 	default:
@@ -149,11 +155,18 @@ type refusal struct {
 	err     error
 }
 
+// unknownJob refuses an agent that didn't say which job it is in.
+var unknownJob = &refusal{http.StatusUpgradeRequired, "there are rules for single jobs of this workflow, but this release of the action doesn't say which job it is in. Use a newer one", nil}
+
 // choose makes the policy for a job that has none yet.
-func (s *Server) choose(ctx context.Context, id *Identity, key string) (*Binding, *refusal) {
+func (s *Server) choose(ctx context.Context, id *Identity, jobID, key string) (*Binding, *refusal) {
 	set, now := s.Policies.Current(), time.Now().UTC()
-	b := &Binding{Identity: *id, BindResponse: api.BindResponse{Job: refOf(id).key(), Key: key, Version: set.Version, Time: now}}
-	c, e, reason := set.For(id.job(), id.Repository, now)
+	b := &Binding{Identity: *id, JobID: jobID, BindResponse: api.BindResponse{Job: refOf(id).key(), Key: key, Version: set.Version, Time: now}}
+	job := id.Job(jobID)
+	if jobID == "" && slices.ContainsFunc(set.Candidates(job), func(c *Central) bool { return len(c.File.Match.Job) > 0 }) {
+		return nil, unknownJob
+	}
+	c, e, reason := set.For(job, id.Repository, now)
 	if c != nil {
 		b.Name = c.Name
 	}
@@ -173,7 +186,12 @@ func (s *Server) choose(ctx context.Context, id *Identity, key string) (*Binding
 	if local == nil {
 		return nil, &refusal{http.StatusUnprocessableEntity, policy.Invalid(fmt.Sprintf("%s at commit %.12s", policy.LocalFile, commit), problems).Error(), nil}
 	}
+	workflow := policy.WorkflowFile(id.Repository, id.WorkflowRef)
+	if jobID == "" && slices.ContainsFunc(local.Jobs, func(j policy.JobRules) bool { return j.Workflow == workflow && j.Job != "*" }) {
+		return nil, unknownJob
+	}
 	b.Local = commit
+	local, b.Entry = local.ForJob(workflow, jobID)
 	b.Policy, b.NotApplied = policy.Merge(b.Policy, local)
 	return b, nil
 }

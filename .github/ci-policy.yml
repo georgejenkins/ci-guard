@@ -1,6 +1,6 @@
-# What a job that builds a release needs. It applies only with a copy of the
-# action in standalone mode. The released action, which has no such settings,
-# just monitors.
+# What this repository's own jobs can do. ci-guard reads this file from the
+# default branch before a job's first step, so a branch can't change it for
+# itself. The first part is for every job that isn't under jobs.
 version: 1
 mode: enforce
 https:
@@ -18,3 +18,20 @@ https:
 tetragon: [proxy-only-egress, protect-secrets, hidden-programs, protect-actions, source-integrity]
 privileges: { sudo: false, docker: none, user_namespaces: false, rare_kernel_features: false }
 kill_on: [runner-memory-access, action-changed]
+
+jobs:
+  # It has a token that can write to this repository, and needs nothing else.
+  release.yml/publish:
+    https: []
+  # Its tests become root, start containers and open raw sockets.
+  ci.yml/go:
+    mode: monitor
+  # It builds the site with a container.
+  ci.yml/docs:
+    mode: monitor
+  # These test ci-guard itself.
+  e2e.yml/*:
+    mode: monitor
+  e2e.yml/own-policy:
+    https:
+      - { host: example.com, methods: [GET] }

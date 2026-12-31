@@ -9,9 +9,9 @@ import (
 
 var dockerOrder = []DockerAccess{DockerNone, DockerBuild, DockerRestricted, DockerFull}
 
-// Merge tightens a central policy with a repository's own. The result never
-// allows anything that central doesn't. notApplied lists what the local file
-// asks for but doesn't get.
+// Merge tightens a central policy with a repository's own, from which ForJob has
+// taken what is for the job. The result never allows anything that central
+// doesn't. notApplied lists what the local file asks for but doesn't get.
 func Merge(central Effective, local *Policy) (merged Effective, notApplied []string) {
 	merged = central
 	if local == nil {
@@ -37,8 +37,11 @@ func Merge(central Effective, local *Policy) (merged Effective, notApplied []str
 			refuse("expected_alerts: %s, because only the platform team can expect alerts", x.describe())
 		}
 	}
-	if local.BuildProxy != nil && !*local.BuildProxy {
-		merged.BuildProxy = false
+	if local.BuildProxy != nil {
+		merged.BuildProxy = central.BuildProxy && *local.BuildProxy
+		if *local.BuildProxy && !central.BuildProxy {
+			refuse("build_proxy: true, because the platform team's policy doesn't turn it on")
+		}
 	}
 	if p := local.Privileges; p != nil {
 		if p.Sudo != nil {

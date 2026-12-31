@@ -41,8 +41,10 @@ type Identity struct {
 	BaseRef string `json:"base_ref"`
 }
 
-func (id *Identity) job() policy.Job {
+// Job returns what policies match on. jobID is the job's ID, or empty.
+func (id *Identity) Job(jobID string) policy.Job {
 	return policy.Job{
+		ID:             jobID,
 		RepositoryID:   id.RepositoryID,
 		WorkflowRef:    id.WorkflowRef,
 		JobWorkflowRef: id.JobWorkflowRef,

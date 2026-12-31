@@ -140,7 +140,7 @@ func TestParseRiskySettings(t *testing.T) {
 			t.Errorf("%s: got %v", text, problems)
 		}
 	}
-	if _, problems := Parse([]byte("version: 1\nrisky_settings: {variables: [{name: LD_LIBRARY_PATH, safe_paths: [~/intel, /srv/x]}, {name: GIT_SSH}], programs: [kubectl]}"), Local); len(problems) != 0 {
+	if _, problems := Parse([]byte("version: 1\nmode: enforce\nrisky_settings: {variables: [{name: LD_LIBRARY_PATH, safe_paths: [~/intel, /srv/x]}, {name: GIT_SSH}], programs: [kubectl]}"), Local); len(problems) != 0 {
 		t.Errorf("got %v", problems)
 	}
 }

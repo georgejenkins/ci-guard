@@ -80,5 +80,7 @@ jobs:
           commit="$(scripts/release.sh "$VERSION")"
           git push origin "refs/tags/$VERSION"
           printf 'Use this version in a workflow:\n\n```yaml\n- uses: %s@%s # %s\n```\n' "$GITHUB_REPOSITORY" "$commit" "$VERSION" > notes.md
-          gh release create "$VERSION" --verify-tag --title "$VERSION" --notes-file notes.md --generate-notes
+          # Unlike gh release create, this needs only this repository's part of the API.
+          gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$VERSION" -f name="$VERSION" \
+            -F body=@notes.md -F generate_release_notes=true --jq .html_url
           cat notes.md >> "$GITHUB_STEP_SUMMARY"

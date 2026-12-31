@@ -178,8 +178,8 @@ func TestParseAlertSettings(t *testing.T) {
 			t.Errorf("%s: got %v", text, problems)
 		}
 	}
-	p, problems := Parse([]byte("version: 1\nexpected_alerts: [{alert: raw-socket, program: ping, reason: b}]"), Local)
-	if p == nil || len(problems) != 1 || !strings.Contains(problems[0].Message, "only the platform team") {
+	p, problems := Parse([]byte("version: 1\nmode: enforce\nexpected_alerts: [{alert: raw-socket, program: ping, reason: b}]"), Local)
+	if p == nil || len(problems) != 1 || !strings.Contains(problems[0].Message, "where the platform team has a policy") {
 		t.Errorf("in a local file: got %v", problems)
 	}
 }

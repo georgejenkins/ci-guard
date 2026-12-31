@@ -7,18 +7,20 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 const usage = `Usage: ci-guard validate [--central | --maximum] [file ...]
+       ci-guard explain --repository OWNER/REPO [--job WORKFLOW/ID] [--local FILE]
+                        [--maximum FILE]
        ci-guard explain --policies DIR --repository OWNER/REPO --repository-id ID
-                        --workflow-ref REF [--event NAME] [--local FILE]
-       ci-guard explain --maximum FILE --repository OWNER/REPO [--local FILE]
+                        --workflow-ref REF [--job ID] [--event NAME] [--local FILE]
        ci-guard firewall OPTIONS [--server URL]
        ci-guard suggest --data DIR --repository-id ID --workflow-ref REF
-                        [--event LIST] [--since TIME] [--programs]
+                        [--job LIST] [--event LIST] [--since TIME] [--programs]
        ci-guard suggest [--programs] REPORT ...
        ci-guard events --data DIR [--repository OWNER/REPO] [--workflow-ref REF]
                        [--run ID] [--since TIME] [--alerts]
@@ -31,8 +33,10 @@ validate checks policy files. Without a file it checks .github/ci-policy.yml.
 
 explain prints the policy that a job would get, and where each part came from.
 
-  --policies DIR     the folder with the central policies
+  --job              the job, such as build.yml/test; only its ID if
+                     --workflow-ref says the workflow
   --maximum FILE     the maximum policy, for use without a server
+  --policies DIR     the folder with the central policies
   --repository       the job's repository, and its numeric ID with
   --repository-id
   --workflow-ref     such as OWNER/REPO/.github/workflows/build.yml@refs/heads/main
@@ -51,6 +55,7 @@ policy server kept, or reports that jobs wrote.
   --data DIR         the policy server's data folder
   --repository-id    whose jobs to use
   --workflow-ref     which workflow, as in a policy; the end can be a wildcard
+  --job LIST         only jobs with these IDs, such as build,test
   --event LIST       only jobs that these events started, such as push,schedule
   --since TIME       only what the server got since then: a duration such as 72h,
                      or a date such as 2026-12-31
@@ -106,7 +111,7 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	}
 	files := fs.Args()
 	if len(files) == 0 {
-		files = []string{".github/ci-policy.yml"}
+		files = []string{policy.LocalFile}
 	}
 	kind := policy.Local
 	switch {
@@ -133,7 +138,14 @@ func validate(args []string, stdout, stderr io.Writer) int {
 			_, problems = policy.ParseSettings(data)
 			what = "settings"
 		} else {
-			_, problems = policy.Parse(data, kind)
+			var p *policy.Policy
+			p, problems = policy.Parse(data, kind)
+			// The workflows are only known beside the file's usual place.
+			if folder := filepath.Dir(name); p != nil && filepath.Base(name) == path.Base(policy.LocalFile) {
+				if info, err := os.Stat(filepath.Join(folder, "workflows")); err == nil && info.IsDir() {
+					problems = append(problems, p.CheckJobs(os.DirFS(filepath.Join(folder, "workflows")))...)
+				}
+			}
 		}
 		printProblems(stdout, name, problems)
 		if policy.HasErrors(problems) {

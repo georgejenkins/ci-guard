@@ -12,6 +12,8 @@ export const agentSocket = '/run/ci-guard/agent.sock'
 export interface Policy {
   name: string
   mode: string
+  /** What the repository's own policy calls this job, if it has rules for it. */
+  entry?: string
   reason?: string
 }
 
@@ -34,7 +36,7 @@ export interface Health {
 export interface Release {
   /** The policy server's address, or empty if there is none. */
   server: string
-  /** Repositories' own policies apply, capped by the maximum policy. */
+  /** The maximum policy caps repositories' own, and jobs of a repository without one get the strict default. */
   standalone: boolean
   /** Jobs in enforce mode must also use GitHub's own firewall, with matching rules. */
   github_firewall: boolean
@@ -54,6 +56,9 @@ export interface Setup extends Release {
   github_token: string
   /** The commit that the workflow is from. */
   commit: string
+  /** The workflow, as in the identity token, and this job's ID in it. */
+  workflow_ref: string
+  job: string
   /** The folder on the VM that this job builds in. */
   workspace: string
 }
@@ -102,7 +107,8 @@ export function errorMessage(e: unknown): string {
 /** Describes the policy for the log. */
 export function describePolicy(policy: Policy | null): string {
   if (!policy) return ''
-  return ` Policy: ${policy.name || 'strict default'}, ${policy.mode} mode.${policy.reason ? ` ${policy.reason}` : ''}`
+  const entry = policy.entry ? ` with the entry ${policy.entry}` : ''
+  return ` Policy: ${policy.name || 'strict default'}${entry}, ${policy.mode} mode.${policy.reason ? ` ${policy.reason}` : ''}`
 }
 
 /** Reads the files that say which policies apply. They ship with this action, so a workflow can't choose them. */
@@ -123,7 +129,7 @@ export async function readRelease(dist: string): Promise<Release> {
   return { server, standalone, github_firewall, settings: await optional('settings.yml'), maximum }
 }
 
-/** Reports whether every job must have a policy. */
+/** Reports whether every job must have a policy. Otherwise only the repository's own applies, if it has one. */
 export function expectsPolicy(release: Release): boolean {
   return release.server !== '' || release.standalone
 }
@@ -135,8 +141,11 @@ export async function getSetup(release: Release, env = process.env, wait = 1000)
     token: '',
     error: '',
     repository: env['GITHUB_REPOSITORY'] ?? '',
-    github_token: expectsPolicy(release) ? (env['INPUT_GITHUB-TOKEN'] ?? '') : '',
+    github_token: env['INPUT_GITHUB-TOKEN'] ?? '',
     commit: env['GITHUB_WORKFLOW_SHA'] ?? '',
+    // No step has run yet, and none can change the variables that begin with GITHUB_.
+    workflow_ref: env['GITHUB_WORKFLOW_REF'] ?? '',
+    job: env['GITHUB_JOB'] ?? '',
     workspace: env['GITHUB_WORKSPACE'] ?? '',
   }
   const url = env['ACTIONS_ID_TOKEN_REQUEST_URL']

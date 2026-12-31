@@ -12,29 +12,36 @@ import {
   unsupported,
   warning,
   type Health,
+  type Release,
 } from './lib.ts'
+import { couldEnforce } from './repository.ts'
 
-// Without a policy server or standalone mode nothing is ever enforced, so a
-// failure is only a warning. Otherwise a job whose policy isn't known fails.
+// If a policy could be in enforce mode, a failure fails the job. Without one it
+// is only a warning.
 async function pre(): Promise<void> {
   let enforced = true
+  let release: Release | undefined
   const failed = (message: string): void => {
     if (enforced) fail(message)
     else warning(`This job is not monitored: ${message}`)
   }
+  // Until the agent answers, only the repository says whether it has a policy.
+  const failedEarly = async (message: string): Promise<void> => {
+    if (release && !expectsPolicy(release)) enforced = await couldEnforce()
+    failed(message)
+  }
   let health: Health
   try {
-    const release = await readRelease(__dirname)
-    enforced = expectsPolicy(release)
+    release = await readRelease(__dirname)
     const reason = await unsupported(process.platform, process.arch)
     if (reason) {
-      failed(`${reason}.`)
+      await failedEarly(`${reason}.`)
       return
     }
     health = await install(__dirname, await getSetup(release))
     enforced = health.enforced
   } catch (e) {
-    failed(errorMessage(e))
+    await failedEarly(errorMessage(e))
     return
   }
   await saveState('enforced', String(enforced))

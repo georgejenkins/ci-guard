@@ -123,6 +123,9 @@ func Policy(match *policy.Match, jobs []Job, list bool) (string, error) {
 		if len(match.EventName) > 0 {
 			fmt.Fprintf(&b, "  event_name: [%s]\n", strings.Join(match.EventName, ", "))
 		}
+		if len(match.Job) > 0 {
+			fmt.Fprintf(&b, "  job: [%s]\n", strings.Join(match.Job, ", "))
+		}
 	}
 	b.WriteString("mode: monitor\n")
 

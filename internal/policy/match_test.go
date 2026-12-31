@@ -10,13 +10,13 @@ import (
 const buildYML = "example-org/api/.github/workflows/build.yml@"
 
 func TestMatches(t *testing.T) {
-	job := Job{RepositoryID: "1", WorkflowRef: buildYML + "refs/heads/main", JobWorkflowRef: "example-org/shared/.github/workflows/x.yml@refs/tags/v1", EventName: "push"}
+	job := Job{RepositoryID: "1", WorkflowRef: buildYML + "refs/heads/main", JobWorkflowRef: "example-org/shared/.github/workflows/x.yml@refs/tags/v1", EventName: "push", ID: "publish"}
 	for _, tt := range []struct {
 		name string
 		m    Match
 		want bool
 	}{
-		{"all fields", Match{"1", job.WorkflowRef, job.JobWorkflowRef, []string{"schedule", "push"}}, true},
+		{"all fields", Match{"1", job.WorkflowRef, job.JobWorkflowRef, []string{"schedule", "push"}, []string{"build", "publish"}}, true},
 		{"one field", Match{RepositoryID: "1"}, true},
 		{"other repository", Match{RepositoryID: "11"}, false},
 		{"other branch", Match{WorkflowRef: buildYML + "refs/heads/mai"}, false},
@@ -25,6 +25,7 @@ func TestMatches(t *testing.T) {
 		{"wildcard for pull requests", Match{WorkflowRef: buildYML + "refs/pull/*"}, false},
 		{"other reusable workflow", Match{RepositoryID: "1", JobWorkflowRef: buildYML + "refs/heads/main"}, false},
 		{"other event", Match{RepositoryID: "1", EventName: []string{"pull_request"}}, false},
+		{"other job", Match{RepositoryID: "1", Job: []string{"build"}}, false},
 	} {
 		if got := tt.m.Matches(job); got != tt.want {
 			t.Errorf("%s: got %v", tt.name, got)
@@ -33,6 +34,10 @@ func TestMatches(t *testing.T) {
 	// A token without a claim must not match a policy that asks for it.
 	if (&Match{RepositoryID: "1"}).Matches(Job{}) || (&Match{JobWorkflowRef: buildYML + "*"}).Matches(Job{RepositoryID: "1"}) {
 		t.Error("a missing claim matched")
+	}
+	m := Match{RepositoryID: "1", Job: []string{"publish"}}
+	if unknown := (Job{RepositoryID: "1"}); m.Matches(unknown) || !m.CouldMatch(unknown) || m.CouldMatch(Job{RepositoryID: "2"}) {
+		t.Error("a job whose ID isn't known must only be able to match")
 	}
 }
 
@@ -49,6 +54,8 @@ func TestOverlaps(t *testing.T) {
 		{"branch inside wildcard", Match{RepositoryID: "1", WorkflowRef: heads}, Match{RepositoryID: "1", WorkflowRef: main}, true},
 		{"different fields", Match{RepositoryID: "1"}, Match{WorkflowRef: main}, true},
 		{"different events", Match{RepositoryID: "1", EventName: []string{"push"}}, Match{RepositoryID: "1", EventName: []string{"schedule"}}, false},
+		{"different jobs", Match{RepositoryID: "1", Job: []string{"build", "test"}}, Match{RepositoryID: "1", Job: []string{"publish"}}, false},
+		{"one job and all", Match{RepositoryID: "1", Job: []string{"build"}}, Match{RepositoryID: "1"}, true},
 		{"shared event", Match{RepositoryID: "1", EventName: []string{"push"}}, Match{EventName: []string{"schedule", "push"}}, true},
 	} {
 		if tt.a.Overlaps(&tt.b) != tt.want || tt.b.Overlaps(&tt.a) != tt.want {
@@ -70,6 +77,11 @@ func TestOverlapsIsComplete(t *testing.T) {
 				m.EventName = append(m.EventName, e)
 			}
 		}
+		for _, id := range []string{"build", "publish"} {
+			if r.IntN(3) == 0 {
+				m.Job = append(m.Job, id)
+			}
+		}
 		return m
 	}
 	disjoint := 0
@@ -83,8 +95,10 @@ func TestOverlapsIsComplete(t *testing.T) {
 			for _, w := range refs {
 				for _, jw := range refs {
 					for _, e := range []string{"push", "schedule"} {
-						if j := (Job{id, w, jw, e}); a.Matches(j) && b.Matches(j) {
-							t.Fatalf("%+v and %+v both match %+v", a, b, j)
+						for _, job := range []string{"", "build", "publish"} {
+							if j := (Job{id, w, jw, e, job}); a.Matches(j) && b.Matches(j) {
+								t.Fatalf("%+v and %+v both match %+v", a, b, j)
+							}
 						}
 					}
 				}

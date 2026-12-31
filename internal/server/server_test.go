@@ -383,6 +383,7 @@ type fixture struct {
 	data   string
 	logs   *bytes.Buffer
 	rules  string // the header of an agent, if not empty
+	jobID  string // the same
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -433,6 +434,9 @@ func (f *fixture) bind(t *testing.T, token, key string) (int, *api.BindResponse,
 	req.Header.Set("Authorization", "Bearer "+token)
 	if f.rules != "" {
 		req.Header.Set(api.RulesHeader, f.rules)
+	}
+	if f.jobID != "" {
+		req.Header.Set(api.JobHeader, f.jobID)
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -511,6 +515,59 @@ func TestLocalPolicy(t *testing.T) {
 	delete(f.gh.local, "HEAD")
 	if code, got, _ = bind(push); code != 200 || got.Local != "" || got.Policy.Mode != policy.ModeMonitor {
 		t.Errorf("no file: got %d %+v", code, got)
+	}
+}
+
+func TestRulesForJobs(t *testing.T) {
+	f := newFixture(t)
+	next := 6500
+	bind := func(jobID string) (int, *api.BindResponse, *api.ErrorResponse) {
+		t.Helper()
+		next++
+		f.gh.job["id"], f.jobID = next, jobID
+		return f.bind(t, f.is.token(map[string]any{"check_run_id": next}), agentKey(t))
+	}
+	f.gh.local = map[string]string{"HEAD": "version: 1\njobs: {build.yml/test: {kill_on: [raw-socket]}, build.yml/*: {mode: enforce}, other.yml/x: {}}\n"}
+	code, got, _ := bind("test")
+	if code != 200 || got.Entry != "build.yml/test" || len(got.Policy.KillOn) != 1 || got.Policy.Mode != policy.ModeMonitor {
+		t.Errorf("own rules for a job: got %d %+v", code, got)
+	}
+	if code, got, _ = bind("lint"); code != 200 || got.Entry != "build.yml/*" || len(got.Policy.KillOn) != 0 || got.Policy.Mode != policy.ModeEnforce {
+		t.Errorf("own rules for other jobs: got %d %+v", code, got)
+	}
+	// An agent that doesn't say which job it is in could get the wrong rules.
+	if code, _, bad := bind(""); code != 426 || !strings.Contains(bad.Error, "Use a newer one") {
+		t.Errorf("old agent: got %d %+v", code, bad)
+	}
+	f.gh.local["HEAD"] = "version: 1\njobs: {build.yml/*: {mode: enforce}, other.yml/x: {}}\n"
+	if code, got, _ = bind(""); code != 200 || got.Entry != "build.yml/*" {
+		t.Errorf("old agent, the same rules for all jobs: got %d %+v", code, got)
+	}
+	if code, _, bad := bind("a/b"); code != 400 || !strings.Contains(bad.Error, "the job's ID") {
+		t.Errorf("not an ID: got %d %+v", code, bad)
+	}
+
+	delete(f.gh.local, "HEAD")
+	f.gh.files = map[string]string{
+		"build.yml":   strings.Replace(monitorPolicy, "main}", "main, job: [build, test]}", 1),
+		"publish.yml": strings.Replace(strings.Replace(monitorPolicy, "monitor", "enforce", 1), "main}", "main, job: [publish]}", 1),
+	}
+	f.gh.commit = "c2"
+	if err := f.server.Policies.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"test": "build.yml", "publish": "publish.yml", "new": ""} {
+		if code, got, _ = bind(id); code != 200 || got.Name != want {
+			t.Errorf("central policy for %s: got %d %+v", id, code, got)
+		}
+	}
+	if code, _, bad := bind(""); code != 426 {
+		t.Errorf("central policies for jobs, old agent: got %d %+v", code, bad)
+	}
+	// Nobody knows the ID of a job that didn't ask for its policy.
+	why, mode := (&run{Event: "push", Path: ".github/workflows/build.yml", HeadBranch: "main"}).expected(f.server.Policies.Current(), jobRef{Repository: "example-org/api", RepositoryID: "456789"}, time.Now())
+	if mode != policy.ModeEnforce || !strings.HasSuffix(why, "central policy: build.yml or publish.yml") {
+		t.Errorf("expected %s, %s", why, mode)
 	}
 }
 
