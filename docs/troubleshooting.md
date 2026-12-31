@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting
-nav_order: 6
+nav_order: 7
 ---
 
 # Troubleshooting
@@ -57,6 +57,7 @@ For GitHub's API, do the same with `api.github.com` and paths such as `/repos/ex
 | `permission denied` or `read-only file system` in `/usr` or `/opt` | Write to the home folder. |
 | `operation not permitted` when connecting | `proxy-only-egress` stopped a connection to a port other than 53, 80 or 443. |
 | `operation not permitted` when starting a program | Look at the alerts in the job summary. `hidden-program`: it [has no file or a very long path](reference/alerts.md#hidden-programs). `program-not-allowed`: add it to [`programs`](reference/policy-file.md#programs) in the policy, by the path in the alert. |
+| `operation not permitted` when writing to `~/work/_actions` or the runner's folder | `protect-actions` keeps steps from changing what later steps run. Copy the file and change the copy. If an action changes its own files, [leave `protect-actions` out](reference/policy-file.md#tetragon). |
 | `operation not permitted` from a browser, `unshare` or `bwrap` | The policy has `user_namespaces: false`. Start Chrome with `--no-sandbox`, or ask for the setting to be removed. |
 
 ## The setup fails

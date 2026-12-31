@@ -1,0 +1,32 @@
+# The policy server behind Caddy, which gets a certificate by itself. Point the
+# name in the Caddyfile to this machine, and open ports 80 and 443.
+#
+# User 65532 has to be able to read app.pem and webhook-secret:
+#   sudo chown 65532 app.pem webhook-secret && sudo chmod 400 app.pem webhook-secret
+services:
+  server:
+    build: https://github.com/georgejenkins/ci-guard.git#<commit SHA>
+    restart: unless-stopped
+    command:
+      - --audience=https://ci-guard.example.com
+      - --owner-id=12345678
+      - --app-id=123456
+      - --app-key-file=/app.pem
+      - --policy-repo=example-org/ci-policies/policies
+      # Optional: notice jobs that skip ci-guard, and cancel their runs.
+      - --webhook-secret-file=/webhook-secret
+      - --cancel-runs
+    volumes:
+      - data:/data
+      - ./app.pem:/app.pem:ro
+      - ./webhook-secret:/webhook-secret:ro
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+volumes:
+  data:
+  certificates:

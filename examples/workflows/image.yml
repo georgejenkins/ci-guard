@@ -1,0 +1,22 @@
+# Builds an image with BuildKit, which ci-guard runs without root, and pushes
+# it. ../central/image.yml is the policy. There is no docker/setup-buildx-action,
+# because it would start a container of its own.
+name: image
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@v4
+      - name: Log in
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf %s "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - run: docker build --tag ghcr.io/example-org/api:latest --push .

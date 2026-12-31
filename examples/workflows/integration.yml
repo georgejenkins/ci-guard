@@ -1,0 +1,26 @@
+# Tests with a database, as a service container and with Docker Compose. Both
+# need "docker: restricted" in the policy, as in ../central/integration.yml.
+name: integration
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      # It starts before ci-guard, so its traffic is open until then.
+      postgres:
+        image: ghcr.io/example-org/postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@v4
+      - run: npm ci
+      - run: npm run test:database
+      - run: docker compose up --detach --wait
+      - run: npm run test:integration

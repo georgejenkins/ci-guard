@@ -40,6 +40,7 @@ For the most valuable secrets, add a layer outside the VM. [GitHub's own firewal
 - **Other names on a shared server.** For a host that isn't decrypted, the proxy sees only the name in the TLS handshake. List the host under `https` to check the name inside too.
 - **The job's log, artifacts and caches.** The runner needs those hosts, so a step can write data there. In a public repository, everyone can read logs and artifacts.
 - **Anything before ci-guard starts**, such as service containers and the setup of actions listed before it.
+- **Scripts for a program that the job needs.** A list of programs stops a tool that a step downloads. It can't stop what a malicious package does inside `node` or `python3`.
 - **Harm that needs no network**, such as changing what the build produces. [`source-integrity`](../reference/alerts.md#changed-source-files) reports changed source files, but never blocks.
 
 ## Pull requests
@@ -54,4 +55,4 @@ A job needs `id-token: write` to identify itself, and then every step of it can 
 
 ## What is stored
 
-The policy server keeps connections, lookups, requests with method, host and path, alerts, and program arguments. It never gets environment variables, headers, bodies or query strings, and secrets in arguments are removed on the runner first. [Privacy](../reference/job-summary.md#privacy) says what can't be recognized.
+The policy server keeps connections, lookups, requests with method, host and path, the programs that ran, and alerts. Program arguments are kept with all of these except the list of programs. It never gets environment variables, headers, bodies or query strings, and secrets in arguments are removed on the runner first. [Privacy](../reference/job-summary.md#privacy) says what can't be recognized.

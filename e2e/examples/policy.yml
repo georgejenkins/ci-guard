@@ -1,0 +1,15 @@
+version: 1
+match:
+  repository_id: "$REPOSITORY_ID"
+  workflow_ref: $WORKFLOW_REF
+mode: enforce
+dns: [registry.npmjs.org, "*.example.net"]
+https:
+  - host: storage.googleapis.com
+    methods: [GET, HEAD]
+    paths: ["/example-org-artifacts/*"]
+tetragon: [proxy-only-egress, protect-secrets, hidden-programs, protect-actions, source-integrity]
+programs:
+  allow: ["/usr/*", "/opt/hostedtoolcache/*"]
+  deny: ["/usr/bin/nc*", "/usr/bin/socat*"]
+privileges: { user_namespaces: false, rare_kernel_features: false }

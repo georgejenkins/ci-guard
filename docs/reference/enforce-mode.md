@@ -44,6 +44,14 @@ After ci-guard has removed root access, it checks as the job's user that no know
 | Programs that [`programs`](policy-file.md#programs) in the policy doesn't allow | Fail to start with "Operation not permitted" |
 | User namespaces, `io_uring` and rare kinds of sockets | Work, unless the policy [switches them off](policy-file.md#parts-of-the-kernel) |
 
+## Files of the runner
+
+| | |
+| --- | --- |
+| Changing an action that the runner downloaded, one of its programs or its log | Refused with "Operation not permitted", if the policy has `protect-actions` |
+| Adding files beside those of an action | Works |
+| Reading the memory of the runner, or its own credential files | Refused, if the policy has `protect-secrets`. For the credential files, a link, a mount or moving them doesn't help. |
+
 ## Certificates
 
 Programs have to trust the job's certificate to reach hosts under `https`, which by default are `github.com` and `api.github.com`. ci-guard adds it to the system's list and sets `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` and `SSL_CERT_FILE`.

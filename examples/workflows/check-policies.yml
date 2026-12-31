@@ -1,0 +1,29 @@
+# For the repository with the central policies. One invalid file, or two that
+# match the same job, makes the server refuse the whole set.
+name: check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  policies:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: georgejenkins/ci-guard
+          ref: <commit SHA>
+          path: ci-guard
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ci-guard/go.mod
+          cache: false
+      - run: go build -o "$RUNNER_TEMP/ci-guard" ./cmd/ci-guard
+        working-directory: ci-guard
+      - run: '"$RUNNER_TEMP/ci-guard" validate --central policies/*.yml'
+      # It reads all files, and fails if two could match the same job.
+      - name: Show the policy of one job
+        run: |
+          "$RUNNER_TEMP/ci-guard" explain --policies policies \
+            --repository example-org/api --repository-id 456789 \
+            --workflow-ref example-org/api/.github/workflows/build.yml@refs/heads/main

@@ -66,3 +66,8 @@ jobs:
           destination: _site
       - run: go build -o /tmp/ci-guard ./cmd/ci-guard
       - run: node scripts/check-docs.mjs _site /tmp/ci-guard
+      - name: The setup for the policy server
+        working-directory: examples/server
+        run: |
+          docker compose config --quiet
+          docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 caddy validate --config /etc/caddy/Caddyfile

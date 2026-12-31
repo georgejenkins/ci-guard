@@ -41,7 +41,7 @@ Hosts that can be reached
   api.github.com       GET on /repos/example-org/api/*  build.yml, narrowed by .github/ci-policy.yml
 ```
 
-An invalid file fails every job of the repository, so run `validate` on pull requests that change it.
+An invalid file fails every job of the repository, so run `validate` on pull requests that change it, as in [check-ci-policy.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/workflows/check-ci-policy.yml).
 
 ## When a change takes effect
 

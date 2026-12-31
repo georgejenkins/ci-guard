@@ -6,7 +6,7 @@ nav_order: 6
 
 # Use it without a server
 
-In standalone mode, each repository's own policy applies, up to a maximum policy that you choose. There is no event history, no alert for new destinations, and nothing outside the VM notices a job that runs without ci-guard.
+In standalone mode, each repository's own policy applies, up to a maximum policy that you choose. There is no event history, no alert for new destinations or programs, and nothing outside the VM notices a job that runs without ci-guard.
 
 ## Set it up
 
@@ -42,6 +42,8 @@ Each repository puts its rules in `.github/ci-policy.yml` on its default branch,
 permissions:
   contents: read
 ```
+
+Every field works as it does with a server, [lists of programs](../reference/policy-file.md#programs) included. What the maximum policy doesn't allow, no repository can.
 
 A repository without the file gets the [strict default](../reference/policy-file.md#the-strict-default). It stays in monitor mode until the date in `enforce_unlisted_from`.
 

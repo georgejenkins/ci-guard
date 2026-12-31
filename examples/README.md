@@ -1,0 +1,35 @@
+# Examples
+
+Complete files to copy. `example-org`, `example.com` and the numbers stand for your own. The [documentation](https://georgejenkins.github.io/ci-guard/examples/) explains each feature with a short example and shows what comes of it.
+
+| File | Shows |
+| --- | --- |
+| **Workflows** | |
+| [workflows/monitor.yml](workflows/monitor.yml) | Monitoring a job, without a policy |
+| [workflows/enforce.yml](workflows/enforce.yml) | A job that gets a policy, keeps its report and fails if there was an alert |
+| [workflows/image.yml](workflows/image.yml) | Building an image and pushing it |
+| [workflows/integration.yml](workflows/integration.yml) | A service container and Docker Compose |
+| [workflows/check-policies.yml](workflows/check-policies.yml) | Checking the central policies in their own repository |
+| [workflows/check-ci-policy.yml](workflows/check-ci-policy.yml) | Checking a repository's own policy in a pull request |
+| **Central policies** | |
+| [central/build.yml](central/build.yml) | Allowed hosts, and requests by method and path |
+| [central/pull-request.yml](central/pull-request.yml) | Less for pull requests |
+| [central/release.yml](central/release.yml) | Tags, a reusable workflow, and stopping a job on an alert |
+| [central/deploy.yml](central/deploy.yml) | A list of programs, and parts of the kernel switched off |
+| [central/image.yml](central/image.yml) | Hosts for image builds, and `RUN` steps that reach decrypted hosts |
+| [central/integration.yml](central/integration.yml) | Containers, and alerts about changed source files |
+| [central/settings.yml](central/settings.yml) | A blocklist for every job, and the strict default |
+| **Other policies** | |
+| [local/ci-policy.yml](local/ci-policy.yml) | A repository that limits itself further |
+| [standalone/maximum-policy.yml](standalone/maximum-policy.yml) | The most that a repository can allow itself without a server |
+| **Policy server** | |
+| [server/compose.yml](server/compose.yml), [server/Caddyfile](server/Caddyfile) | The server behind a proxy that adds HTTPS |
+| [server/export.sh](server/export.sh) | Sending events to a SIEM |
+
+`ci-guard validate` checks the policies:
+
+```console
+$ ci-guard validate --central central/*.yml
+$ ci-guard validate local/ci-policy.yml
+$ ci-guard validate --maximum standalone/maximum-policy.yml
+```

@@ -49,7 +49,7 @@ policies/settings.yml: valid settings
 ```
 
 {: .warning }
-> If one file is invalid, or one job could match two files, the server refuses the whole set and keeps the last good one. Run `validate` in that repository's own CI. The server also checks for overlaps and writes the reason to its log.
+> If one file is invalid, or one job could match two files, the server refuses the whole set and keeps the last good one. Run `validate` in that repository's own CI, as in [check-policies.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/workflows/check-policies.yml). The server also checks for overlaps and writes the reason to its log.
 
 ## 3. Run the server
 
@@ -77,7 +77,7 @@ $ curl https://ci-guard.example.com/healthz
 ok
 ```
 
-[Policy server](../reference/server.md) lists all options.
+[compose.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/server/compose.yml) does all this with Docker Compose, and has a proxy that gets a certificate by itself. [Policy server](../reference/server.md) lists all options.
 
 ## 4. Connect the action
 

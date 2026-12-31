@@ -22,7 +22,7 @@ nav_order: 1
 2. The agent downloads Tetragon v1.8.0, checks its SHA-256 and starts it.
 3. The agent gets the policy: from the policy server with the job's identity token, or in standalone mode from GitHub.
 4. It starts the gateway with that policy.
-5. In enforce mode, it removes root access from the job, puts a filter in front of Docker, and checks that no known way to become root is left. BuildKit starts with the first image build, in its own network that leads only to the gateway.
+5. In enforce mode, it removes root access from the job, puts a filter in front of Docker, and checks that no known way to become root is left. It gives Tetragon the policy's rules for programs, files and the kernel. The kernel then refuses what they rule out before it happens, so nothing has to react in time. BuildKit starts with the first image build, in its own network that leads only to the gateway.
 6. While the job runs, every 10 seconds the agent makes sure that events still arrive, that the gateway answers, and that the firewall refuses what it should. It reports this to the policy server and sends it what is new.
 7. At the end, the action reads the agent's report and writes the summary. In enforce mode, a failure of ci-guard fails the job.
 

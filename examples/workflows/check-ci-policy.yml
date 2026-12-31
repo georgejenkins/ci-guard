@@ -1,0 +1,24 @@
+# For a repository with its own .github/ci-policy.yml. An invalid file fails
+# every job, so find mistakes before the pull request is merged.
+name: check
+on:
+  pull_request:
+    paths: [.github/ci-policy.yml]
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: georgejenkins/ci-guard
+          ref: <commit SHA>
+          path: ci-guard
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ci-guard/go.mod
+          cache: false
+      - run: go run ./cmd/ci-guard validate ../.github/ci-policy.yml
+        working-directory: ci-guard

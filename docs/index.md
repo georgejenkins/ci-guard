@@ -14,8 +14,10 @@ ci-guard shows what each step of a GitHub Actions job connects to and does. In e
 
 | | Monitor mode | Enforce mode |
 | --- | --- | --- |
-| Connections, DNS lookups and risky actions | Listed for each step in the job summary | The same |
+| Connections, DNS lookups, programs and risky actions | Listed for each step in the job summary | The same |
 | Hosts that the policy doesn't list | Listed | Blocked |
+| Reading the runner's secrets, changing downloaded actions, programs that hide | An alert | Blocked, with an alert |
+| Programs and parts of the kernel that the policy rules out | An alert | Blocked, with an alert |
 | `sudo` | Unchanged | Doesn't work, unless the platform team allows it |
 | Docker | Unchanged | Filtered: image builds work, and containers only if the policy allows them |
 | ci-guard itself fails | The job gets a warning | The job fails, and its network closes |
@@ -30,9 +32,11 @@ ci-guard shows what each step of a GitHub Actions job connects to and does. In e
 
 Only the policy server keeps a history of events, raises alerts when a workflow goes somewhere new or starts a new program, and notices jobs that run without ci-guard.
 
+[Examples](examples/index.md) shows each of these with a policy, a step, and what comes of it.
+
 ## Find what you need
 
-- **You write workflows:** [monitor a job](get-started.md), [get a workflow ready for enforce mode](guides/enforce.md), or look up [an error message](troubleshooting.md).
+- **You write workflows:** [monitor a job](get-started.md), [get a workflow ready for enforce mode](guides/enforce.md), copy [an example](examples/index.md), or look up [an error message](troubleshooting.md).
 - **You run CI for others:** [set up the policy server](guides/policy-server.md), then read the [policy file reference](reference/policy-file.md).
 - **You review security:** start with [what it protects against, and what it doesn't](concepts/security-model.md) and [what happens when a part fails](concepts/failures.md).
 

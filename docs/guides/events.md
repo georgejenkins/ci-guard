@@ -24,6 +24,7 @@ Send that log to your log system, and make a rule for this message. These alerts
 | `tampering`, `agent-silent`, `monitoring-stopped` | Something may have stopped ci-guard. |
 | `never-checked-in` | A job runs without ci-guard. |
 | `ebpf-load`, `kernel-module-load` | A step put code into the kernel. |
+| `root-gained` | A step became root in a job whose policy doesn't allow `sudo`. |
 
 [Alerts](../reference/alerts.md) explains all of them.
 
@@ -46,6 +47,8 @@ $ docker exec ci-guard /ci-guard events --data /data --since 168h \
 ## Export to a SIEM
 
 Run `events` on a schedule, with `--since` a little longer than the interval, and send the lines on. An entry can appear again when its count went up. It then has the same `id`, so use `check_run_id`, `run_attempt` and `id` together as the key, and keep the latest one.
+
+[export.sh](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/server/export.sh) does this for a SIEM that takes JSON lines.
 
 Or let the SIEM read the files in `/data/events`. There is one file for each job.
 
@@ -70,4 +73,4 @@ In enforce mode, `kill_on` ends a job when an alert is raised:
 kill_on: [runner-memory-access]
 ```
 
-ci-guard then closes the network, ends every process that the job started, and fails the job. The alert comes first, so the program may finish what it was doing. A repository's own policy can add alerts, but not remove any.
+ci-guard then closes the network, ends every process that the job started, and fails the job. What isn't blocked has already begun when the alert is raised, so the program may finish it. A repository's own policy can add alerts, but not remove any.

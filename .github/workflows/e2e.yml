@@ -576,6 +576,62 @@ jobs:
         if: always()
         run: journalctl --no-pager -o cat -u ci-guard-agent | grep -v '^level=info' | tail -60
 
+  # The documentation shows what comes of these steps.
+  examples:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Start the policy server
+        env:
+          REPOSITORY_ID: ${{ github.repository_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          mkdir "$RUNNER_TEMP/policies"
+          envsubst < e2e/examples/policy.yml > "$RUNNER_TEMP/policies/examples.yml"
+          e2e/server.sh policies
+      - name: Set up
+        run: |
+          e2e/start.sh '{"server": "https://localhost:8443"}'
+      - uses: actions/checkout@v4
+        with:
+          path: app
+      - name: Examples
+        run: |
+          echo '//registry.example.com/:_authToken=x' > ~/.npmrc
+          sleep 5 # until the files of the checkout are watched
+          node e2e/examples.mjs run
+      - name: The summary has what the pages show
+        run: |
+          sleep 2
+          curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/summary > "$RUNNER_TEMP/summary.md"
+          node e2e/examples.mjs check
+      # These come from examples/workflows/enforce.yml and docs/examples/alerts.md.
+      - name: The report of one
+        run: |
+          curl -s --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
+          jq -r '.alerts[] | "\(.name): \(.detail // "") by \(.program)"' "$RUNNER_TEMP/report.json" | tee "$RUNNER_TEMP/alerts.txt"
+          grep -x "credential-access: $HOME/.npmrc by /usr/bin/cat" "$RUNNER_TEMP/alerts.txt"
+          if jq -e '.alerts == []' "$RUNNER_TEMP/report.json" > /dev/null; then exit 1; fi
+          jq -e '[.alerts[] | select(.name != "source-changed")] != []' "$RUNNER_TEMP/report.json" > /dev/null
+      - name: Agent log
+        if: always()
+        run: journalctl --no-pager -o cat -u ci-guard-agent | grep -v '^level=info' | tail -60
+
   # An alert that the policy lists under kill_on ends the job.
   kill:
     needs: build

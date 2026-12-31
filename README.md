@@ -38,7 +38,11 @@ https:
     paths: ["/repos/example-org/*"]
 ```
 
-[Policy file](docs/reference/policy-file.md) explains every field, and [examples](examples) has more.
+It can also say which programs steps start, switch off parts of the kernel, limit Docker, and end a job on an alert. [Policy file](docs/reference/policy-file.md) explains every field.
+
+## Examples
+
+[Examples](docs/examples/index.md) shows each feature with a policy, a step, and what the job summary then says. [examples](examples) has complete files to copy: workflows, policies, and a setup for the policy server.
 
 ## Limits
 

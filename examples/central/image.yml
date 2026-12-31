@@ -1,0 +1,20 @@
+# Builds an image from one on Docker Hub, and pushes it to GitHub's registry.
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/image.yml@refs/heads/main
+mode: enforce
+dns:
+  - registry-1.docker.io
+  - auth.docker.io
+  # Docker Hub serves layers from one of these, by where the runner is.
+  - production.cloudfront.docker.com
+  - production.cloudflare.docker.com
+  - docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
+  - ghcr.io
+  - pkg-containers.githubusercontent.com
+tetragon: [proxy-only-egress, protect-secrets, hidden-programs, protect-actions]
+privileges: { sudo: false, docker: build }
+# RUN steps in the Dockerfile can then also reach github.com, which is limited
+# by method and path. The job log shows the addresses that they request.
+build_proxy: true

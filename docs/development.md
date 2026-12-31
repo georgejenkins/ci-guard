@@ -1,6 +1,6 @@
 ---
 title: Development
-nav_order: 7
+nav_order: 8
 ---
 
 # Development
@@ -13,7 +13,7 @@ You need Go 1.27, and Node.js 24 for the action.
 | `cmd/` | The agent, the policy server and the `ci-guard` command |
 | `internal/` | Their packages. `internal/tetragon/policies` has the policies for Tetragon. |
 | `e2e/` | The tests on hosted runners |
-| `examples/` | Policies for each kind of setup |
+| `examples/` | Complete files to copy: workflows, policies, and a setup for the policy server |
 | `docs/` | This site |
 
 ## Test
@@ -49,3 +49,5 @@ The `hooks` job in the `e2e` workflow names a released commit. Change it after e
 ## Change these docs
 
 The pages are Markdown files in `docs/`, and GitHub Pages builds them. CI builds them the same way, checks every link, and validates every policy in them with `ci-guard validate`.
+
+In `docs/examples/`, a step that is followed by a table is a test: the `examples` job in the `e2e` workflow runs the step, and checks that the job summary has the rows of that table. If a step needs something from the policy, add it to `e2e/examples/policy.yml` too.

@@ -28,6 +28,9 @@ for (const [file, { html }] of pages) {
   // Links in code blocks are escaped, so these are all real ones.
   for (const [, link] of html.matchAll(/\s(?:href|src)="([^"]*)"/g)) {
     const to = new URL(link.replaceAll('&amp;', '&'), from)
+    // A link to a file of this repository, such as an example.
+    const [, own] = /^\/georgejenkins\/ci-guard\/(?:blob|tree)\/HEAD\/(.+)$/.exec(to.pathname) ?? []
+    if (own && !existsSync(own)) problems.push(`${file}: the repository has no ${own}`)
     if (to.host !== 'site') continue
     links++
     let target = decodeURIComponent(to.pathname)
@@ -43,7 +46,7 @@ for (const [file, { html }] of pages) {
   }
 }
 
-const fields = ['version', 'match', 'mode', 'dns', 'https', 'tetragon', 'privileges', 'build_proxy', 'kill_on', 'blocklist', 'enforce_unlisted_from']
+const fields = ['version', 'match', 'mode', 'dns', 'https', 'tetragon', 'programs', 'tls_visibility', 'privileges', 'build_proxy', 'kill_on', 'blocklist', 'enforce_unlisted_from']
 const temp = mkdtempSync(path.join(tmpdir(), 'docs-'))
 const validate = (kind, file) => spawnSync(guard, ['validate', ...kind, file], { encoding: 'utf8' })
 let policies = 0

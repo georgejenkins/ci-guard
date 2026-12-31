@@ -46,6 +46,7 @@ It has a table for each kind of finding:
 
 - **Alerts** are risky actions, such as reading the memory of the GitHub runner, which holds the job's secrets.
 - **Connections by step** says which program connected where, and which names it had looked up.
+- **Programs by step** lists every program that ran, so a tool that a dependency downloaded stands out.
 - **Names looked up without a connection** are worth a look, because a lookup can carry data by itself.
 
 [The job summary](reference/job-summary.md) explains every part, and what it can't show.
@@ -54,3 +55,4 @@ It has a table for each kind of finding:
 
 - To block what isn't allowed, make [your own copy of the action](guides/your-copy.md) and connect it to a [policy server](guides/policy-server.md), or use it in [standalone mode](guides/standalone.md).
 - To learn what an alert means, see [Alerts](reference/alerts.md).
+- To see what ci-guard can block, look at the [examples](examples/index.md).

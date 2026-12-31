@@ -28,7 +28,7 @@ search:
 aux_links:
   Source on GitHub: https://github.com/georgejenkins/ci-guard
 nav_external_links:
-  - title: Example policies
+  - title: Example files
     url: https://github.com/georgejenkins/ci-guard/tree/HEAD/examples
 callouts:
   note: { title: Note, color: blue }

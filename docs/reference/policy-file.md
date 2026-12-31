@@ -115,8 +115,9 @@ privileges: { user_namespaces: false }
 - A script needs both itself and its interpreter in the list, unless a step hands it to the interpreter, as in `bash script.sh`.
 - The runner's own programs, which include the Node.js that runs actions, and ci-guard can always run.
 - Programs in containers and in image builds aren't covered.
+- This and the [settings for the kernel](#parts-of-the-kernel) need a release of ci-guard after `v0.1.0`. The policy server refuses older ones for such a policy.
 
-`ci-guard suggest --programs` writes a list [from earlier runs](../guides/enforce.md#limit-the-programs-too).
+`ci-guard suggest --programs` writes a list [from earlier runs](../guides/enforce.md#limit-the-programs-too). [The examples](../examples/programs.md) show lists, and what happens to a program that isn't in one.
 
 What a list can't do:
 

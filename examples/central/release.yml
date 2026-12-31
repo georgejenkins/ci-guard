@@ -1,0 +1,21 @@
+# Releases run from tags, and the job is in a reusable workflow that the
+# platform team owns. A repository can't get this policy with a workflow of its
+# own.
+version: 1
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/release.yml@refs/tags/v*
+  job_workflow_ref: example-org/workflows/.github/workflows/publish.yml@refs/heads/main
+  event_name: [push]
+mode: enforce
+https:
+  # Anyone can publish to this registry, so a step could hide secrets in a package
+  # of its own. This job only publishes what an earlier job has built, and needs
+  # no other packages.
+  - host: registry.npmjs.org
+    methods: [GET, HEAD, PUT]
+    paths: ["/@example-org/*"]
+tetragon: [proxy-only-egress, protect-secrets, hidden-programs, protect-actions, source-integrity]
+privileges: { sudo: false, docker: none, user_namespaces: false }
+# A release has valuable secrets, so end the job as soon as one of these is seen.
+kill_on: [runner-memory-access, tampering, root-gained, action-changed, source-changed]

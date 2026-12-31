@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 const centralExample = `version: 1
@@ -218,4 +220,35 @@ func FuzzParse(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Each job has to start with ci-guard, except where the command is all it needs.
+func TestExampleWorkflows(t *testing.T) {
+	files, err := filepath.Glob("../../examples/workflows/*.yml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no workflows (%v)", err)
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var workflow struct {
+			Permissions map[string]string
+			Jobs        map[string]struct{ Steps []struct{ Uses string } }
+		}
+		if err := yaml.Unmarshal(data, &workflow); err != nil || len(workflow.Jobs) == 0 {
+			t.Errorf("%s: %v", f, err)
+		}
+		for name, job := range workflow.Jobs {
+			first := job.Steps[0].Uses
+			own := strings.HasPrefix(first, "example-org/ci-guard@")
+			if !own && !strings.HasPrefix(first, "georgejenkins/ci-guard@") && !strings.HasPrefix(filepath.Base(f), "check-") {
+				t.Errorf("%s: the job %s starts with %q", f, name, first)
+			}
+			if own && workflow.Permissions["id-token"] != "write" {
+				t.Errorf("%s: the job %s can't identify itself", f, name)
+			}
+		}
+	}
 }

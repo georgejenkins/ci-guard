@@ -1,0 +1,32 @@
+# A job that gets its policy from the policy server. The policy decides whether
+# anything is blocked. ../central/build.yml is one for this workflow.
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+  id-token: write # the server needs to know which job this is
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      # Your own copy of the action, which has the server's address.
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@v4
+      - run: npm ci
+      - run: npm test
+
+      # Optional: keep the report, and fail if there was any alert.
+      - name: Check the report
+        if: always()
+        run: |
+          curl -s --unix-socket /run/ci-guard/agent.sock http://agent/report > report.json
+          jq -r '.alerts[] | "\(.name): \(.detail // "") by \(.program)"' report.json
+          jq -e '.alerts == []' report.json > /dev/null
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-guard-report
+          path: report.json
