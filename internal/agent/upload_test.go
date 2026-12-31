@@ -203,6 +203,33 @@ func TestLargeUpload(t *testing.T) {
 	}
 }
 
+func TestMoment(t *testing.T) {
+	m := &moment{at: 100, there: map[int]bool{1: true}}
+	for _, c := range []struct {
+		pid   int
+		start uint64
+		want  bool
+	}{{1, 99, true}, {2, 99, true}, {1, 100, true}, {2, 100, false}, {2, 101, false}} {
+		if got := m.before(c.pid, process{start: c.start}); got != c.want {
+			t.Errorf("process %d from %d: got %v", c.pid, c.start, got)
+		}
+	}
+	// The same clock as that of a process.
+	c := exec.Command("sleep", "10")
+	before, err := uptime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { c.Process.Kill(); c.Wait() }()
+	after, _ := uptime()
+	if p, ok := readProcess(c.Process.Pid); !ok || p.start < before || p.start > after {
+		t.Errorf("started at %d, not between %d and %d", p.start, before, after)
+	}
+}
+
 func TestStopJob(t *testing.T) {
 	if os.Getuid() != 0 {
 		t.Skip("needs root, to start processes as another user")

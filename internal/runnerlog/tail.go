@@ -12,6 +12,9 @@ import (
 const (
 	pollInterval = 100 * time.Millisecond
 	maxLine      = 64 << 10
+
+	// Delay is how long it can take until a line of the runner is known.
+	Delay = 2 * pollInterval
 )
 
 // Tail reads a growing log file into l until ctx ends, then reads what is left.

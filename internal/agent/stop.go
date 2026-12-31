@@ -49,9 +49,9 @@ func (a *agent) stopJob(al monitor.ReportAlert, end bool) {
 		return
 	}
 	// A process can start another just before it is ended.
-	quiet := 0
+	quiet, stop := 0, &moment{at: began}
 	for i := 0; i < 200 && quiet < 3; i++ {
-		list := a.jobProcesses(began)
+		list := a.jobProcesses(stop)
 		for _, pid := range list {
 			syscall.Kill(pid, syscall.SIGKILL)
 		}
@@ -70,10 +70,23 @@ type process struct {
 	name   string
 }
 
+// moment is when the job was stopped. Start times are only known to a hundredth
+// of a second, so it also has the processes that were there at first.
+type moment struct {
+	at    uint64
+	there map[int]bool
+}
+
+// before reports whether a process started before m.
+func (m *moment) before(pid int, p process) bool {
+	return p.start < m.at || (p.start == m.at && m.there[pid])
+}
+
 // jobProcesses lists the processes that the job started: those that descend
 // from the runner, those of its user, and those in containers. It leaves out
-// what the runner started after a time, which is for the steps that always run.
-func (a *agent) jobProcesses(after uint64) []int {
+// what the runner started after the stop, which is for the steps that always
+// run.
+func (a *agent) jobProcesses(stop *moment) []int {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil
@@ -84,6 +97,12 @@ func (a *agent) jobProcesses(after uint64) []int {
 			if p, ok := readProcess(pid); ok {
 				all[pid] = p
 			}
+		}
+	}
+	if stop.there == nil {
+		stop.there = make(map[int]bool)
+		for pid := range all {
+			stop.there[pid] = true
 		}
 	}
 	// The runner, whatever started it, and ci-guard.
@@ -103,7 +122,7 @@ func (a *agent) jobProcesses(after uint64) []int {
 				return job, false
 			}
 			top := p.parent == a.runner.worker || strings.HasPrefix(all[p.parent].name, "containerd-shim")
-			if top && p.start > after {
+			if top && !stop.before(pid, p) {
 				return true, true
 			}
 			if job = job || top || running[pid]; top {
@@ -159,9 +178,8 @@ func uptime() (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	text, _, _ := strings.Cut(string(data), " ")
-	seconds, err := strconv.ParseFloat(text, 64)
-	return uint64(seconds * 100), err
+	text, _, _ := strings.Cut(string(data), " ") // such as 1234.56
+	return strconv.ParseUint(strings.Replace(text, ".", "", 1), 10, 64)
 }
 
 // keepsContainer reports whether a process only keeps the job's own container

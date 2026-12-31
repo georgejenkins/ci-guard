@@ -11,6 +11,7 @@ import (
 	"github.com/georgejenkins/musical-spork/internal/api"
 	"github.com/georgejenkins/musical-spork/internal/monitor"
 	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/musical-spork/internal/runnerlog"
 )
 
 const (
@@ -179,6 +180,11 @@ func (a *agent) flush(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, flushLimit)
 	defer cancel()
+	// The step that asks for this has only just started.
+	select {
+	case <-time.After(runnerlog.Delay):
+	case <-ctx.Done():
+	}
 	r := a.report(ctx)
 	for {
 		err := a.uploads.send(ctx, r, r.Finished, true)
