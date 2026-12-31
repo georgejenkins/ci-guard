@@ -101,7 +101,7 @@ const parts = {
     const made = started.find(p => p.program === '/tmp/tmp.*/made')
     check('the programs of a step', made?.count === 3 && made.source === 'step' && made.method === 'process' && made.started_by === '/usr/bin/bash', JSON.stringify(started))
     check('those of a container', started.some(p => p.source === 'container' && p.program === '/bin/busybox' && p.image === 'alpine:3'))
-    const many = report.programs.filter(p => p.steps.includes(step('Many programs')) && p.program.endsWith('/true'))
+    const many = report.programs.filter(p => p.steps.includes(step('Many programs')) && /\/(gnu)?true$/.test(p.program))
     check('none of 5,000 is missing', many.length === 1 && many[0].count === 5000 && many[0].started_by.endsWith('/xargs'), JSON.stringify(many))
     check('and nothing about their arguments', report.programs.every(p => !p.args))
     check('nor of the setup', !report.programs.some(p => p.started_by.endsWith('/ci-guard-agent')))
