@@ -117,7 +117,7 @@ privileges: { user_namespaces: false }
 - A script needs both itself and its interpreter in the list, unless a step hands it to the interpreter, as in `bash script.sh`.
 - The runner's own programs, which include the Node.js that runs actions, and ci-guard can always run.
 - Programs in containers and in image builds aren't covered.
-- This and the [settings for the kernel](#parts-of-the-kernel) need a release of ci-guard after `v0.1.0`. The policy server refuses older ones for such a policy.
+- This and the [settings for the kernel](#parts-of-the-kernel) need ci-guard `v0.2.0` or later. The policy server refuses older ones for such a policy.
 
 `ci-guard suggest --programs` writes a list [from earlier runs](../guides/enforce.md#limit-the-programs-too). [The examples](../examples/programs.md) show lists, and what happens to a program that isn't in one.
 
@@ -199,7 +199,7 @@ These are for `credentials` and `expected_alerts`. [`programs`](#programs) has i
 A program can have any name, and a step can put one at most paths. So these lists are good against mistakes and careless thieves, not careful ones.
 
 {: .note }
-> `credentials` and `expected_alerts` need a release of ci-guard after `v0.1.0`. The action of an older one ignores them, and its policy server refuses the file.
+> `credentials` and `expected_alerts` need ci-guard `v0.2.0` or later. The action of an older one ignores them, and its policy server refuses the file.
 
 ## Hostnames
 

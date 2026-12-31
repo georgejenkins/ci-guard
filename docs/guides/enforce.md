@@ -86,7 +86,7 @@ Put it in the policy while it is still in monitor mode. Each program that is mis
 
 [Enforce mode](../reference/enforce-mode.md) has the full list.
 
-If the policy limits [programs or parts of the kernel](../reference/policy-file.md#programs), use a release of ci-guard after `v0.1.0`. The policy server refuses older ones, because they would ignore these limits.
+If the policy limits [programs or parts of the kernel](../reference/policy-file.md#programs), use ci-guard `v0.2.0` or later. The policy server refuses older ones, because they would ignore these limits.
 
 ## 5. Switch
 
