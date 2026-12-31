@@ -90,5 +90,5 @@ jobs:
           curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
           node "$RUNNER_TEMP/test/e2e/recipes.mjs" check "$ID"
       - name: Agent log
-        if: failure()
-        run: journalctl --no-pager -o cat -u ci-guard-agent | grep -v '^level=info' | tail -40
+        if: always()
+        run: journalctl --no-pager -o cat -u ci-guard-agent | grep TRIAL | tail -60

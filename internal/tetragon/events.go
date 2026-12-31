@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"net/netip"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -71,6 +72,9 @@ func (h *Handler) Handle(res *tetragon.GetEventsResponse) {
 		h.Monitor.Exit(t, int(p.GetPid().GetValue()), p.GetExecId())
 	case *tetragon.GetEventsResponse_ProcessExec:
 		p := ev.ProcessExec.GetProcess()
+		if strings.Contains(p.GetBinary(), "/ld-") || strings.HasSuffix(p.GetBinary(), "/uv") {
+			fmt.Fprintf(os.Stderr, "TRIAL exec at=%s pid=%d binary=%s version=%v flags=%s\n", t.Format("05.000000"), p.GetPid().GetValue(), p.GetBinary(), p.GetArguments() == "--version", p.GetFlags())
+		}
 		h.Monitor.Enter(t, int(p.GetPid().GetValue()), p.GetDocker())
 		h.Monitor.Started(int(p.GetPid().GetValue()), p.GetArguments())
 	case *tetragon.GetEventsResponse_ProcessKprobe:

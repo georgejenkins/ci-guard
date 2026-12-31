@@ -1,6 +1,8 @@
 package monitor
 
 import (
+	"fmt"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -87,6 +89,11 @@ func (m *Monitor) Exec(t time.Time, chain Chain, s Start) {
 		}
 		m.mu.Lock()
 		m.loaders[chain[0].PID] = loading{t, chain}
+		var pids []int
+		for _, p := range chain {
+			pids = append(pids, p.PID)
+		}
+		fmt.Fprintf(os.Stderr, "TRIAL loader at=%s pids=%v file=%s by=%s\n", t.Format("05.000000"), pids, s.File, chain[0].Binary)
 		m.mu.Unlock()
 	}
 }
@@ -104,6 +111,9 @@ type loading struct {
 func (m *Monitor) Started(pid int, args string) {
 	m.mu.Lock()
 	l, ok := m.loaders[pid]
+	if ok || strings.TrimSpace(args) == "--version" {
+		fmt.Fprintf(os.Stderr, "TRIAL started pid=%d waiting=%v version=%v empty=%v words=%d\n", pid, ok, strings.TrimSpace(args) == "--version", args == "", len(strings.Fields(args)))
+	}
 	delete(m.loaders, pid)
 	m.mu.Unlock()
 	if args = strings.TrimSpace(args); ok && args != "" && args != "--version" && args != "--help" {

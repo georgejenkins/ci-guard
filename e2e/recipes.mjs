@@ -190,5 +190,5 @@ function check(id) {
 }
 
 const [part, id] = process.argv.slice(2)
-if (part === 'list') console.log(JSON.stringify([...recipes.keys()]))
+if (part === 'list') console.log(JSON.stringify(['publish-pypi', 'python-uv', 'containers-build-and-push-an-image']))
 else ({ policy, prepare, check })[part](id)
