@@ -6,7 +6,7 @@ nav_order: 12
 
 # Publish packages
 
-Both recipes use trusted publishing: the registry accepts the job's identity, so there is no token to steal. ci-guard keeps the job from sending anything elsewhere.
+Both recipes use trusted publishing: the registry accepts the job's identity, so there is no token to steal.
 
 ## npm
 
@@ -98,7 +98,7 @@ On npmjs.com, name `release.yml` as the trusted publisher, because npm looks at 
 
 ## PyPI
 
-Uploads go to a host of their own, so one job can build and publish.
+Tools that build a package run in a job that can't publish. On pypi.org, name `release.yml` as the trusted publisher with the environment `pypi`. Then PyPI refuses the identity of the `build` job, because only `publish` has that environment.
 
 `.github/workflows/release.yml`:
 
@@ -111,13 +111,28 @@ permissions:
   contents: read
   id-token: write
 jobs:
-  release:
+  build:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: dist
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: pypi
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: dist
       - run: uv publish --trusted-publishing always
 ```
 
@@ -137,3 +152,5 @@ https:
 privileges: { sudo: false, docker: none }
 kill_on: [runner-memory-access, action-changed]
 ```
+
+The policy covers both jobs, and PyPI has one address for the uploads of all projects. A malicious step could bring a token of its own and upload what it found to its own project. GitHub's settings for the environment can require an approval before `publish` runs.

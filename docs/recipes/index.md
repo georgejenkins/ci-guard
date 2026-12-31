@@ -49,4 +49,4 @@ In [standalone mode](../guides/standalone.md), save the policy as `.github/ci-po
 
 ## How they are tested
 
-Every change to a recipe runs on GitHub's `ubuntu-24.04` runners, in monitor mode and in enforce mode, with a small project for each. The test fails if a step fails, or if anything is blocked or raises an alert. Steps that publish or deploy are replaced by requests that the service refuses, so the hosts are tested but not the result.
+Every change to a recipe runs on GitHub's `ubuntu-24.04` runners, in monitor mode and in enforce mode, with a small project for each. The test fails if a step fails, if there is an alert, or if anything is blocked that the page doesn't mention. Steps that publish or deploy are replaced by requests that the service refuses, so the hosts are tested but not the result.

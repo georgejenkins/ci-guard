@@ -30,8 +30,8 @@ const instead = {
     ['gh release create "$GITHUB_REF_NAME" dist/* --generate-notes', refused('gh release create "$GITHUB_REF_NAME" dist/* --generate-notes')],
     ['- run: npm run build', `- run: npm run build\n- run: ${none} -X POST "https://uploads.github.com/repos/example-org/api/releases/1/assets?name=x"`],
   ],
-  'github-deploy-to-pages': [['- uses: actions/configure-pages@v5\n', ''], ['- uses: actions/deploy-pages@v4\n  id: deploy\n', '']],
-  'github-scan-with-codeql': [['/analyze@v3', '/analyze@v3\n  with:\n    upload: never']],
+  'github-deploy-to-pages': [[/- uses: actions\/configure-pages@.*\n/, ''], [/- uses: actions\/deploy-pages@.*\n  id: deploy\n/, '']],
+  'github-scan-with-codeql': [[/\/analyze@.*/, '$&\n  with:\n    upload: never']],
   'publish-npm': [
     [/- uses: actions\/download-artifact.*?name: package\n/s, '- run: npm pack\n'],
     ['npm publish *.tgz --access public', `env -u ACTIONS_ID_TOKEN_REQUEST_URL npm publish *.tgz --access public --dry-run
@@ -39,7 +39,10 @@ const instead = {
 - run: ${none} -X POST https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@example-org%2fsample
 - run: ${none} https://fulcio.sigstore.dev/ https://rekor.sigstore.dev/ https://tuf-repo-cdn.sigstore.dev/`],
   ],
-  'publish-pypi': [['uv publish --trusted-publishing always', `${none} -X POST https://upload.pypi.org/legacy/`]],
+  'publish-pypi': [
+    [/- uses: actions\/download-artifact.*?path: dist\n/s, '- run: uv build\n'],
+    ['uv publish --trusted-publishing always', `${none} -X POST https://upload.pypi.org/legacy/`],
+  ],
   aws: [
     [/- uses: aws-actions.*?aws-region: \S+\n/s, `- run: |
     echo AWS_ACCESS_KEY_ID=invalid >> "$GITHUB_ENV"
