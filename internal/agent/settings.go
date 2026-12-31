@@ -192,7 +192,9 @@ func (s *settings) run(ctx context.Context) {
 
 // handle reads the files that events name. s.mu must be held.
 func (s *settings) handle(events []byte) {
-	names := make(map[string]bool)
+	// They stay in order, because the runner's own files come first.
+	var names []string
+	seen := make(map[string]bool)
 	again, begins := false, false
 	for len(events) >= syscall.SizeofInotifyEvent {
 		wd, mask := int(int32(binary.NativeEndian.Uint32(events))), binary.NativeEndian.Uint32(events[4:])
@@ -211,14 +213,17 @@ func (s *settings) handle(events []byte) {
 		case mask&syscall.IN_IGNORED != 0:
 			s.watch = -1
 		default:
-			names[name] = true
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
 			begins = begins || mask&syscall.IN_CREATE != 0
 		}
 	}
 	if again {
 		s.scan()
 	}
-	for name := range names {
+	for _, name := range names {
 		s.look(name)
 	}
 	if begins {
