@@ -208,7 +208,9 @@ func (m *Monitor) reportRefused(r *Report) {
 			continue
 		}
 		o := ReportOrigin{Steps: m.log.At(d.first), Source: SourceStep, Method: MethodTime}
-		if o.Steps == nil {
+		// The VM's clock service opened its socket before Tetragon was there. What
+		// a step sends to this port, Tetragon shows.
+		if o.Steps == nil || (k.protocol == "udp" && k.server.Port() == 123) {
 			o = ReportOrigin{Steps: []int{}, Source: SourceSystem}
 		}
 		rest = append(rest, ReportConnection{

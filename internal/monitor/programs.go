@@ -81,7 +81,49 @@ func (m *Monitor) Exec(t time.Time, chain Chain, s Start) {
 	case s.NotAllowed && byStep:
 		m.alert(t, chain, policy.AlertProgramNotAllowed, name, s.Blocked)
 	case loader.MatchString(s.File) && chain[0].Binary != "/usr/bin/ldd" && chain[0].Binary != "/bin/ldd":
-		m.alert(t, chain, policy.AlertHiddenProgram, "the dynamic loader ran it", s.Blocked)
+		if s.Blocked {
+			m.alert(t, chain, policy.AlertHiddenProgram, loaderRan, true)
+			return
+		}
+		m.mu.Lock()
+		m.loaders[chain[0].PID] = loading{t, chain}
+		m.mu.Unlock()
+	}
+}
+
+const loaderRan = "the dynamic loader ran it"
+
+// loading is a start of the dynamic loader whose arguments aren't known yet.
+type loading struct {
+	at    time.Time
+	chain Chain
+}
+
+// Started says that a process now runs its program, and with which arguments.
+// Exec comes first. uv asks the loader for its version, which runs no program.
+func (m *Monitor) Started(pid int, args string) {
+	m.mu.Lock()
+	l, ok := m.loaders[pid]
+	delete(m.loaders, pid)
+	m.mu.Unlock()
+	if args = strings.TrimSpace(args); ok && args != "" && args != "--version" && args != "--help" {
+		m.alert(l.at, l.chain, policy.AlertHiddenProgram, loaderRan, false)
+	}
+}
+
+// unseen raises the alerts for loaders whose arguments never came.
+func (m *Monitor) unseen(now time.Time) {
+	m.mu.Lock()
+	var late []loading
+	for pid, l := range m.loaders {
+		if now.Sub(l.at) > 5*time.Second {
+			late = append(late, l)
+			delete(m.loaders, pid)
+		}
+	}
+	m.mu.Unlock()
+	for _, l := range late {
+		m.alert(l.at, l.chain, policy.AlertHiddenProgram, loaderRan, false)
 	}
 }
 

@@ -143,6 +143,7 @@ func (m *Monitor) Report(now time.Time) *Report { return m.report(now, true) }
 func (m *Monitor) Partial(now time.Time) *Report { return m.report(now, false) }
 
 func (m *Monitor) report(now time.Time, final bool) *Report {
+	m.unseen(now)
 	steps := m.log.Steps()
 
 	m.mu.Lock()

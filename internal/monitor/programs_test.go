@@ -251,6 +251,10 @@ func TestHiddenPrograms(t *testing.T) {
 	m.Exec(sec(21), python(213), Start{File: "/tmp/miner (deleted)", Hidden: true, Blocked: true})
 	m.Exec(sec(22), Chain{proc(214, "/usr/bin/bash", 22), bash, worker}, Start{File: ld})
 	m.Exec(sec(22), Chain{proc(215, "/usr/bin/ldd", 22), bash, worker}, Start{File: ld})
+	m.Exec(sec(22), Chain{proc(218, "/home/runner/.local/bin/uv", 22), bash, worker}, Start{File: ld})
+	m.Started(218, "--version")
+	m.Exec(sec(22), Chain{proc(219, "/usr/bin/dash", 22), bash, worker}, Start{File: ld})
+	m.Started(219, "--library-path /tmp /tmp/miner --version")
 	m.Exec(sec(22), Chain{proc(216, "/usr/bin/runc", 22), dockerd, systemd}, Start{Hidden: true}) // runc runs a copy of itself
 	m.Exec(sec(22), python(217), Start{File: "/usr/bin/ld"})
 	r := m.Report(sec(30))
@@ -261,6 +265,7 @@ func TestHiddenPrograms(t *testing.T) {
 	slices.Sort(alerts)
 	if want := []string{
 		"hidden-program /usr/bin/bash: the dynamic loader ran it false false 1",
+		"hidden-program /usr/bin/dash: the dynamic loader ran it false false 1",
 		"hidden-program /usr/bin/python3.12: it ran from memory false false 2",
 		"hidden-program /usr/bin/python3.12: it ran from memory true false 1",
 		"hidden-program /usr/bin/python3.12: its file was deleted: /tmp/miner true false 1",
@@ -271,7 +276,7 @@ func TestHiddenPrograms(t *testing.T) {
 		programs = append(programs, fmt.Sprint(p.Program, " ", p.Count))
 	}
 	slices.Sort(programs)
-	if want := []string{"(in memory) 2", "/usr/bin/ld 1", ld + " 1", ld + " 1"}; !slices.Equal(programs, want) {
+	if want := []string{"(in memory) 2", "/usr/bin/ld 1", ld + " 1", ld + " 1", ld + " 1", ld + " 1"}; !slices.Equal(programs, want) {
 		t.Errorf("got %q", programs)
 	}
 	for _, p := range r.StartedPrograms(sec(30)) {

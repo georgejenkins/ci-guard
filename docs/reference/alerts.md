@@ -39,11 +39,13 @@ In a container, what `protect-secrets` and `hidden-programs` cover is reported a
 | File | Programs that raise no alert |
 | --- | --- |
 | The runner's own credentials | None |
-| `~/.ssh/id_rsa`, `id_ecdsa` and `id_ed25519` | None |
-| `~/.aws/credentials`, `~/.kube/config`, the token files of the Azure CLI and of `gcloud` | None |
+| `~/.ssh/id_rsa`, `id_ecdsa` and `id_ed25519` | `ssh`, `scp`, `ssh-add` and others of OpenSSH |
+| `~/.aws/credentials` | The AWS CLI, Terraform |
+| The token files of the Azure CLI and of `gcloud` | The same tool, and Terraform for `gcloud`'s default credentials |
+| `~/.kube/config` | `kubectl`, Helm and other tools for Kubernetes, the CLIs of AWS, Azure and Google Cloud, Terraform |
 | The token that `actions/checkout` keeps in the runner's temporary folder | git and Node.js |
 | `.npmrc` | Node.js and its package managers, git, Docker and other image tools, and `cp`, `rsync`, `tar` and `zip`, because projects have such a file too |
-| `~/.docker/config.json` | Docker and other image tools, Node.js, Java |
+| `~/.docker/config.json` | Docker and other image tools, Node.js, Java, the Azure CLI, `gcloud` |
 | `~/.netrc` | git, curl, wget, Go, Bazel, Python and its package managers |
 | `~/.pypirc` | Python and its package managers |
 | `~/.git-credentials`, `~/.config/gh/hosts.yml` | git, and `gh` |
@@ -58,7 +60,7 @@ Malware often runs from memory, or deletes its own file, so that nobody can look
 - **It ran from memory.** The program never had a file.
 - **Its file was deleted** before it started.
 - **Its path is too long to read**, which takes more than 4,000 characters.
-- **The dynamic loader ran it.** With `ld-linux-x86-64.so.2 PROGRAM`, only the loader shows as the program. Some tools have a good reason for that, so it isn't blocked.
+- **The dynamic loader ran it.** With `ld-linux-x86-64.so.2 PROGRAM`, only the loader shows as the program. Some tools have a good reason for that, so it isn't blocked. Asking the loader only for its version, as `uv` does, raises no alert.
 
 ### Programs outside the policy
 

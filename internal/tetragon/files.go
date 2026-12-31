@@ -34,8 +34,10 @@ const (
 type credential struct {
 	end string // of its path
 	// users are the programs that need it for their usual work, as patterns for
-	// path.Match. Reading it with another one raises an alert. A program can have
-	// any name, so this only finds those that don't pretend.
+	// path.Match. One with a slash is a part of the program's path instead, for
+	// those that run in a Python of their own. Reading the file with another
+	// program raises an alert. A program can have any name, so this only finds
+	// those that don't pretend.
 	users []string
 }
 
@@ -44,27 +46,31 @@ var (
 	git        = []string{"git", "git-*"}
 	python     = []string{"python*", "pip*", "pypy*", "uv", "uvx", "poetry", "twine", "hatch", "flit"}
 	containers = []string{"docker*", "com.docker.cli", "buildctl", "buildx", "podman", "skopeo", "buildah", "crane", "cosign", "oras", "ko", "helm", "kubectl", "trivy", "syft", "grype", "pack", "skaffold"}
+	ssh        = []string{"ssh", "ssh-add", "ssh-agent", "ssh-keygen", "scp", "sftp"}
+	azure      = []string{"/az/bin/"}
+	gcloud     = []string{"/google-cloud-sdk/"}
+	terraform  = []string{"terraform*", "tofu"}
+	kubernetes = []string{"aws", "kustomize", "helmfile", "kubelogin", "argocd", "flux"} // beside those in containers
 )
 
-// credentials are the files that are watched. SSH keys and cloud credentials
-// have no usual users, because a job rarely keeps them in files.
+// credentials are the files that are watched.
 var credentials = []credential{
-	{"/.ssh/id_rsa", nil},
-	{"/.ssh/id_ecdsa", nil},
-	{"/.ssh/id_ed25519", nil},
-	{"/.aws/credentials", nil},
-	{"/.azure/msal_token_cache.json", nil},
-	{"/.azure/service_principal_entries.json", nil},
-	{"/gcloud/credentials.db", nil},
-	{"/gcloud/access_tokens.db", nil},
-	{"/gcloud/application_default_credentials.json", nil},
-	{"/.kube/config", nil},
+	{"/.ssh/id_rsa", ssh},
+	{"/.ssh/id_ecdsa", ssh},
+	{"/.ssh/id_ed25519", ssh},
+	{"/.aws/credentials", slices.Concat(terraform, []string{"aws"})},
+	{"/.azure/msal_token_cache.json", azure},
+	{"/.azure/service_principal_entries.json", azure},
+	{"/gcloud/credentials.db", gcloud},
+	{"/gcloud/access_tokens.db", gcloud},
+	{"/gcloud/application_default_credentials.json", slices.Concat(gcloud, terraform)},
+	{"/.kube/config", slices.Concat(containers, kubernetes, terraform, azure, gcloud)},
 	// Projects have this one too, so whatever copies a project reads it as well.
 	{"/.npmrc", slices.Concat(node, git, containers, []string{"cp", "rsync", "tar", "zip"})},
 	{"/.netrc", slices.Concat(git, python, []string{"curl", "wget", "go", "bazel*"})},
 	{"/.pypirc", python},
 	{"/.git-credentials", git},
-	{"/.docker/config.json", slices.Concat(containers, []string{"node", "java"})},
+	{"/.docker/config.json", slices.Concat(containers, azure, gcloud, []string{"node", "java"})},
 	{"/.m2/settings.xml", []string{"java", "mvn*"}},
 	{"/.cargo/credentials.toml", []string{"cargo*"}},
 	{"/.gem/credentials", []string{"ruby*", "gem*", "bundle*", "rake"}},
@@ -138,7 +144,13 @@ func (h *Handler) opened(t time.Time, chain monitor.Chain, k *tetragon.ProcessKp
 		}
 		return
 	}
-	uses := func(pattern string) bool { ok, _ := path.Match(pattern, program); return ok }
+	uses := func(pattern string) bool {
+		if strings.Contains(pattern, "/") {
+			return strings.Contains(path.Clean(chain[0].Binary), pattern)
+		}
+		ok, _ := path.Match(pattern, program)
+		return ok
+	}
 	if mode&fileRead != 0 && !slices.ContainsFunc(users, uses) {
 		alert(policy.AlertCredentials, redact.Text(file))
 	}

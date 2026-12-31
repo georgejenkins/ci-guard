@@ -72,6 +72,7 @@ func (h *Handler) Handle(res *tetragon.GetEventsResponse) {
 	case *tetragon.GetEventsResponse_ProcessExec:
 		p := ev.ProcessExec.GetProcess()
 		h.Monitor.Enter(t, int(p.GetPid().GetValue()), p.GetDocker())
+		h.Monitor.Started(int(p.GetPid().GetValue()), p.GetArguments())
 	case *tetragon.GetEventsResponse_ProcessKprobe:
 		h.kprobe(t, ev.ProcessKprobe)
 	}

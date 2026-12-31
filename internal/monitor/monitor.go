@@ -118,9 +118,10 @@ type Monitor struct {
 	paths       *nameCache    // by redact.Path
 	unrecorded  int           // programs that didn't fit
 	entered     map[int]entry // by process ID
-	installer   int           // process ID, or 0
-	installed   time.Time     // when that had ended, or zero
-	rootSince   time.Time     // when WatchRoot began, or zero
+	loaders     map[int]loading
+	installer   int       // process ID, or 0
+	installed   time.Time // when that had ended, or zero
+	rootSince   time.Time // when WatchRoot began, or zero
 	flows       flows
 	dns         lookups
 	web         requests
@@ -148,6 +149,7 @@ func New(log *runnerlog.Log, start time.Time, runner []int) *Monitor {
 		tails:       make(map[string]Chain),
 		programs:    make(map[programKey]*Program),
 		entered:     make(map[int]entry),
+		loaders:     make(map[int]loading),
 		names:       newNames(programName),
 		paths:       newNames(redact.Path),
 		flows:       newFlows(),
