@@ -1,0 +1,16 @@
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata: {name: unusual}
+spec:
+  options: [{name: disable-kprobe-multi, value: "1"}]
+  kprobes:
+  - call: security_bprm_creds_for_exec
+    syscall: false
+    args: [{index: 0, type: linux_binprm}, {index: 0, type: uint32, resolve: file.f_inode.i_nlink}]
+    selectors:
+    - matchArgs: [{args: [1], operator: Equal, values: ["0"]}]
+      matchBinaries: [{operator: In, values: ["/opt/r/Runner.Worker"], followChildren: true}]
+      matchActions: [{action: Override, argError: -1}]
+    - matchArgs: [{args: [0], operator: Equal, values: ["/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"]}]
+      matchBinaries: [{operator: In, values: ["/opt/r/Runner.Worker"], followChildren: true}]
+      matchActions: [{action: Override, argError: -1}]

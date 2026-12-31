@@ -1,0 +1,14 @@
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata: {name: environ}
+spec:
+  options: [{name: disable-kprobe-multi, value: "1"}]
+  kprobes:
+  - call: security_ptrace_access_check
+    syscall: false
+    args:
+    - {index: 0, type: int, resolve: tgid}
+    - {index: 1, type: uint32}
+    selectors:
+    - matchArgs: [{args: [1], operator: Mask, values: ["1"]}]
+      matchBinaries: [{operator: In, values: ["/opt/r/Runner.Worker"], followChildren: true}]

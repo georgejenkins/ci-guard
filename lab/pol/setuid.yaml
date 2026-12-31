@@ -1,0 +1,15 @@
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata: {name: setuid}
+spec:
+  options: [{name: disable-kprobe-multi, value: "1"}]
+  kprobes:
+  - call: security_bprm_creds_from_file
+    syscall: false
+    args:
+    - {index: 1, type: file}
+    - {index: 1, type: uint16, resolve: f_inode.i_mode}
+    selectors:
+    - matchArgs: [{args: [1], operator: Mask, values: ["2048"]}]
+      matchBinaries: [{operator: In, values: ["/opt/r/Runner.Worker"], followChildren: true}]
+      matchActions: [{action: Override, argError: -1}]
