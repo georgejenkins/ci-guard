@@ -408,7 +408,10 @@ func (f *fixture) open(t *testing.T) {
 	if f.server.Policies, err = OpenPolicies(t.Context(), repo, filepath.Join(f.data, "policies.json"), f.server.Log); err != nil {
 		t.Fatal(err)
 	}
-	f.server.Watch = &Watch{Policies: f.server.Policies, Store: f.server.Store, GitHub: f.server.GitHub, Log: f.server.Log}
+	if f.server.History, err = OpenHistory(f.data); err != nil {
+		t.Fatal(err)
+	}
+	f.server.Watch = &Watch{Policies: f.server.Policies, Store: f.server.Store, History: f.server.History, GitHub: f.server.GitHub, Log: f.server.Log}
 	if err := f.server.Watch.Load(time.Now()); err != nil {
 		t.Fatal(err)
 	}

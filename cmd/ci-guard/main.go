@@ -17,6 +17,11 @@ const usage = `Usage: ci-guard validate [--central | --maximum] [file ...]
                         --workflow-ref REF [--event NAME] [--local FILE]
        ci-guard explain --maximum FILE --repository OWNER/REPO [--local FILE]
        ci-guard firewall OPTIONS [--server URL]
+       ci-guard suggest --data DIR --repository-id ID --workflow-ref REF
+                        [--event LIST] [--since TIME]
+       ci-guard suggest REPORT ...
+       ci-guard events --data DIR [--repository OWNER/REPO] [--workflow-ref REF]
+                       [--run ID] [--since TIME] [--alerts]
 
 validate checks policy files. Without a file it checks .github/ci-policy.yml.
 
@@ -39,6 +44,20 @@ firewall prints the rules for GitHub's own firewall, for
 ` + policy.FirewallFile + `. Its options are those of explain and:
 
   --server URL       the policy server, which jobs must be able to reach
+
+suggest prints a policy that allows what earlier jobs did. It reads what the
+policy server kept, or reports that jobs wrote.
+
+  --data DIR         the policy server's data folder
+  --repository-id    whose jobs to use
+  --workflow-ref     which workflow, as in a policy; the end can be a wildcard
+  --event LIST       only jobs that these events started, such as push,schedule
+  --since TIME       only what the server got since then: a duration such as 72h,
+                     or a date such as 2026-12-31
+
+events prints what the policy server kept, as one JSON object per line.
+
+  --alerts           only alerts
 `
 
 func main() {
@@ -59,6 +78,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return explain(args[1:], stdout, stderr)
 	case "firewall":
 		return firewall(args[1:], stdout, stderr)
+	case "suggest":
+		return suggestPolicy(args[1:], stdout, stderr)
+	case "events":
+		return events(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

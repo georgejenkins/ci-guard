@@ -24,6 +24,9 @@ var alertText = map[string]string{
 	policy.AlertCredentials:   "Opened a credential file",
 	policy.AlertRawSocket:     "Opened a raw network socket",
 	policy.AlertTampering:     "Interfered with ci-guard",
+
+	policy.AlertSourceChanged:  "Changed a source file after it was checked out",
+	policy.AlertNewDestination: "Used a destination that earlier runs didn't",
 }
 
 // Markdown writes the job summary. Everything that comes from the job is
@@ -33,7 +36,7 @@ func (r *Report) Markdown() string {
 	b.WriteString("## ci-guard: network activity\n\n")
 	external := 0
 	for _, c := range r.Connections {
-		if !c.Internal && !c.Blocked && c.fromJob() {
+		if !c.Internal && !c.Blocked && c.FromJob() {
 			external++
 		}
 	}
@@ -59,9 +62,10 @@ func (r *Report) Markdown() string {
 
 	if len(r.Alerts) > 0 {
 		b.WriteString("### Alerts\n\n| Alert | Step | Program | Detail |\n| --- | --- | --- | --- |\n")
-		for i, a := range r.Alerts {
+		alerts := grouped(r.Alerts)
+		for i, a := range alerts {
 			if i == maxRows {
-				fmt.Fprintf(&b, "\n%s not shown.\n", count(len(r.Alerts)-maxRows, "more alert"))
+				fmt.Fprintf(&b, "\n%s not shown.\n", count(len(alerts)-maxRows, "more alert"))
 				break
 			}
 			what := alertText[a.Name]
@@ -71,7 +75,7 @@ func (r *Report) Markdown() string {
 			if a.Blocked {
 				what += " (blocked)"
 			}
-			fmt.Fprintf(&b, "| %s%s | %s | %s | %s |\n", what, times(a.Count), r.stepNames(a.ReportOrigin), where(a.ReportOrigin), code(a.Detail))
+			fmt.Fprintf(&b, "| %s%s | %s | %s | %s |\n", what, times(a.Count), r.stepNames(a.ReportOrigin), where(a.ReportOrigin), names(a.details, 10))
 		}
 		b.WriteString("\n")
 	}
@@ -83,7 +87,7 @@ func (r *Report) Markdown() string {
 		if c.Blocked {
 			continue // in the table above
 		}
-		if c.fromJob() {
+		if c.FromJob() {
 			jobs = append(jobs, c)
 		} else {
 			rest = append(rest, c)
@@ -127,6 +131,9 @@ func (r *Report) Markdown() string {
 	} else {
 		b.WriteString("- A hostname is one that the same program or step looked up for that address. A program can still connect for a different name.\n")
 	}
+	if base := r.Baseline; base != nil && base.Runs < base.Needed {
+		fmt.Fprintf(&b, "- Destinations that are new to this workflow raise an alert once %s have finished. So far it is %d.\n", count(base.Needed, "run"), base.Runs)
+	}
 	b.WriteString("- Lookups that a program encrypts, such as DNS over HTTPS, are not recorded.\n")
 	b.WriteString("- A step marked “likely” was matched by time, not by its processes.\n")
 	if r.Mode == policy.ModeEnforce {
@@ -139,6 +146,37 @@ func (r *Report) Markdown() string {
 		return "## ci-guard: network activity\n\nThe report is too large to show here.\n"
 	}
 	return b.String()
+}
+
+// alertRow is a row in the table of alerts.
+type alertRow struct {
+	ReportAlert
+	details []string
+}
+
+// grouped makes one row of the files that a program changed in a step.
+func grouped(list []ReportAlert) (out []alertRow) {
+	index := make(map[string]int)
+	for _, a := range list {
+		if a.Name == policy.AlertSourceChanged {
+			k := strings.Join([]string{stepsKey(a.Steps), a.Container, a.Program, string(a.Source)}, "\x00")
+			if i, ok := index[k]; ok {
+				if !slices.Contains(out[i].details, a.Detail) {
+					out[i].details = append(out[i].details, a.Detail)
+				}
+				out[i].Count += a.Count
+				out[i].Args = "" // they can come from several runs
+				continue
+			}
+			index[k] = len(out)
+		}
+		row := alertRow{ReportAlert: a}
+		if a.Detail != "" {
+			row.details = []string{a.Detail}
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 func (r *Report) policyText(b *strings.Builder) {
@@ -282,7 +320,7 @@ func (r *Report) blockedTables(b *strings.Builder, blocked []refusal) {
 	}
 	var would []refusal
 	for _, c := range r.Connections {
-		if c.Blocked || !c.fromJob() || c.Internal || c.Port == 53 {
+		if c.Blocked || !c.FromJob() || c.Internal || c.Port == 53 {
 			continue
 		}
 		switch {
@@ -307,7 +345,7 @@ func (r *Report) lookupTables(b *strings.Builder) {
 		var groups []*group
 		index := make(map[string]*group)
 		for _, l := range r.Lookups {
-			if !l.fromJob() || !include(l) {
+			if !l.FromJob() || !include(l) {
 				continue
 			}
 			k := strings.Join([]string{stepsKey(l.Steps), l.Container, l.Program, string(l.Source)}, "/")

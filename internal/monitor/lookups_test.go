@@ -202,7 +202,7 @@ func TestPolicyInReport(t *testing.T) {
 	e := policy.StrictDefault()
 	e.DNS = []string{"registry.npmjs.org"}
 	e = e.WithRepository("example-org/api")
-	m.SetPolicy(ReportPolicy{Name: "build.yml", Version: strings.Repeat("ab", 20), Mode: policy.ModeMonitor}, e.AllowsHost)
+	m.SetPolicy(ReportPolicy{Name: "build.yml", Version: strings.Repeat("ab", 20), Mode: policy.ModeMonitor}, &e)
 
 	r := m.Report(sec(40))
 	allowed := make(map[string]string)
@@ -241,7 +241,7 @@ func TestPolicyInReport(t *testing.T) {
 	}
 
 	m = newJob(t)
-	m.SetPolicy(ReportPolicy{Mode: policy.ModeEnforce, Reason: "No central policy matches this job."}, e.AllowsHost)
+	m.SetPolicy(ReportPolicy{Mode: policy.ModeEnforce, Reason: "No central policy matches this job."}, &e)
 	if md := m.Report(time.Now()).Markdown(); !strings.Contains(md, "Policy: the strict default, enforce mode. No central policy matches this job") {
 		t.Errorf("got %s", md)
 	}

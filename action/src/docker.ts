@@ -97,11 +97,16 @@ async function run(self: Self, entrypoint: string[], hostConfig: object, socket:
   }
 }
 
+/** Returns the VM's path for a file in this container. */
+export async function onHost(file: string, socket = dockerSocket): Promise<string> {
+  return hostPath(await findSelf(socket), file)
+}
+
 /** Installs the agent on the VM. This needs full access to the VM, like sudo does. */
 export async function installOnHost(agent: string, setup?: string, socket = dockerSocket): Promise<string> {
   const self = await findSelf(socket)
-  const onHost = (file: string): string => path.posix.join('/host', hostPath(self, file))
-  const command = [onHost(agent), 'install', '--root', '/host', ...(setup ? ['--setup', onHost(setup)] : [])]
+  const mounted = (file: string): string => path.posix.join('/host', hostPath(self, file))
+  const command = [mounted(agent), 'install', '--root', '/host', ...(setup ? ['--setup', mounted(setup)] : [])]
   const hostConfig = {
     Privileged: true,
     PidMode: 'host',

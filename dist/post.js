@@ -7,6 +7,9 @@ async function post() {
         return;
     }
     const enforced = (0, lib_ts_1.getState)('enforced') === 'true';
+    // The policy server may know more about what this job did. Without an answer
+    // from it, the report says what is missing.
+    await (0, lib_ts_1.read)('/flush').catch(() => '');
     try {
         const report = JSON.parse(await (0, lib_ts_1.read)('/report'));
         await (0, lib_ts_1.writeSummary)(await (0, lib_ts_1.read)('/summary'));

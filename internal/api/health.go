@@ -31,23 +31,31 @@ type HealthReport struct {
 	Working bool `json:"working"`
 	// Alerts counts the alerts so far, by name.
 	Alerts map[string]int `json:"alerts,omitempty"`
+	// Stopped is the alert that made the agent stop the job, or empty.
+	Stopped string `json:"stopped,omitempty"`
 }
 
-// The purpose is signed too, so that a signature is of no use elsewhere.
-const healthPurpose = "ci-guard health report\n"
+// Purpose says what a signature is for. It is signed too, so that the signature
+// is of no use elsewhere.
+type Purpose string
 
-// Sign returns the signature of an encoded HealthReport.
-func Sign(key ed25519.PrivateKey, body []byte) string {
-	return base64.StdEncoding.EncodeToString(ed25519.Sign(key, append([]byte(healthPurpose), body...)))
+const (
+	PurposeHealth Purpose = "ci-guard health report\n"
+	PurposeEvents Purpose = "ci-guard events\n"
+)
+
+// Sign returns the signature of an encoded HealthReport or EventsReport.
+func Sign(key ed25519.PrivateKey, purpose Purpose, body []byte) string {
+	return base64.StdEncoding.EncodeToString(ed25519.Sign(key, append([]byte(purpose), body...)))
 }
 
 // Signed reports whether signature is of body and made with key, which is a
 // public key in base64.
-func Signed(key, signature string, body []byte) bool {
+func Signed(key, signature string, purpose Purpose, body []byte) bool {
 	k, err := base64.StdEncoding.DecodeString(key)
 	if err != nil || len(k) != ed25519.PublicKeySize {
 		return false
 	}
 	s, err := base64.StdEncoding.DecodeString(signature)
-	return err == nil && ed25519.Verify(k, append([]byte(healthPurpose), body...), s)
+	return err == nil && ed25519.Verify(k, append([]byte(purpose), body...), s)
 }

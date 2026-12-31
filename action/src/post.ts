@@ -18,6 +18,9 @@ async function post(): Promise<void> {
     return
   }
   const enforced = getState('enforced') === 'true'
+  // The policy server may know more about what this job did. Without an answer
+  // from it, the report says what is missing.
+  await read('/flush').catch(() => '')
   try {
     const report = JSON.parse(await read('/report')) as Report
     await writeSummary(await read('/summary'))

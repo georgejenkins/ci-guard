@@ -102,7 +102,7 @@ func RunGateway(ctx context.Context) error {
 			fmt.Fprintln(os.Stderr, "telling systemd:", err)
 		}
 	}, os.Stderr)
-	if errors.Is(err, gateway.ErrQuiet) {
+	if errors.Is(err, gateway.ErrQuiet) || errors.Is(err, gateway.ErrStopped) {
 		// systemd starts it again. That also ends every open connection.
 		err = errors.Join(err, os.WriteFile(closed, nil, 0o600))
 	}
@@ -120,6 +120,7 @@ type events struct {
 	conn    net.Conn // nil while there is no connection
 	waiting map[string]chan struct{}
 	last    int
+	shut    bool // the network has to close
 }
 
 var errNoGateway = errors.New("the gateway isn't running")
@@ -194,13 +195,26 @@ func (e *events) sync(ctx context.Context) error {
 	}
 }
 
-// beat tells the gateway that the job is still being watched.
+// beat tells the gateway that the job is still being watched, or that the
+// network has to close.
 func (e *events) beat() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.conn != nil {
-		fmt.Fprintln(e.conn, gateway.Alive)
+	line := gateway.Alive
+	if e.shut {
+		line = gateway.Close
 	}
+	if e.conn != nil {
+		fmt.Fprintln(e.conn, line)
+	}
+}
+
+// closeNetwork closes the network for the rest of the job.
+func (e *events) closeNetwork() {
+	e.mu.Lock()
+	e.shut = true
+	e.mu.Unlock()
+	e.beat()
 }
 
 // sayAlive goes on until the setup fails or monitoring stops. The gateway then closes the network.
@@ -309,6 +323,7 @@ func (a *agent) followGateway(ctx context.Context) {
 		case !a.isEnforced():
 			a.tampered(fmt.Sprintf("DNS lookups were no longer recorded from %s, and nothing was blocked from then on.", at), "the gateway stopped", err)
 			return
+		case a.getHealth().Stopped != "": // it closed the network
 		case a.stopped.Load():
 			a.problem(fmt.Sprintf("The network was closed at %s, because monitoring had stopped.", at))
 		default:

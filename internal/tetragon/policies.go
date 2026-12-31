@@ -4,12 +4,14 @@ package tetragon
 
 import (
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cilium/tetragon/api/v1/tetragon"
 	"go.yaml.in/yaml/v3"
@@ -24,6 +26,8 @@ const (
 	attributionPolicy = "ci-guard-attribution"
 	secretsPolicy     = "ci-guard-protect-secrets"
 	egressPolicy      = "ci-guard-proxy-only-egress"
+	checkoutPolicy    = "ci-guard-source-checkout"
+	filesPolicy       = "ci-guard-source-files" // with a number
 )
 
 // tracingPolicy is one of Tetragon's policies.
@@ -126,11 +130,58 @@ func (p tracingPolicy) withoutBlocking() (tracingPolicy, error) {
 
 func read(name, file string, mode tetragon.TracingPolicyMode, values map[string]string) (tracingPolicy, error) {
 	data, err := policyFiles.ReadFile("policies/" + file + ".yaml")
-	text := string(data)
+	var pairs []string
 	for k, v := range values {
-		text = strings.ReplaceAll(text, "{{"+k+"}}", v)
+		pairs = append(pairs, "{{"+k+"}}", v)
 	}
-	return tracingPolicy{name, text, mode}, err
+	return tracingPolicy{name, strings.NewReplacer(pairs...).Replace(string(data)), mode}, err
+}
+
+const (
+	// MaxFiles is how many files and folders Tetragon can watch. Its memory use
+	// grows by about 40 MB for each thousand.
+	MaxFiles = 10000
+	// maxFileNames keeps a policy below the 4 MB that Tetragon accepts. Each
+	// name is in it four times.
+	maxFileNames = 800 << 10
+)
+
+// quote writes strings for a YAML list. It leaves out those that Tetragon can't
+// match.
+func quote(list []string) (out []string, size int) {
+	for _, s := range list {
+		if len(s) > 4000 || !utf8.ValidString(s) {
+			continue
+		}
+		data, _ := json.Marshal(s) // also valid YAML
+		out = append(out, string(data))
+		size += len(data) + 2
+	}
+	return out, size
+}
+
+// watchFiles returns the policies that report changes to files, and to folders
+// that are moved as a whole.
+func watchFiles(number int, files, folders []string) (list []tracingPolicy, err error) {
+	files, _ = quote(files)
+	folders, _ = quote(folders)
+	for len(files) > 0 {
+		n, size := 0, 0
+		for n < len(files) && size < maxFileNames {
+			size += len(files[n]) + 2
+			n++
+		}
+		p, err := read(filesPolicy+"-"+strconv.Itoa(number+len(list)), "source-files", tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, map[string]string{
+			"NAME": filesPolicy + "-" + strconv.Itoa(number+len(list)), "FILES": strings.Join(files[:n], ", "),
+			"FILES_AND_FOLDERS": strings.Join(slices.Concat(files[:n], folders), ", "),
+		})
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, p)
+		files, folders = files[n:], nil
+	}
+	return list, nil
 }
 
 func numbers(list []int, format string) string {

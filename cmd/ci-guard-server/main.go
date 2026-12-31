@@ -29,7 +29,8 @@ expects a proxy in front of it that adds HTTPS.
   --audience URL      this server's public address; tokens must be made for it
   --owner-id ID       numeric ID of an organization or user whose repositories
                       are served; can be repeated
-  --data DIR          where bindings and the last good policies are kept
+  --data DIR          where bindings, events and the last good policies are
+                      kept
 
 POLICIES is one of:
   --policy-repo OWNER/REPO[/FOLDER]
@@ -126,6 +127,9 @@ func run(ctx context.Context, c *config, log *slog.Logger) error {
 	if s.Store, err = server.OpenStore(filepath.Join(c.data, "bindings")); err != nil {
 		return err
 	}
+	if s.History, err = server.OpenHistory(c.data); err != nil {
+		return err
+	}
 	if c.noApp {
 		log.Warn("jobs are not confirmed with GitHub, because --no-app is set")
 	} else {
@@ -164,7 +168,7 @@ func run(ctx context.Context, c *config, log *slog.Logger) error {
 			return errors.New("the webhook secret must have at least 16 characters")
 		}
 	}
-	s.Watch = &server.Watch{Policies: s.Policies, Store: s.Store, GitHub: s.GitHub, Cancel: c.cancelRuns, Log: log}
+	s.Watch = &server.Watch{Policies: s.Policies, Store: s.Store, History: s.History, GitHub: s.GitHub, Cancel: c.cancelRuns, Log: log}
 	if err := s.Watch.Load(time.Now()); err != nil {
 		log.Error("some jobs that were running before the restart aren't watched", "error", err)
 	}
@@ -184,7 +188,7 @@ func run(ctx context.Context, c *config, log *slog.Logger) error {
 	}
 	go s.Policies.Watch(ctx, c.refresh)
 	go s.Watch.Run(ctx)
-	go prune(ctx, s.Store, log)
+	go prune(ctx, s, log)
 	go func() {
 		<-ctx.Done()
 		stopCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -198,10 +202,10 @@ func run(ctx context.Context, c *config, log *slog.Logger) error {
 	return nil
 }
 
-func prune(ctx context.Context, store *server.Store, log *slog.Logger) {
+func prune(ctx context.Context, s *server.Server, log *slog.Logger) {
 	for tick := time.NewTicker(24 * time.Hour); ; {
-		if err := store.Prune(time.Now()); err != nil {
-			log.Error("old bindings could not be deleted", "error", err)
+		if err := errors.Join(s.Store.Prune(time.Now()), s.History.Prune(time.Now())); err != nil {
+			log.Error("old files could not be deleted", "error", err)
 		}
 		select {
 		case <-ctx.Done():

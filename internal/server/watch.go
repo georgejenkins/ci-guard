@@ -39,6 +39,7 @@ const (
 type Watch struct {
 	Policies *Policies
 	Store    *Store
+	History  *History // keeps the alerts
 	// GitHub says whether a job still runs. Without it, a job that ended looks
 	// the same as one whose agent was stopped, so there are no alerts for that.
 	GitHub *GitHub
@@ -57,7 +58,9 @@ type watched struct {
 	mode   policy.Mode // of its policy, or of the one it should have asked for
 	last   time.Time   // the last report, or when the job started
 	number int64       // of the last report
-	alerts map[string]int
+	// stopped is the alert that made the agent stop the job, or empty.
+	stopped string
+	alerts  map[string]int
 	// next is when to look at the job again, at the earliest.
 	next time.Time
 	// suspect means that GitHub said once that the job runs without its agent.
@@ -145,6 +148,10 @@ func (w *Watch) Report(b *Binding, r *api.HealthReport, now time.Time) bool {
 			log.Warn("alert", "alert", name, "from", "agent", "count", n, "mode", j.mode)
 		}
 	}
+	if slices.Contains(policy.Alerts, r.Stopped) && j.stopped == "" {
+		j.stopped = r.Stopped
+		log.Warn("the agent stopped the job", "alert", r.Stopped)
+	}
 	switch {
 	case !r.Working && j.raised == "":
 		j.next = now
@@ -193,7 +200,11 @@ func (w *Watch) Ended(ref jobRef, now time.Time) error {
 // raise logs an alert. w.mu must be held.
 func (w *Watch) raise(j *watched, name, detail string) {
 	j.raised = name
-	w.Log.With(j.attrs()...).Error("alert", "alert", name, "from", "server", "mode", j.mode, "detail", detail)
+	log := w.Log.With(j.attrs()...)
+	log.Error("alert", "alert", name, "from", "server", "mode", j.mode, "detail", detail)
+	if err := w.History.Note(j.jobRef, j.bound, name, detail, time.Now().UTC()); err != nil {
+		log.Error("the alert couldn't be saved", "error", err)
+	}
 }
 
 // Run looks for silent jobs until ctx ends.

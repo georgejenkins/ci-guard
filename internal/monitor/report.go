@@ -28,6 +28,10 @@ type Report struct {
 	Requests    []ReportRequest    `json:"requests"`
 	Connections []ReportConnection `json:"connections"`
 	Alerts      []ReportAlert      `json:"alerts"`
+	// Baseline is null if no policy server knows the job's workflow.
+	Baseline *Baseline `json:"baseline"`
+
+	effective *policy.Effective // null if the job has no policy
 }
 
 // ReportPolicy is the policy that the job was given.
@@ -127,8 +131,14 @@ type ReportAlert struct {
 	First   time.Time `json:"first"`
 }
 
-// Report summarizes everything recorded so far.
-func (m *Monitor) Report(now time.Time) *Report {
+// Report summarizes everything recorded so far. It gives up on finding the
+// programs behind traffic that hasn't been matched to one yet.
+func (m *Monitor) Report(now time.Time) *Report { return m.report(now, true) }
+
+// Partial is like Report, but leaves such traffic for later.
+func (m *Monitor) Partial(now time.Time) *Report { return m.report(now, false) }
+
+func (m *Monitor) report(now time.Time, final bool) *Report {
 	steps := m.log.Steps()
 
 	m.mu.Lock()
@@ -145,11 +155,13 @@ func (m *Monitor) Report(now time.Time) *Report {
 		Requests:    []ReportRequest{},
 		Connections: []ReportConnection{},
 		Alerts:      []ReportAlert{},
+		Baseline:    m.baseline,
+		effective:   m.effective,
 	}
 	if m.policy != nil {
 		r.Mode = m.policy.Mode
 	}
-	m.flows.sweep(now, true)
+	m.flows.sweep(now, final)
 	if m.dropped > 0 {
 		r.Gaps = append(r.Gaps, "The agent's memory limit was reached, so later activity was not recorded.")
 	}
@@ -160,13 +172,13 @@ func (m *Monitor) Report(now time.Time) *Report {
 		r.Gaps = []string{}
 	}
 	for _, s := range steps {
-		r.Steps = append(r.Steps, ReportStep{s.Index, s.Name, s.Start})
+		r.Steps = append(r.Steps, ReportStep{s.Index, stepName(s.Name), s.Start})
 	}
 
 	names := m.reportLookups(r)
 	for i := range r.Lookups {
-		if l := &r.Lookups[i]; m.allows != nil && l.fromJob() {
-			allowed := l.Name != "" && m.allows(l.Name)
+		if l := &r.Lookups[i]; m.effective != nil && l.FromJob() {
+			allowed := l.Name != "" && m.effective.AllowsHost(l.Name)
 			l.Allowed = &allowed
 		}
 	}
@@ -223,16 +235,11 @@ func (m *Monitor) Report(now time.Time) *Report {
 	m.reportRefused(r)
 
 	m.eachAlert(func(a *Alert, o ReportOrigin) {
-		r.Alerts = append(r.Alerts, ReportAlert{
-			ReportOrigin: o,
-			Name:         a.Name,
-			High:         highConfidence(a.Name),
-			Detail:       a.Detail,
-			Blocked:      a.Blocked,
-			Count:        a.Count,
-			First:        a.Time,
-		})
+		r.Alerts = append(r.Alerts, a.report(o))
 	})
+	if m.baseline != nil {
+		r.Alerts = append(r.Alerts, r.newDestinations(m.baseline.New, policy.AlertNewDestination)...)
+	}
 	return r
 }
 
@@ -254,6 +261,10 @@ func (m *Monitor) eachAlert(f func(*Alert, ReportOrigin)) {
 			f(a, o)
 		}
 	}
+}
+
+func (a *Alert) report(o ReportOrigin) ReportAlert {
+	return ReportAlert{ReportOrigin: o, Name: a.Name, High: highConfidence(a.Name), Detail: a.Detail, Blocked: a.Blocked, Count: a.Count, First: a.Time}
 }
 
 func (m *Monitor) alertOrigin(a *Alert) ReportOrigin {
@@ -293,9 +304,9 @@ func (m *Monitor) reportOrigin(t time.Time, chain Chain) ReportOrigin {
 	return r
 }
 
-// fromJob reports whether a step is responsible, rather than the GitHub runner
+// FromJob reports whether a step is responsible, rather than the GitHub runner
 // or the VM.
-func (o ReportOrigin) fromJob() bool {
+func (o ReportOrigin) FromJob() bool {
 	return o.Source == SourceStep || o.Source == SourceContainer || o.Source == SourceDocker
 }
 

@@ -37,6 +37,7 @@ exports.setupLimit = exports.dockerSocket = void 0;
 exports.containerId = containerId;
 exports.hostPath = hostPath;
 exports.splitOutput = splitOutput;
+exports.onHost = onHost;
 exports.installOnHost = installOnHost;
 exports.getFromHost = getFromHost;
 // A job with container: runs this action inside that container. The agent has
@@ -121,11 +122,15 @@ async function run(self, entrypoint, hostConfig, socket, timeout) {
         await request('DELETE', `/containers/${id}?force=1&v=1`, undefined, socket, 30_000).catch(() => undefined);
     }
 }
+/** Returns the VM's path for a file in this container. */
+async function onHost(file, socket = exports.dockerSocket) {
+    return hostPath(await findSelf(socket), file);
+}
 /** Installs the agent on the VM. This needs full access to the VM, like sudo does. */
 async function installOnHost(agent, setup, socket = exports.dockerSocket) {
     const self = await findSelf(socket);
-    const onHost = (file) => path.posix.join('/host', hostPath(self, file));
-    const command = [onHost(agent), 'install', '--root', '/host', ...(setup ? ['--setup', onHost(setup)] : [])];
+    const mounted = (file) => path.posix.join('/host', hostPath(self, file));
+    const command = [mounted(agent), 'install', '--root', '/host', ...(setup ? ['--setup', mounted(setup)] : [])];
     const hostConfig = {
         Privileged: true,
         PidMode: 'host',

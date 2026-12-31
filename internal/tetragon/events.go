@@ -37,7 +37,21 @@ type Handler struct {
 	protection atomic.Pointer[Protection]
 	// Canary is called when the agent's own test event arrives.
 	Canary func()
+	source atomic.Pointer[Sources]
 }
+
+// Sources is told about source files.
+type Sources struct {
+	// CheckedOut is called when git has written the index of a work tree.
+	CheckedOut func(t time.Time, chain monitor.Chain, index string)
+	// Changed is called when a file or folder that is being watched is about to
+	// change. It gets both names if it is moved.
+	Changed func(t time.Time, chain monitor.Chain, paths ...string)
+}
+
+// Follow says who is told about source files. It must be called before the
+// policies for them are loaded.
+func (h *Handler) Follow(s *Sources) { h.source.Store(s) }
 
 // Protect says what the policies that can block are for. It must be called
 // before they are loaded.
@@ -84,6 +98,19 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 		} else if s := arg(args, 0).GetSkbArg(); s != nil && protocolName(s.GetProtocol()) == "udp" {
 			h.dnsSend(t, chain, "udp", s.GetSaddr(), s.GetSport(), s.GetDaddr(), s.GetDport())
 		}
+		return
+	}
+	source := h.source.Load()
+	if k.GetPolicyName() == checkoutPolicy && source != nil {
+		source.CheckedOut(t, chain, arg(args, 1).GetPathArg().GetPath())
+		return
+	}
+	if strings.HasPrefix(k.GetPolicyName(), filesPolicy) && source != nil {
+		paths := []string{arg(args, 0).GetPathArg().GetPath()}
+		if to := arg(args, 1).GetPathArg(); to != nil {
+			paths = append(paths, to.GetPath())
+		}
+		source.Changed(t, chain, paths...)
 		return
 	}
 	if k.GetPolicyName() == egressPolicy {

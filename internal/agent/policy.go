@@ -48,6 +48,8 @@ type Setup struct {
 	// Repository is owner/name, and GitHubToken the job's own token.
 	Repository  string `json:"repository"`
 	GitHubToken string `json:"github_token"`
+	// Workspace is the folder on the VM that the job builds in.
+	Workspace string `json:"workspace"`
 	// Installer is the process that waits for the agent. The action doesn't set
 	// it.
 	Installer int `json:"installer"`

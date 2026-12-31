@@ -116,8 +116,11 @@ func (s *Store) Since(t time.Time) (list []*Binding, err error) {
 }
 
 // Prune deletes bindings of jobs that ended long ago.
-func (s *Store) Prune(now time.Time) error {
-	entries, err := os.ReadDir(s.dir)
+func (s *Store) Prune(now time.Time) error { return prune(s.dir, now) }
+
+// prune deletes files that haven't changed for a long time.
+func prune(dir string, now time.Time) error {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
@@ -125,7 +128,7 @@ func (s *Store) Prune(now time.Time) error {
 	for _, e := range entries {
 		info, err := e.Info()
 		if err == nil && now.Sub(info.ModTime()) > keep {
-			err = os.Remove(filepath.Join(s.dir, e.Name()))
+			err = os.Remove(filepath.Join(dir, e.Name()))
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)

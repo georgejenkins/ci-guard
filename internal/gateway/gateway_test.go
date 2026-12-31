@@ -894,6 +894,37 @@ func TestQuiet(t *testing.T) {
 	<-done
 }
 
+// The agent can close the network at once.
+func TestClose(t *testing.T) {
+	if newWorld(t) == nil {
+		return
+	}
+	r := startGateway(t, &Config{Policy: testPolicy(policy.ModeEnforce)})
+	fmt.Fprintln(r.conn, Close)
+	select {
+	case err := <-r.done:
+		if !errors.Is(err, ErrStopped) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Error("goes on")
+	}
+}
+
+// Nothing closes the network in monitor mode.
+func TestCloseInMonitorMode(t *testing.T) {
+	if newWorld(t) == nil {
+		return
+	}
+	r := startGateway(t, &Config{Policy: testPolicy(policy.ModeMonitor)})
+	fmt.Fprintln(r.conn, Close)
+	select {
+	case err := <-r.done:
+		t.Fatal(err)
+	case <-time.After(500 * time.Millisecond):
+	}
+}
+
 func TestAuthority(t *testing.T) {
 	a, err := NewAuthority(&Config{Policy: testPolicy(policy.ModeEnforce)})
 	if err != nil {

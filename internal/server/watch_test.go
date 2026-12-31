@@ -44,7 +44,7 @@ func (f *fixture) agent(t *testing.T, change map[string]any) *agent {
 func (a *agent) report(t *testing.T, number int64, working bool, alerts map[string]int) int {
 	t.Helper()
 	body, _ := json.Marshal(api.HealthReport{Job: a.job, Number: number, Working: working, Alerts: alerts})
-	return a.f.post(t, api.HealthPath, body, api.SignatureHeader, api.Sign(a.key, body), "")
+	return a.f.post(t, api.HealthPath, body, api.SignatureHeader, api.Sign(a.key, api.PurposeHealth, body), "")
 }
 
 func (f *fixture) post(t *testing.T, path string, body []byte, header, value, kind string) int {
@@ -71,7 +71,7 @@ func (f *fixture) event(t *testing.T, action string, change func(e map[string]an
 		change(e)
 	}
 	body, _ := json.Marshal(e)
-	return f.post(t, EventsPath, body, "X-Hub-Signature-256", signEvent(eventSecret, body), "workflow_job")
+	return f.post(t, WebhookPath, body, "X-Hub-Signature-256", signEvent(eventSecret, body), "workflow_job")
 }
 
 func signEvent(secret string, body []byte) string {
@@ -317,7 +317,7 @@ func TestEventRefusals(t *testing.T) {
 		"no job":          {signEvent(eventSecret, body), "workflow_job", 500},
 		"other algorithm": {strings.Replace(signEvent(eventSecret, body), "sha256", "sha1", 1), "workflow_job", 403},
 	} {
-		if code := f.post(t, EventsPath, body, "X-Hub-Signature-256", test.signature, test.kind); code != test.want {
+		if code := f.post(t, WebhookPath, body, "X-Hub-Signature-256", test.signature, test.kind); code != test.want {
 			t.Errorf("%s: got %d, want %d", name, code, test.want)
 		}
 	}

@@ -325,6 +325,119 @@ jobs:
           node e2e/enforce.mjs report
           STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js"
 
+  # What the policy server keeps about a job, and what it and the agent notice.
+  events:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TOKEN: ${{ github.token }}
+      REPOSITORY_ID: ${{ github.repository_id }}
+      WORKFLOW_REF: ${{ github.workflow_ref }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Start the policy server
+        env:
+          OWNER_ID: ${{ github.repository_owner_id }}
+          KILL_ON: ''
+        run: |
+          go build -o "$RUNNER_TEMP/ci-guard" ./cmd/ci-guard
+          node e2e/events.mjs seed example.com
+          mkdir "$RUNNER_TEMP/policies"
+          envsubst < e2e/events/policy.yml | tee "$RUNNER_TEMP/policies/events.yml"
+          e2e/server.sh policies
+      - name: Set up
+        run: |
+          e2e/start.sh '{"server": "https://localhost:8443"}'
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          repository: actions/checkout
+          path: app
+      - name: Read the files
+        run: cat app/README.md app/src/*.ts | wc -l
+      - name: Use the network
+        run: node e2e/events.mjs use
+      - name: Change files
+        working-directory: app
+        run: |
+          echo changed >> README.md
+          sed -i 's/checkout/changed/' package.json
+          rm LICENSE
+          mv src source
+          docker run --rm -v "$PWD:/w" alpine:3 sh -c 'echo changed >> /w/action.yml; echo new > /w/new.txt'
+      - name: Restore a file
+        run: git -C app checkout -- LICENSE
+      - name: Restart the policy server
+        run: node e2e/events.mjs outage
+      - name: End the job
+        if: always()
+        run: |
+          STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js"
+          curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
+          node e2e/events.mjs stored
+      - name: Server log
+        if: always()
+        run: cat "$RUNNER_TEMP/server.log"
+
+  # An alert that the policy lists under kill_on ends the job.
+  kill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Start the policy server
+        env:
+          REPOSITORY_ID: ${{ github.repository_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          KILL_ON: runner-memory-access
+          AS_ROOT: 'true'
+        run: |
+          mkdir "$RUNNER_TEMP/policies"
+          envsubst < e2e/events/policy.yml | tee "$RUNNER_TEMP/policies/kill.yml"
+          e2e/server.sh policies
+      - name: Set up
+        run: |
+          e2e/start.sh '{"server": "https://localhost:8443"}'
+      - name: Leave processes behind
+        run: node e2e/events.mjs leave
+      - name: Read the runner's memory
+        continue-on-error: true
+        run: |
+          head -c 1 "/proc/$(pgrep -x Runner.Worker)/mem" || true
+          sleep 20
+          touch "$RUNNER_TEMP/survived"
+      - name: The job was stopped
+        run: |
+          node e2e/events.mjs stopped
+          if STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js" > post.log; then
+            echo "::error::the post hook didn't fail"
+            exit 1
+          fi
+          sed 's/^/> /' post.log
+      - name: Agent log
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/server.log"
+
   # Without a policy server and without a policy in the repository, only the
   # hosts that GitHub's runner needs are open.
   standalone:

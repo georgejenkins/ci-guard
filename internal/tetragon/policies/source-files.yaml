@@ -1,0 +1,55 @@
+# Reports when a file that git checked out is about to change. It is loaded after
+# a checkout, with the names of the files. Nothing here blocks.
+#
+# security_file_open: opening one for writing. Mode bit 2 is FMODE_WRITE.
+# security_inode_rename: replacing one, or moving it or its folder away.
+# security_inode_unlink: deleting one.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "{{NAME}}"
+spec:
+  kprobes:
+  - call: "security_file_open"
+    syscall: false
+    args:
+    - index: 0
+      type: "dentry"
+      resolve: "f_path.dentry"
+    - index: 0
+      type: "uint32"
+      resolve: "f_mode"
+    selectors:
+    - matchArgs:
+      - args: [0]
+        operator: "Equal"
+        values: [{{FILES}}]
+      - args: [1]
+        operator: "Mask"
+        values: ["2"]
+  - call: "security_inode_rename"
+    syscall: false
+    args:
+    - index: 1
+      type: "dentry"
+    - index: 3
+      type: "dentry"
+    selectors:
+    - matchArgs:
+      - index: 1
+        operator: "Equal"
+        values: [{{FILES_AND_FOLDERS}}]
+    - matchArgs:
+      - index: 3
+        operator: "Equal"
+        values: [{{FILES_AND_FOLDERS}}]
+  - call: "security_inode_unlink"
+    syscall: false
+    args:
+    - index: 1
+      type: "dentry"
+    selectors:
+    - matchArgs:
+      - index: 1
+        operator: "Equal"
+        values: [{{FILES}}]

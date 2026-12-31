@@ -20,6 +20,7 @@ import (
 	"github.com/georgejenkins/musical-spork/internal/api"
 	"github.com/georgejenkins/musical-spork/internal/gateway"
 	"github.com/georgejenkins/musical-spork/internal/netfilter"
+	"github.com/georgejenkins/musical-spork/internal/policy"
 	"github.com/georgejenkins/musical-spork/internal/tetragon"
 )
 
@@ -36,12 +37,13 @@ func (a *agent) protect(ctx context.Context, c *gateway.Config) error {
 			p.Guard = append(p.Guard, pid)
 		}
 	}
+	a.guard = p.Guard
 	if tetragon.IsRunner(a.runner.parent) {
 		p.Runner = append(p.Runner, a.runner.parent)
 	}
 	if a.isEnforced() {
-		p.Secrets = slices.Contains(c.Policy.Tetragon, "protect-secrets")
-		p.Egress = slices.Contains(c.Policy.Tetragon, "proxy-only-egress")
+		p.Secrets = slices.Contains(c.Policy.Tetragon, policy.SecretsPolicy)
+		p.Egress = slices.Contains(c.Policy.Tetragon, policy.EgressPolicy)
 		if p.Secrets && len(p.Runner) == 1 {
 			return fmt.Errorf("the runner was started by an unknown program %q, so Tetragon can't tell which processes are the job's", a.runner.parent)
 		}
@@ -119,7 +121,7 @@ func (a *agent) reportHealth(ctx context.Context, b *binder) {
 
 func (a *agent) healthReport() *api.HealthReport {
 	a.mu.Lock()
-	r := &api.HealthReport{Working: !a.stopped.Load() && a.health.State != StateFailed}
+	r := &api.HealthReport{Working: !a.stopped.Load() && a.health.State != StateFailed, Stopped: a.health.Stopped}
 	m := a.monitor
 	a.mu.Unlock()
 	if m != nil {
@@ -136,34 +138,48 @@ func isNews(sent, r *api.HealthReport) bool {
 			return true
 		}
 	}
-	return sent.Working != r.Working
+	return sent.Working != r.Working || sent.Stopped != r.Stopped
 }
 
 func (b *binder) report(ctx context.Context, r *api.HealthReport) error {
+	return b.post(ctx, api.HealthPath, api.PurposeHealth, r, nil)
+}
+
+func (b *binder) events(ctx context.Context, r *api.EventsReport) (*api.EventsResponse, error) {
+	r.Job = b.job
+	res := new(api.EventsResponse)
+	return res, b.post(ctx, api.EventsPath, api.PurposeEvents, r, res)
+}
+
+// post sends a signed report to the policy server. answer may be nil.
+func (b *binder) post(ctx context.Context, path string, purpose api.Purpose, report, answer any) error {
 	u, err := url.Parse(b.setup.Server)
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(r)
+	body, err := json.Marshal(report)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, api.HealthInterval)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.JoinPath(api.HealthPath).String(), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.JoinPath(path).String(), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(api.SignatureHeader, api.Sign(b.key, body))
+	req.Header.Set(api.SignatureHeader, api.Sign(b.key, purpose, body))
 	res, err := b.client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
-	io.Copy(io.Discard, io.LimitReader(res.Body, maxResponse))
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponse))
 	if res.StatusCode/100 != 2 {
 		return fmt.Errorf("the policy server returned %s", res.Status)
 	}
-	return nil
+	if err == nil && answer != nil {
+		err = json.Unmarshal(data, answer)
+	}
+	return err
 }

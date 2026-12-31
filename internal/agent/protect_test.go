@@ -30,7 +30,7 @@ func TestReportHealth(t *testing.T) {
 	got := make(chan api.HealthReport, 10)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if r.URL.Path != "/base/v1/health" || !api.Signed(base64.StdEncoding.EncodeToString(public), r.Header.Get(api.SignatureHeader), body) {
+		if r.URL.Path != "/base/v1/health" || !api.Signed(base64.StdEncoding.EncodeToString(public), r.Header.Get(api.SignatureHeader), api.PurposeHealth, body) {
 			t.Errorf("got %s to %s", body, r.URL.Path)
 		}
 		if r.Header.Get("Authorization") != "" {

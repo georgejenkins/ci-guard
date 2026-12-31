@@ -22,7 +22,7 @@ func TestBlockedInReport(t *testing.T) {
 	m.SetPolicy(ReportPolicy{
 		Name: "build.yml", Mode: policy.ModeEnforce, Local: strings.Repeat("cd", 20), NotApplied: []string{"dns: evil.example"},
 		Advisory: "This policy allows sudo.",
-	}, e.AllowsHost)
+	}, &e)
 
 	// A lookup of a name that isn't listed.
 	f := flow("127.0.0.1:4001", stub)
@@ -133,7 +133,7 @@ func TestWouldBeBlocked(t *testing.T) {
 	m.DNSSend(sec(11), curl, f)
 	m.Lookup(lookup1(11, f, "registry.npmjs.org", "192.0.2.1"))
 	e := policy.StrictDefault()
-	m.SetPolicy(ReportPolicy{Name: "build.yml", Mode: policy.ModeMonitor}, e.AllowsHost)
+	m.SetPolicy(ReportPolicy{Name: "build.yml", Mode: policy.ModeMonitor}, &e)
 	_, after, _ := strings.Cut(m.Report(sec(40)).Markdown(), "### Connections that enforce mode would block")
 	would, _, _ := strings.Cut(after, "### Connections by step")
 	for address, want := range map[string]bool{"2&#46;1&#58;443": false, "2&#46;2&#58;22": true, "2&#46;3&#58;443": true, "5432": false, "2&#46;4&#58;53": false} {

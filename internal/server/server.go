@@ -24,6 +24,8 @@ type Server struct {
 	Store    *Store
 	// GitHub confirms that jobs are running. Without it, a token is enough.
 	GitHub *GitHub
+	// History keeps what agents saw.
+	History *History
 	// Watch notices jobs whose agent is stopped or missing.
 	Watch *Watch
 	// EventSecret is the GitHub App's webhook secret, or empty if GitHub sends
@@ -40,8 +42,9 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST "+api.BindPath, s.bind)
 	mux.HandleFunc("POST "+api.HealthPath, s.health)
+	mux.HandleFunc("POST "+api.EventsPath, s.history)
 	if len(s.EventSecret) > 0 {
-		mux.HandleFunc("POST "+EventsPath, s.events)
+		mux.HandleFunc("POST "+WebhookPath, s.webhook)
 	}
 	return mux
 }

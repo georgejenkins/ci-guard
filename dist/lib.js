@@ -124,6 +124,7 @@ async function getSetup(release, env = process.env, wait = 1000) {
         repository: env['GITHUB_REPOSITORY'] ?? '',
         github_token: env['INPUT_GITHUB-TOKEN'] ?? '',
         commit: env['GITHUB_WORKFLOW_SHA'] ?? '',
+        workspace: env['GITHUB_WORKSPACE'] ?? '',
     };
     const url = env['ACTIONS_ID_TOKEN_REQUEST_URL'];
     const secret = env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'];
@@ -235,14 +236,16 @@ async function unpackAgent(dist, dir) {
 async function install(dist, setup) {
     const dir = await fs.mkdtemp(path.join(process.env['RUNNER_TEMP'] || os.tmpdir(), 'ci-guard-'));
     try {
+        const contained = await inContainer();
         const agent = await unpackAgent(dist, dir);
         let file;
         if (setup) {
+            const workspace = contained && setup.workspace ? await (0, docker_ts_1.onHost)(setup.workspace) : setup.workspace;
             // An argument would be visible to every process.
             file = path.join(dir, 'setup.json');
-            await fs.writeFile(file, JSON.stringify(setup), { mode: 0o600 });
+            await fs.writeFile(file, JSON.stringify({ ...setup, workspace }), { mode: 0o600 });
         }
-        return JSON.parse(await ((await inContainer()) ? (0, docker_ts_1.installOnHost)(agent, file) : installWithSudo(agent, file)));
+        return JSON.parse(await (contained ? (0, docker_ts_1.installOnHost)(agent, file) : installWithSudo(agent, file)));
     }
     finally {
         await fs.rm(dir, { recursive: true, force: true });

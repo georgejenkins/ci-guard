@@ -82,7 +82,14 @@ type Privileges struct {
 }
 
 // TetragonPolicies are the names allowed under tetragon.
-var TetragonPolicies = []string{"proxy-only-egress", "protect-secrets", "source-integrity"}
+var TetragonPolicies = []string{EgressPolicy, SecretsPolicy, SourcePolicy}
+
+const (
+	EgressPolicy  = "proxy-only-egress"
+	SecretsPolicy = "protect-secrets"
+	// SourcePolicy only raises alerts, whatever the mode is.
+	SourcePolicy = "source-integrity"
+)
 
 // Alerts are the alert names, which are also the names allowed under kill_on.
 var Alerts = []string{
@@ -93,6 +100,8 @@ var Alerts = []string{
 	AlertCredentials,
 	AlertRawSocket,
 	AlertTampering,
+	AlertSourceChanged,
+	AlertNewDestination,
 }
 
 const (
@@ -103,4 +112,10 @@ const (
 	AlertCredentials   = "credential-access"
 	AlertRawSocket     = "raw-socket"
 	AlertTampering     = "tampering"
+	// AlertSourceChanged means that a file from the repository was changed after
+	// it was checked out.
+	AlertSourceChanged = "source-changed"
+	// AlertNewDestination means that a job used a destination that earlier runs
+	// of its workflow didn't. The policy server finds these.
+	AlertNewDestination = "new-destination"
 )

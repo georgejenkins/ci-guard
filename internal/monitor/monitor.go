@@ -117,7 +117,9 @@ type Monitor struct {
 	web         requests
 	refused     map[refusedKey]*refused
 	policy      *ReportPolicy
-	allows      func(host string) bool
+	effective   *policy.Effective
+	baseline    *Baseline
+	onAlert     func(ReportAlert)
 	dropped     int
 	gaps        []string
 }
@@ -190,6 +192,12 @@ func (m *Monitor) Tampering(t time.Time, detail string) {
 	m.alert(t, nil, policy.AlertTampering, detail, false)
 }
 
+// SourceChanged records that a source file changed, if it isn't known what did
+// that.
+func (m *Monitor) SourceChanged(t time.Time, detail string) {
+	m.alert(t, nil, policy.AlertSourceChanged, detail, false)
+}
+
 // Alert records an alert. blocked means that the attempt failed.
 func (m *Monitor) Alert(t time.Time, chain Chain, name, detail string, blocked bool) {
 	if len(chain) > 0 {
@@ -199,20 +207,37 @@ func (m *Monitor) Alert(t time.Time, chain Chain, name, detail string, blocked b
 
 func (m *Monitor) alert(t time.Time, chain Chain, name, detail string, blocked bool) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	a := m.addAlert(t, chain, name, detail, blocked)
+	f := m.onAlert
+	if a == nil || f == nil {
+		m.mu.Unlock()
+		return
+	}
+	o := m.alertOrigin(a)
+	matters := relevant(a, o)
+	r := a.report(o)
+	m.mu.Unlock()
+	if matters {
+		f(r)
+	}
+}
+
+// addAlert returns the alert if it is new. m.mu must be held.
+func (m *Monitor) addAlert(t time.Time, chain Chain, name, detail string, blocked bool) *Alert {
 	key := alertKey{name: name, detail: detail, blocked: blocked}
 	if len(chain) > 0 {
 		key.execID = chain[0].ExecID
 	}
 	if a := m.alerts[key]; a != nil {
 		a.Count++
-		return
+		return nil
 	}
 	if len(m.alerts) >= maxAlerts {
 		m.dropped++
-		return
+		return nil
 	}
 	m.alerts[key] = &Alert{Time: t, Count: 1, Name: name, Detail: detail, Blocked: blocked, Chain: m.repair(chain)}
+	return m.alerts[key]
 }
 
 // DockerClient records that a process connected to the Docker daemon.
@@ -280,6 +305,20 @@ func (m *Monitor) Exit(t time.Time, pid int, execID string) {
 	}
 }
 
+// Running lists the processes that descend from the runner and haven't ended,
+// even if they were given a new parent.
+func (m *Monitor) Running() []int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []int
+	for pid, l := range m.lineages {
+		if l.to.IsZero() {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
 // AddContainer records or updates a container. Zero fields leave what is
 // already known unchanged.
 func (m *Monitor) AddContainer(c Container) {
@@ -312,11 +351,25 @@ func (m *Monitor) AddContainer(c Container) {
 	}
 }
 
-// SetPolicy records the job's policy. allows reports whether it lists a host.
-func (m *Monitor) SetPolicy(p ReportPolicy, allows func(host string) bool) {
+// SetPolicy records the job's policy.
+func (m *Monitor) SetPolicy(p ReportPolicy, e *policy.Effective) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.policy, m.allows = &p, allows
+	m.policy, m.effective = &p, e
+}
+
+// SetBaseline records how the job compares with earlier runs of its workflow.
+func (m *Monitor) SetBaseline(b *Baseline) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.baseline = b
+}
+
+// OnAlert calls f with every later alert that matters, when it is first raised.
+func (m *Monitor) OnAlert(f func(ReportAlert)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onAlert = f
 }
 
 // Gap records a reason why the report may be incomplete.

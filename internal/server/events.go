@@ -13,35 +13,46 @@ import (
 	"time"
 
 	"github.com/georgejenkins/musical-spork/internal/api"
+	"github.com/georgejenkins/musical-spork/internal/policy"
 )
 
 const (
 	maxHealth = 4 << 10
 	// maxEvent is more than GitHub sends for one job.
 	maxEvent = 5 << 20
-	// EventsPath gets the events of the GitHub App.
-	EventsPath = "/v1/github/events"
+	// WebhookPath gets the events of the GitHub App.
+	WebhookPath = "/v1/github/events"
 )
 
-// health records that an agent still watches its job.
-func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHealth))
-	var report api.HealthReport
-	if err != nil || json.Unmarshal(body, &report) != nil {
+// signed reads a report that a job's agent signed. It returns nil after it has
+// answered a request that isn't one.
+func (s *Server) signed(w http.ResponseWriter, r *http.Request, purpose api.Purpose, limit int64, report any, job *string) *Binding {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil || json.Unmarshal(body, report) != nil {
 		s.fail(w, nil, http.StatusBadRequest, "the request isn't valid", nil)
-		return
+		return nil
 	}
-	id, attempt, _ := strings.Cut(report.Job, "-")
+	id, attempt, _ := strings.Cut(*job, "-")
 	var b *Binding
 	if isID(id) && isID(attempt) {
 		if b, err = s.Store.Get(id, attempt); err != nil {
 			s.fail(w, nil, http.StatusInternalServerError, "the job's policy can't be read", err)
-			return
+			return nil
 		}
 	}
 	// The same answer in both cases tells nobody which jobs exist.
-	if b == nil || !api.Signed(b.Key, r.Header.Get(api.SignatureHeader), body) {
+	if b == nil || !api.Signed(b.Key, r.Header.Get(api.SignatureHeader), purpose, body) {
 		s.fail(w, nil, http.StatusForbidden, "the report isn't from the agent of a known job", nil)
+		return nil
+	}
+	return b
+}
+
+// health records that an agent still watches its job.
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	var report api.HealthReport
+	b := s.signed(w, r, api.PurposeHealth, maxHealth, &report, &report.Job)
+	if b == nil {
 		return
 	}
 	if !s.Watch.Report(b, &report, time.Now()) {
@@ -49,6 +60,24 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// history keeps what an agent saw.
+func (s *Server) history(w http.ResponseWriter, r *http.Request) {
+	var report api.EventsReport
+	b := s.signed(w, r, api.PurposeEvents, api.MaxEvents, &report, &report.Job)
+	if b == nil {
+		return
+	}
+	res, found, err := s.History.Add(b, &report, time.Now().UTC())
+	if err != nil {
+		s.fail(w, &b.Identity, http.StatusInternalServerError, "the job's events can't be saved", err)
+		return
+	}
+	for _, d := range found {
+		s.Log.With(refOf(&b.Identity).attrs()...).Warn("alert", "alert", policy.AlertNewDestination, "from", "server", "mode", b.Policy.Mode, "detail", d)
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // event is what GitHub sends when the state of a job changes.
@@ -70,8 +99,8 @@ type event struct {
 	} `json:"repository"`
 }
 
-// events learns from GitHub which jobs run.
-func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+// webhook learns from GitHub which jobs run.
+func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxEvent))
 	if err != nil {
 		s.fail(w, nil, http.StatusRequestEntityTooLarge, "the event is too large", nil)

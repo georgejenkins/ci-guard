@@ -34,6 +34,8 @@ type Tetragon struct {
 
 	mu     sync.Mutex
 	loaded map[string]tetragon.TracingPolicyMode // by the policy's name
+
+	watching int // how many policies WatchFiles has loaded
 }
 
 // Start runs Tetragon from dir, with its socket in runDir, and waits until it
@@ -149,6 +151,31 @@ func (t *Tetragon) Protect(ctx context.Context, p *Protection) error {
 	if err != nil {
 		return err
 	}
+	return t.load(ctx, list)
+}
+
+// WatchCheckouts loads the policy that reports when git has changed a work tree
+// below a folder, whose path is that in its own file system.
+func (t *Tetragon) WatchCheckouts(ctx context.Context, folder string) error {
+	names, _ := quote([]string{folder + "/"})
+	if len(names) == 0 {
+		return fmt.Errorf("unexpected characters in the path %q", folder)
+	}
+	p, err := read(checkoutPolicy, "source-checkout", tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, map[string]string{"FOLDER": names[0]})
+	if err != nil {
+		return err
+	}
+	return t.load(ctx, []tracingPolicy{p})
+}
+
+// WatchFiles loads policies that report changes to files. It can be called
+// again for others. The paths are those in the files' own file system.
+func (t *Tetragon) WatchFiles(ctx context.Context, files, folders []string) error {
+	list, err := watchFiles(t.watching, files, folders)
+	if err != nil {
+		return err
+	}
+	t.watching += len(list)
 	return t.load(ctx, list)
 }
 

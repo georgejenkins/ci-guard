@@ -69,6 +69,8 @@ type Health struct {
 	// programs.
 	Env  map[string]string `json:"env,omitempty"`
 	Path []string          `json:"path,omitempty"`
+	// Stopped is the alert that made the agent stop the job, or empty.
+	Stopped string `json:"stopped,omitempty"`
 }
 
 type agent struct {
@@ -79,10 +81,16 @@ type agent struct {
 	handler    *tetragon.Handler
 	tetragon   *tetragon.Tetragon
 	canary     chan struct{}
-	canaryBusy chan struct{}          // holds one value while a test event is awaited
-	stopped    atomic.Bool            // events no longer arrive
-	events     *events                // nil if there is no gateway
-	allows     func(host string) bool // whether the policy lists a host
+	canaryBusy chan struct{} // holds one value while a test event is awaited
+	stopped    atomic.Bool   // events no longer arrive
+	events     *events       // nil if there is no gateway
+	guard      []int         // ci-guard's own processes
+	// policy is nil if the job has none, and binder if no server gave it.
+	policy  *policy.Effective
+	binder  *binder
+	killOn  []string  // the alerts that stop the job
+	uploads *uploader // nil if there is no policy server
+	sources *sources  // nil if source files aren't watched
 
 	mu     sync.Mutex
 	health Health
@@ -155,8 +163,16 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 	if err = errors.Join(err, <-network); err != nil {
 		return err
 	}
+	if h := a.getHealth(); h.Policy != nil {
+		a.monitor.SetPolicy(*h.Policy, a.policy)
+	}
 	if err := a.protect(startCtx, config); err != nil {
 		return err
+	}
+	if a.policy != nil && slices.Contains(a.policy.Tetragon, policy.SourcePolicy) {
+		if err := a.watchSources(ctx, startCtx, setup.Workspace); err != nil {
+			return fmt.Errorf("watching source files: %w", err)
+		}
 	}
 	// Docker may have been restarted, so nothing could follow it before.
 	a.watchDocker(ctx)
@@ -167,7 +183,33 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 		a.events.handle = record(a.monitor)
 		close(a.events.ready)
 	}
+	if a.isEnforced() {
+		a.killOn = a.policy.KillOn
+	}
+	a.monitor.OnAlert(a.raised)
+	if a.binder != nil {
+		a.uploads = newUploader(a.monitor, a.binder.events, a.newDestination)
+		go a.upload(ctx)
+	}
 	go a.checkHealth(ctx)
+	return nil
+}
+
+// watchSources begins to look for changes to source files.
+func (a *agent) watchSources(ctx, startCtx context.Context, workspace string) error {
+	if !filepath.IsAbs(workspace) {
+		return errors.New("the action didn't say where the job's workspace is")
+	}
+	s, err := newSources(a.monitor, a.tetragon, a.runner.pids, workspace, a.log)
+	if err != nil {
+		return err
+	}
+	a.handler.Follow(&tetragon.Sources{CheckedOut: s.checkedOut, Changed: s.changed})
+	if err := a.tetragon.WatchCheckouts(startCtx, s.inner); err != nil {
+		return err
+	}
+	a.sources = s
+	go s.watch(ctx)
 	return nil
 }
 
@@ -236,6 +278,7 @@ func (a *agent) startNetwork(ctx, startCtx context.Context, setup *Setup) (*gate
 	b := newBinder(setup)
 	j, policyErr := b.policy(startCtx)
 	if b.key != nil {
+		a.binder = b
 		go a.reportHealth(ctx, b)
 	}
 	if policyErr != nil {
@@ -262,9 +305,7 @@ func (a *agent) startNetwork(ctx, startCtx context.Context, setup *Setup) (*gate
 	if policyErr == nil && j.policy != nil {
 		a.health.Policy = &j.report
 	}
-	if j.policy != nil {
-		a.allows = j.policy.AllowsHost
-	}
+	a.policy = j.policy
 	a.mu.Unlock()
 	if j.problem != "" {
 		a.problem(j.problem)
@@ -441,12 +482,11 @@ func (a *agent) report(ctx context.Context) *monitor.Report {
 			fmt.Fprintln(a.log, "report:", err)
 		}
 	}
-	h := a.getHealth()
-	for _, p := range h.Problems {
-		a.monitor.Gap(p)
+	if a.sources != nil {
+		a.sources.compare(true)
 	}
-	if h.Policy != nil {
-		a.monitor.SetPolicy(*h.Policy, a.allows)
+	for _, p := range a.getHealth().Problems {
+		a.monitor.Gap(p)
 	}
 	return a.monitor.Report(time.Now())
 }
@@ -473,6 +513,11 @@ func (a *agent) serve(ctx context.Context) error {
 			show(w, a.report(r.Context()))
 		}
 	}
+	mux.HandleFunc("GET /flush", func(w http.ResponseWriter, r *http.Request) {
+		if a.getHealth().State == StateReady {
+			a.flush(r.Context())
+		}
+	})
 	mux.HandleFunc("GET /report", whenReady(func(w http.ResponseWriter, r *monitor.Report) { writeJSON(w, r) }))
 	mux.HandleFunc("GET /summary", whenReady(func(w http.ResponseWriter, r *monitor.Report) {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")

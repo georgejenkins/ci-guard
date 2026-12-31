@@ -5,7 +5,7 @@ import * as http from 'node:http'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { dockerSocket, getFromHost, installOnHost, setupLimit } from './docker.ts'
+import { dockerSocket, getFromHost, installOnHost, onHost, setupLimit } from './docker.ts'
 
 export const agentSocket = '/run/ci-guard/agent.sock'
 
@@ -54,6 +54,8 @@ export interface Setup extends Release {
   github_token: string
   /** The commit that the workflow is from. */
   commit: string
+  /** The folder on the VM that this job builds in. */
+  workspace: string
 }
 
 export interface Alert {
@@ -135,6 +137,7 @@ export async function getSetup(release: Release, env = process.env, wait = 1000)
     repository: env['GITHUB_REPOSITORY'] ?? '',
     github_token: env['INPUT_GITHUB-TOKEN'] ?? '',
     commit: env['GITHUB_WORKFLOW_SHA'] ?? '',
+    workspace: env['GITHUB_WORKSPACE'] ?? '',
   }
   const url = env['ACTIONS_ID_TOKEN_REQUEST_URL']
   const secret = env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']
@@ -244,14 +247,16 @@ export async function unpackAgent(dist: string, dir: string): Promise<string> {
 export async function install(dist: string, setup?: Setup): Promise<Health> {
   const dir = await fs.mkdtemp(path.join(process.env['RUNNER_TEMP'] || os.tmpdir(), 'ci-guard-'))
   try {
+    const contained = await inContainer()
     const agent = await unpackAgent(dist, dir)
     let file: string | undefined
     if (setup) {
+      const workspace = contained && setup.workspace ? await onHost(setup.workspace) : setup.workspace
       // An argument would be visible to every process.
       file = path.join(dir, 'setup.json')
-      await fs.writeFile(file, JSON.stringify(setup), { mode: 0o600 })
+      await fs.writeFile(file, JSON.stringify({ ...setup, workspace }), { mode: 0o600 })
     }
-    return JSON.parse(await ((await inContainer()) ? installOnHost(agent, file) : installWithSudo(agent, file))) as Health
+    return JSON.parse(await (contained ? installOnHost(agent, file) : installWithSudo(agent, file))) as Health
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }

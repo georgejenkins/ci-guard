@@ -78,6 +78,8 @@ const (
 	// and AliveInterval how often.
 	Alive         = "alive"
 	AliveInterval = checkInterval
+	// Close is the line that the reader sends to close the network.
+	Close = "close"
 	// maxQuiet is how many checks in a row have to find no such line. The
 	// network then closes 30 to 40 seconds after the last one.
 	maxQuiet = 3
@@ -87,6 +89,10 @@ const (
 // to be closed.
 var ErrQuiet = errors.New("the agent stopped answering")
 
+// ErrStopped means that the network has to be closed because the agent stopped
+// the job.
+var ErrStopped = errors.New("the agent stopped the job")
+
 type gateway struct {
 	config   *Config
 	log      io.Writer
@@ -95,7 +101,8 @@ type gateway struct {
 	packets  *netfilter.Log
 	rules    io.Closer
 
-	alive atomic.Int64 // how often the reader said so
+	alive atomic.Int64  // how often the reader said so
+	shut  chan struct{} // holds a value once the reader wants the network closed
 
 	mu     sync.Mutex
 	events []Event
@@ -108,7 +115,7 @@ type gateway struct {
 func Run(ctx context.Context, c *Config, l net.Listener, ready func(), log io.Writer) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	g := &gateway{config: c, log: log, wake: make(chan struct{}, 1)}
+	g := &gateway{config: c, log: log, wake: make(chan struct{}, 1), shut: make(chan struct{}, 1)}
 	defer g.close()
 	if err := g.start(ctx); err != nil {
 		if c.enforce() && g.rules == nil {
@@ -133,6 +140,11 @@ func Run(ctx context.Context, c *Config, l net.Listener, ready func(), log io.Wr
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-g.shut:
+			if c.enforce() && !c.closed {
+				return ErrStopped
+			}
+			continue
 		case <-tick.C:
 		}
 		if n := g.alive.Load(); n > heard {
@@ -290,9 +302,15 @@ func (g *gateway) stream(ctx context.Context, c net.Conn) {
 	go func() {
 		defer cancel()
 		for lines := bufio.NewScanner(c); lines.Scan(); {
-			if line := lines.Text(); line == Alive {
+			switch line := lines.Text(); line {
+			case Alive:
 				g.alive.Add(1)
-			} else {
+			case Close:
+				select {
+				case g.shut <- struct{}{}:
+				default:
+				}
+			default:
 				g.add(Event{Sync: line})
 			}
 		}

@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 )
@@ -149,6 +150,22 @@ func (e *Effective) Access(host string) Access {
 
 // Blocks reports whether the central blocklist has a host.
 func (e *Effective) Blocks(host string) bool { return coversAny(e.Blocklist, host) }
+
+// Destination returns the name for a host in a workflow's baseline. That is the
+// wildcard that the policy lists for it, if there is one, or else the host. It
+// is empty for hosts that every job needs.
+func (e *Effective) Destination(host string) string {
+	if coversAny(RequiredHosts, host) || coversAny(e.RunnerHosts, host) {
+		return ""
+	}
+	best := ""
+	for _, p := range (&names{e.DNS, e.HTTPS}).patterns() {
+		if strings.HasPrefix(p, "*") && len(p) > len(best) && HostMatches(p, host) {
+			best = p
+		}
+	}
+	return cmp.Or(best, host)
+}
 
 // AllowsHost reports whether the policy lets a job look up and reach a host.
 func (e *Effective) AllowsHost(host string) bool { return e.Access(host) != Denied }
