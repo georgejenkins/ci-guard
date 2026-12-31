@@ -1,5 +1,5 @@
 # The policy server, with the ci-guard command to look at what it keeps. See
-# README.md for how to run it.
+# docs/guides/policy-server.md for how to run it.
 FROM golang:1.27 AS build
 WORKDIR /src
 COPY go.mod go.sum ./

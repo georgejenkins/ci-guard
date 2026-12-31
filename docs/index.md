@@ -1,0 +1,43 @@
+---
+title: Home
+nav_order: 1
+---
+
+# ci-guard
+
+ci-guard shows what each step of a GitHub Actions job connects to and does. In enforce mode, it blocks everything that the job's policy doesn't allow.
+
+[Monitor your first job](get-started.md){: .btn .btn-primary .mr-2 }
+[How it works](concepts/how-it-works.md){: .btn }
+
+## What it does
+
+| | Monitor mode | Enforce mode |
+| --- | --- | --- |
+| Connections, DNS lookups and risky actions | Listed for each step in the job summary | The same |
+| Hosts that the policy doesn't list | Listed | Blocked |
+| `sudo` | Unchanged | Doesn't work, unless the platform team allows it |
+| Docker | Unchanged | Filtered: image builds work, and containers only if the policy allows them |
+| ci-guard itself fails | The job gets a warning | The job fails, and its network closes |
+
+## Choose a setup
+
+| Setup | Who decides what a job can reach | What you need |
+| --- | --- | --- |
+| **As it comes** | Nobody. It only monitors. | [One line in a workflow](get-started.md) |
+| **With a policy server** | The platform team. A repository can only tighten its own rules. | [Your own copy of the action](guides/your-copy.md), [a server and a GitHub App](guides/policy-server.md) |
+| **Standalone** | Each repository, up to a maximum that you set | [Your own copy of the action](guides/standalone.md) |
+
+Only the policy server keeps a history of events, raises alerts when a workflow goes somewhere new, and notices jobs that run without ci-guard.
+
+## Find what you need
+
+- **You write workflows:** [monitor a job](get-started.md), [get a workflow ready for enforce mode](guides/enforce.md), or look up [an error message](troubleshooting.md).
+- **You run CI for others:** [set up the policy server](guides/policy-server.md), then read the [policy file reference](reference/policy-file.md).
+- **You review security:** start with [what it protects against, and what it doesn't](concepts/security-model.md) and [what happens when a part fails](concepts/failures.md).
+
+## Before you start
+
+- It runs on GitHub-hosted Ubuntu 24.04 and 26.04 runners with x64 processors. Other runners get a warning and no monitoring.
+- On those runners the rules run inside the VM. They hold as long as no step becomes root. [The security model](concepts/security-model.md) explains what that means for valuable secrets.
+- These parts haven't been tried with the real service yet: a GitHub App in an organization, pull requests from forks, and GitHub's own firewall.

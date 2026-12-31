@@ -1,0 +1,27 @@
+// Tables hold most of the reference, so their first column has to stay readable.
+td code {
+  white-space: nowrap;
+}
+
+td:first-child {
+  min-width: 9rem;
+}
+
+img[src$=".svg"] {
+  display: block;
+  width: 100%;
+  max-width: 46rem;
+  margin: 1.5rem 0;
+}
+
+th {
+  text-align: left;
+}
+
+code {
+  font-size: 0.85em;
+}
+
+div.highlighter-rouge div.highlight {
+  border-color: $border-color;
+}

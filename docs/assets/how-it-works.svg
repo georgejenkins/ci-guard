@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" role="img" aria-label="Steps inside the VM reach the internet only through ci-guard's gateway. The agent and Tetragon watch the steps, give the gateway its rules, and talk to the policy server outside the VM.">
+  <style>
+    text { font: 16px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #3b3f45; text-anchor: middle }
+    .t { font-weight: 600; fill: #1b1f24 }
+    .s { font-size: 14px }
+    .vm { fill: #f6f8f8; stroke: #9aa5a8; stroke-dasharray: 6 5 }
+    .job { fill: #fff; stroke: #9aa5a8 }
+    .own { fill: #e3f1f0; stroke: #0b6b69 }
+    .l { fill: none; stroke: #5b6468; stroke-width: 2; marker-end: url(#a) }
+    .h { fill: #5b6468 }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #d3dadb } .t { fill: #f2f5f5 }
+      .vm { fill: #1b2124; stroke: #6d797d } .job { fill: #15191c; stroke: #6d797d }
+      .own { fill: #12383a; stroke: #62cbc4 } .l { stroke: #a5b0b3 } .h { fill: #a5b0b3 }
+    }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="h" d="M0 0 10 5 0 10z"/></marker></defs>
+  <rect class="vm" x="8" y="8" width="484" height="384" rx="8"/>
+  <text class="t" x="250" y="38">The job's VM</text>
+  <rect class="job" x="28" y="64" width="176" height="84" rx="6"/>
+  <text class="t" x="116" y="100">Steps</text><text class="s" x="116" y="124">and containers</text>
+  <rect class="own" x="296" y="64" width="176" height="84" rx="6"/>
+  <text class="t" x="384" y="100">Gateway</text><text class="s" x="384" y="124">DNS and web proxy</text>
+  <rect class="own" x="28" y="284" width="444" height="84" rx="6"/>
+  <text class="t" x="250" y="320">Agent and Tetragon</text><text class="s" x="250" y="344">run as root, outside the job's processes</text>
+  <rect class="job" x="552" y="64" width="160" height="84" rx="6"/>
+  <text class="t" x="632" y="100">Allowed hosts</text><text class="s" x="632" y="124">on the internet</text>
+  <rect class="own" x="552" y="284" width="160" height="84" rx="6"/>
+  <text class="t" x="632" y="320">Policy server</text><text class="s" x="632" y="344">optional</text>
+  <path class="l" d="M204 106H294"/><text class="s" x="250" y="96">firewall</text>
+  <path class="l" d="M472 106H550"/>
+  <path class="l" d="M116 284V150"/><text class="s" x="116" y="0" transform="translate(48 222)">watches</text>
+  <path class="l" d="M384 284V150"/><text class="s" x="384" y="0" transform="translate(-50 222)">gives rules</text>
+  <path class="l" marker-start="url(#a)" d="M474 326H550"/>
+</svg>

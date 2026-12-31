@@ -1,0 +1,55 @@
+---
+title: Security model
+parent: Concepts
+nav_order: 2
+---
+
+# Security model
+
+ci-guard assumes that any step of a build may be malicious: a dependency's install script, a compromised action, or the repository's own code. It limits where such a step can send secrets, and shows what it did.
+
+## What holds
+
+| Protection | As long as |
+| --- | --- |
+| Steps reach only what the policy allows | No step becomes root |
+| A build can't loosen its own policy | The policy repository and your copy of the action are only writable by people you trust |
+| Alerts and events on the policy server can't be changed by a job | The server isn't compromised |
+| Someone notices when ci-guard is stopped | You use a policy server with a GitHub App |
+
+## Root inside the VM
+
+On GitHub-hosted runners, the rules run in the same VM as the build. Whoever is root there can switch them off. Enforce mode therefore removes root access from the job, and fails the job if it finds a way that is still open.
+
+This leaves a risk: an unknown hole in the kernel, or in a program that runs as root. If a step gets through one:
+
+- The gateway notices within 40 seconds that monitoring stopped, and closes the network. A step that is root can prevent that too.
+- The policy server gets no more reports and raises `agent-silent`. A step can't stop that, because the server is elsewhere.
+
+For the most valuable secrets, add a layer outside the VM. [GitHub's own firewall](../guides/github-firewall.md) is one.
+
+{: .warning }
+> `privileges: { sudo: true }` and `docker: full` make every step as powerful as root. The rules then only stop programs that don't try to get around them. The job summary says so.
+
+## What it can't stop
+
+- **Sending data to an allowed host.** If a policy allows a host where anyone can store something, a step can send secrets there. Limit such hosts [by method and path](../guides/enforce.md#3-limit-hosts-that-others-can-write-to).
+- **Writing to the job's own repository.** A job can push there, or write to its issues, as far as its token allows. Give the job few `permissions`.
+- **Other names on a shared server.** For a host that isn't decrypted, the proxy sees only the name in the TLS handshake. List the host under `https` to check the name inside too.
+- **The job's log, artifacts and caches.** The runner needs those hosts, so a step can write data there. In a public repository, everyone can read logs and artifacts.
+- **Anything before ci-guard starts**, such as service containers and the setup of actions listed before it.
+- **Harm that needs no network**, such as changing what the build produces. [`source-integrity`](../reference/alerts.md#changed-source-files) reports changed source files, but never blocks.
+
+## Pull requests
+
+- A pull request that edits `.github/ci-policy.yml` doesn't change its own run, because the file is read from the base branch or the default branch.
+- A pull request from the same repository can change its workflow file, and remove ci-guard from it. The policy server then raises [`never-checked-in`](../guides/policy-server.md#notice-jobs-that-skip-ci-guard), if the webhook is set up.
+- A pull request from a fork can't identify itself, so it gets the strict default. GitHub gives it no secrets unless the workflow uses `pull_request_target`.
+
+## Identity tokens
+
+A job needs `id-token: write` to identify itself, and then every step of it can request a token for any service. Check that your cloud accounts trust a specific workflow and branch, and not a whole repository or organization.
+
+## What is stored
+
+The policy server keeps connections, lookups, requests with method, host and path, alerts, and program arguments. It never gets environment variables, headers, bodies or query strings, and secrets in arguments are removed on the runner first. [Privacy](../reference/job-summary.md#privacy) says what can't be recognized.

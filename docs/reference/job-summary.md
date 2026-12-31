@@ -1,0 +1,79 @@
+---
+title: Job summary and report
+parent: Reference
+nav_order: 3
+---
+
+# Job summary and report
+
+At the end of a job, ci-guard adds **ci-guard: network activity** to the job's summary. The same data is available as JSON while the job runs.
+
+## Parts of the summary
+
+| Part | What it has |
+| --- | --- |
+| First lines | The mode, how much was blocked, and the policy with its version |
+| This report is incomplete | What may be missing, and why |
+| Alerts | [Risky actions](alerts.md), with the step and the program |
+| Blocked | What was refused, and the reason |
+| Allowed, but failed | Requests that the policy allows but that didn't work, for example because the host doesn't exist |
+| Connections that enforce mode would block | Only in monitor mode with a policy |
+| Connections by step | TCP, UDP and ICMP over IPv4 and IPv6, from steps, containers, image pulls and image builds |
+| Names outside the policy | Only in monitor mode with a policy |
+| Names looked up without a connection | A lookup can carry data by itself, so check any that look unusual |
+| GitHub runner and VM services | Connections that no step made |
+
+A step marked "(likely)" was matched by time and not by its processes.
+
+## What it leaves out
+
+- Anything before its setup runs: job setup, starting service containers, building container actions, and the setup of actions listed before it.
+- Connections to `127.0.0.1`.
+- Lookups that a program encrypts, such as DNS over HTTPS. The connection itself is listed.
+- Connections that fail before a packet is sent, for example because there is no route.
+- In monitor mode on some hosted runners, connections to `api.github.com`. GitHub runs a proxy for it on the VM, and connections inside the VM are left out. The lookup is listed.
+
+In monitor mode without a policy, the hostname beside an address is one that the same program or step looked up. Many names can share an address, and a program can connect for a different one, so it isn't proof.
+
+## Privacy
+
+Environment variables, request headers, bodies and query strings are never collected. Secrets in program arguments are removed on the runner, before anything is kept or sent.
+
+{: .warning }
+> Some secrets can't be recognized: a short one passed as a plain argument, such as `./deploy.sh hunter2`, about half of the random keys with 16 characters, and 1 in 450 of those with 20. With 32 characters it is fewer than 1 in 10,000. Pass secrets in variables or files.
+
+## The report as JSON
+
+The agent serves these on the socket `/run/ci-guard/agent.sock`. Any process in the job can read them, and none can change anything through them.
+
+| Address | Content |
+| --- | --- |
+| `http://agent/report` | Everything so far, as JSON |
+| `http://agent/summary` | The summary, as Markdown |
+| `http://agent/health` | The state, the policy, and problems so far |
+
+```yaml
+- run: curl -s --unix-socket /run/ci-guard/agent.sock http://agent/report > report.json
+```
+
+| Field | Content |
+| --- | --- |
+| `version` | `1` |
+| `mode`, `policy`, `baseline` | The policy, and how the job compares with earlier runs |
+| `started`, `finished` | When monitoring started, and when the report was made |
+| `gaps` | What may be missing, as sentences |
+| `steps` | `index`, `name` and `start` of each step |
+| `connections` | `protocol`, `address`, `port`, `hosts`, `internal`, `blocked`, `count`, `first` |
+| `lookups` | `name`, `types`, `result`, `found`, `allowed`, `blocked`, `count`, `first` |
+| `requests` | `host`, `address`, `port`, `method`, `path`, `blocked`, `reason`, `count`, `first` |
+| `alerts` | `name`, `high`, `detail`, `blocked`, `count`, `first` |
+
+Entries of the last four also have:
+
+| Field | Content |
+| --- | --- |
+| `steps` | The numbers of the steps that could be responsible |
+| `source` | `step`, `container`, `docker`, `runner` or `system` |
+| `method` | How the step was found: `process`, `client` (it was talking to Docker) or `time` |
+| `program`, `args` | The program, and its arguments without secrets |
+| `container`, `image` | The container, if there was one |

@@ -1,4 +1,7 @@
 # Runs the action on real hosted runners and checks what it reports.
+# GitHub runs an action's setup only if a repository and a ref name it, so the
+# jobs that do test what is on main. To test a branch's own version in them, put
+# its name there for a while. The others use the files of the commit.
 name: e2e
 on:
   push:
@@ -17,7 +20,7 @@ jobs:
       web:
         image: nginx:alpine
     steps:
-      - uses: georgejenkins/musical-spork@claude/github-actions-egress-control-65keke
+      - uses: georgejenkins/musical-spork@main
       - uses: actions/checkout@v4
       - name: Direct connection
         run: curl -sS -o /dev/null https://example.com
@@ -470,7 +473,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: georgejenkins/musical-spork@claude/github-actions-egress-control-65keke
+      - uses: georgejenkins/musical-spork@main
       - name: Kill the agent, then look up names
         run: |
           # The names don't exist, but every query must get an answer. Hosted
@@ -489,7 +492,7 @@ jobs:
     timeout-minutes: 5
     container: node:24-slim
     steps:
-      - uses: georgejenkins/musical-spork@claude/github-actions-egress-control-65keke
+      - uses: georgejenkins/musical-spork@main
       - uses: actions/checkout@v4
       - name: Connect from the job container
         run: |

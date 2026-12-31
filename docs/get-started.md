@@ -1,0 +1,56 @@
+---
+title: Monitor your first job
+nav_order: 2
+---
+
+# Monitor your first job
+
+Add one step to a workflow, run it, and read what the job did. Nothing is blocked, and you don't need a server.
+
+## 1. Add the action
+
+Put it before every other step. Its setup then runs before the setup of any later action.
+
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: georgejenkins/musical-spork@<commit SHA>
+      - uses: actions/checkout@v4
+      - run: npm ci
+```
+
+Replace `<commit SHA>` with the full ID of a commit from the [list of commits](https://github.com/georgejenkins/musical-spork/commits). A branch or tag could change later without you noticing.
+
+## 2. Run the workflow
+
+Push the change, or start the workflow by hand. The log of the step whose name starts with **Pre Run** then says:
+
+```text
+Monitoring since 2026-12-31T02:21:49Z with Tetragon v1.8.0. Nothing is blocked, except hosts on the central blocklist.
+```
+
+If it says "This job is not monitored", the message gives the reason. See [Troubleshooting](troubleshooting.md).
+
+## 3. Read the job summary
+
+Open the run and scroll to **ci-guard: network activity**. This is part of a summary:
+
+| Step | Program | Destination |
+| --- | --- | --- |
+| Run npm ci | `node` | `registry.npmjs.org` `203.0.113.10:443` ×48 |
+| Run ./build.sh | `curl` | `example.com` `203.0.113.80:443` |
+
+It has a table for each kind of finding:
+
+- **Alerts** are risky actions, such as reading the memory of the GitHub runner, which holds the job's secrets.
+- **Connections by step** says which program connected where, and which names it had looked up.
+- **Names looked up without a connection** are worth a look, because a lookup can carry data by itself.
+
+[The job summary](reference/job-summary.md) explains every part, and what it can't show.
+
+## Next
+
+- To block what isn't allowed, make [your own copy of the action](guides/your-copy.md) and connect it to a [policy server](guides/policy-server.md), or use it in [standalone mode](guides/standalone.md).
+- To learn what an alert means, see [Alerts](reference/alerts.md).
