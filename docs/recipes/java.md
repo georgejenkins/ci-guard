@@ -6,6 +6,8 @@ nav_order: 4
 
 # Java
 
+The runner has Temurin 8, 11, 17, 21 and 25. For another version, add `api.adoptium.net`. The download itself comes from GitHub.
+
 ## Maven
 
 `.github/workflows/build.yml`:

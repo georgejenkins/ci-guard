@@ -11,6 +11,21 @@ Most AWS hostnames have the service and the region in them. Allow those that the
 {: .note }
 > Not tested with a real account: the test uses invalid keys, so AWS refuses each request. The policy is in monitor mode. After a run, compare it with what [`ci-guard suggest`](../guides/enforce.md#2-suggest-a-policy) prints, and then set `mode: enforce`.
 
+## Trust only this job
+
+In the trust policy of the role, use this as the `Condition`:
+
+```json
+{
+  "StringEquals": {
+    "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+    "token.actions.githubusercontent.com:sub": "repo:example-org/api:environment:production"
+  }
+}
+```
+
+With `ref:refs/heads/main` in place of the environment, every job on `main` that has `id-token: write` could use the role, and so could every package that it installs. [Jobs that log in or publish](index.md#jobs-that-log-in-or-publish) shows how to set up the environment, and what `sub` is in newer repositories.
+
 ## Deploy a static site
 
 The bucket's name is part of the hostname. ci-guard decrypts these requests, because a program could otherwise ask the same server for another bucket.
@@ -28,6 +43,7 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
+    environment: production
     steps:
       - uses: example-org/ci-guard@<commit SHA>
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,6 +88,7 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
+    environment: production
     steps:
       - uses: example-org/ci-guard@<commit SHA>
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

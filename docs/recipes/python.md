@@ -6,7 +6,7 @@ nav_order: 2
 
 # Python
 
-Packages come from two hosts. Uploads go to a third, `upload.pypi.org`, so steps can't publish anything unless you [allow that too](publish.md#pypi).
+Packages come from two hosts, and these policies only let steps read there. Uploads go to a third, `upload.pypi.org`. Only a job that [publishes](publish.md#pypi) needs it.
 
 ## pip
 
@@ -42,7 +42,12 @@ match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
 mode: enforce
-dns: [pypi.org, files.pythonhosted.org]
+# Steps can install packages, but not publish any.
+https:
+  - host: pypi.org
+    methods: [GET, HEAD]
+  - host: files.pythonhosted.org
+    methods: [GET, HEAD]
 privileges: { sudo: false, docker: none }
 ```
 
@@ -77,7 +82,13 @@ match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
 mode: enforce
-dns: [pypi.org, files.pythonhosted.org, releases.astral.sh]
+dns: [releases.astral.sh]
+# Steps can install packages, but not publish any.
+https:
+  - host: pypi.org
+    methods: [GET, HEAD]
+  - host: files.pythonhosted.org
+    methods: [GET, HEAD]
 privileges: { sudo: false, docker: none }
 ```
 
@@ -116,6 +127,11 @@ match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
 mode: enforce
-dns: [pypi.org, files.pythonhosted.org]
+# Steps can install packages, but not publish any.
+https:
+  - host: pypi.org
+    methods: [GET, HEAD]
+  - host: files.pythonhosted.org
+    methods: [GET, HEAD]
 privileges: { sudo: false, docker: none }
 ```

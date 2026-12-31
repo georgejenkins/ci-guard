@@ -8,9 +8,14 @@ nav_order: 12
 
 Both recipes use trusted publishing: the registry accepts the job's identity, so there is no token to steal.
 
-## npm
+Tools and packages by others run in the `build` job, which can't publish. The `publish` job only uploads the result. Two things keep them apart:
 
-The job that publishes has a policy that covers only your own packages, and it doesn't install any others. That needs a workflow of its own, which the first one calls after the build.
+- **A GitHub environment.** Every step of `build` can request an identity too. The registry refuses it, because only `publish` has the environment. [Set it up](index.md#jobs-that-log-in-or-publish) before the first release.
+- **A policy for each job.** Only the one for `publish` allows uploads. This needs ci-guard `v0.4.0` or later.
+
+A malicious step in `build` can still change the package itself. If you require an approval for the environment, someone can look at the artifact first.
+
+## npm
 
 `.github/workflows/release.yml`:
 
@@ -21,7 +26,7 @@ on:
     tags: ["v*"]
 permissions:
   contents: read
-  id-token: write
+  id-token: write # the server needs to know which job this is
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -31,6 +36,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false # other jobs can write to the cache
       - run: npm ci --no-audit
       - run: npm run build
       - run: npm pack
@@ -40,21 +46,8 @@ jobs:
           path: "*.tgz"
   publish:
     needs: build
-    uses: ./.github/workflows/publish.yml
-```
-
-`.github/workflows/publish.yml`:
-
-```yaml
-name: publish
-on:
-  workflow_call:
-permissions:
-  contents: read
-  id-token: write
-jobs:
-  publish:
     runs-on: ubuntu-24.04
+    environment: npm
     steps:
       - uses: example-org/ci-guard@<commit SHA>
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -64,41 +57,42 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: package
-      - run: npm publish *.tgz --access public
+      - run: npm publish ./*.tgz --access public
 ```
 
-The policy:
+The policy for `publish` covers only your own packages:
 
 ```yaml
 version: 1
 match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/release.yml@refs/tags/v*
-  job_workflow_ref: example-org/api/.github/workflows/publish.yml@refs/tags/v*
+  job: [publish]
 mode: enforce
 https:
   - host: registry.npmjs.org
-    paths: ["/@example-org/*", "/-/npm/v1/oidc/token/exchange/package/@example-org/*"]
+    paths:
+      - /@example-org/*
+      - /-/npm/v1/oidc/token/exchange/package/@example-org/*
+      - /-/package/@example-org/* # whether the package is public, and so gets a provenance
 # npm signs where the package was built, and publishes that.
 dns: [fulcio.sigstore.dev, rekor.sigstore.dev, tuf-repo-cdn.sigstore.dev]
 privileges: { sudo: false, docker: none }
 kill_on: [runner-memory-access, action-changed]
 ```
 
-The `build` job needs a policy too. It is the one for [Node.js](node.md#npm) with this `match`:
+The policy for `build` is the one for [Node.js](node.md#npm) with this `match`:
 
 ```yaml
 match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/release.yml@refs/tags/v*
-  job_workflow_ref: example-org/api/.github/workflows/release.yml@refs/tags/v*
+  job: [build]
 ```
 
-On npmjs.com, name `release.yml` as the trusted publisher, because npm looks at the workflow that calls the other one.
+On npmjs.com, add a trusted publisher to the package, with the workflow `release.yml` and the environment `npm`, and allow it to run `npm publish`. The environment is optional in that form. Without it, npm accepts the identity of `build` too.
 
 ## PyPI
-
-Tools that build a package run in a job that can't publish. On pypi.org, name `release.yml` as the trusted publisher with the environment `pypi`. Then PyPI refuses the identity of the `build` job, because only `publish` has that environment.
 
 `.github/workflows/release.yml`:
 
@@ -109,7 +103,7 @@ on:
     tags: ["v*"]
 permissions:
   contents: read
-  id-token: write
+  id-token: write # the server needs to know which job this is
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -136,21 +130,32 @@ jobs:
       - run: uv publish --trusted-publishing always
 ```
 
-The policy:
+The policy for `publish`:
 
 ```yaml
 version: 1
 match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/release.yml@refs/tags/v*
+  job: [publish]
 mode: enforce
-dns: [pypi.org, files.pythonhosted.org, releases.astral.sh]
+dns: [releases.astral.sh]
 https:
   - host: upload.pypi.org
-    methods: [POST]
-    paths: ["/legacy/"]
+    paths: ["/legacy/", "/_/oidc/*"]
 privileges: { sudo: false, docker: none }
 kill_on: [runner-memory-access, action-changed]
 ```
 
-The policy covers both jobs, and PyPI has one address for the uploads of all projects. A malicious step could bring a token of its own and upload what it found to its own project. GitHub's settings for the environment can require an approval before `publish` runs.
+The policy for `build` is the one for [uv](python.md#uv) with this `match`:
+
+```yaml
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/release.yml@refs/tags/v*
+  job: [build]
+```
+
+On pypi.org, add a trusted publisher to the project, with the workflow `release.yml` and the environment `pypi`.
+
+PyPI has one address for the uploads of all projects, so a step in `publish` could upload to another project with a token of its own. Don't add steps there that run other people's code.

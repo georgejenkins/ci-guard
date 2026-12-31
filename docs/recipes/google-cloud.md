@@ -9,6 +9,16 @@ nav_order: 15
 {: .note }
 > Not tested with a real project: the test uses an invalid token, so Google refuses each request. The policy is in monitor mode. After a run, compare it with what [`ci-guard suggest`](../guides/enforce.md#2-suggest-a-policy) prints, and then set `mode: enforce`.
 
+## Trust only this job
+
+Give the roles that the deployment needs to this principal, and not to one for the whole repository:
+
+```text
+principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/subject/repo:example-org/api:environment:production
+```
+
+The provider has to map `google.subject` to `assertion.sub`. [Jobs that log in or publish](index.md#jobs-that-log-in-or-publish) shows how to set up the environment, and what the subject is in newer repositories.
+
 ## Deploy to Cloud Run
 
 Anyone can push to Artifact Registry with an account of their own, so the policy only allows your project's part of it.
@@ -26,6 +36,7 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
+    environment: production
     steps:
       - uses: example-org/ci-guard@<commit SHA>
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

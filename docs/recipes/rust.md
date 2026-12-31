@@ -36,8 +36,13 @@ match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
 mode: enforce
-dns: [index.crates.io, static.crates.io]
+# Steps can download crates, but not publish any.
+https:
+  - host: index.crates.io
+    methods: [GET, HEAD]
+  - host: static.crates.io
+    methods: [GET, HEAD]
 privileges: { sudo: false, docker: none }
 ```
 
-The runner has a current Rust. If the repository has a `rust-toolchain.toml`, or the job uses `rustup`, add `static.rust-lang.org`.
+The runner has a current Rust. If the repository has a `rust-toolchain.toml`, or the job uses `rustup`, add `static.rust-lang.org` under `dns`.

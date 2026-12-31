@@ -8,7 +8,8 @@ const { RUNNER_TEMP: temp, GITHUB_WORKSPACE: workspace } = process.env
 const here = import.meta.dirname
 const slug = text => text.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 
-// A recipe is a policy, and the workflow before it.
+// A recipe is a policy, and the workflow before it. If each job has a policy, it
+// is the one for the job that publishes. The other is a recipe of its own.
 const recipes = new Map()
 for (const file of globSync('../docs/recipes/*.md', { cwd: here }).sort()) {
   for (const section of readFileSync(path.join(here, file), 'utf8').split(/^## /m).slice(1)) {
@@ -27,21 +28,21 @@ const none = 'curl -sS -o /dev/null -w "%{http_code}\\n"'
 const instead = {
   'containers-build-and-push-an-image': [[' --push .', ` . && ${refused('docker push "ghcr.io/example-org/api:$GITHUB_SHA"')}`]],
   'github-create-a-release': [
-    ['gh release create "$GITHUB_REF_NAME" dist/* --generate-notes', refused('gh release create "$GITHUB_REF_NAME" dist/* --generate-notes')],
-    ['- run: npm run build', `- run: npm run build\n- run: ${none} -X POST "https://uploads.github.com/repos/example-org/api/releases/1/assets?name=x"`],
+    ['- run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes', `- run: ${none} -X POST "https://uploads.github.com/repos/example-org/api/releases/1/assets?name=x"
+- run: ${refused('gh release create "$GITHUB_REF_NAME" dist/* --generate-notes')}`],
   ],
-  'github-deploy-to-pages': [[/- uses: actions\/configure-pages@.*\n/, ''], [/- uses: actions\/deploy-pages@.*\n  id: deploy\n/, '']],
   'github-scan-with-codeql': [[/\/analyze@.*/, '$&\n  with:\n    upload: never']],
   'publish-npm': [
-    [/- uses: actions\/download-artifact.*?name: package\n/s, '- run: npm pack\n'],
-    ['npm publish *.tgz --access public', `env -u ACTIONS_ID_TOKEN_REQUEST_URL npm publish *.tgz --access public --dry-run
+    ['npm publish ./*.tgz --access public', `env -u ACTIONS_ID_TOKEN_REQUEST_URL npm publish ./*.tgz --access public --dry-run
+- run: ${none} https://registry.npmjs.org/-/package/@example-org%2fsample/visibility
 - run: ${none} -X PUT https://registry.npmjs.org/@example-org%2fsample
 - run: ${none} -X POST https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@example-org%2fsample
 - run: ${none} https://fulcio.sigstore.dev/ https://rekor.sigstore.dev/ https://tuf-repo-cdn.sigstore.dev/`],
   ],
   'publish-pypi': [
-    [/- uses: actions\/download-artifact.*?path: dist\n/s, '- run: uv build\n'],
-    ['uv publish --trusted-publishing always', `${none} -X POST https://upload.pypi.org/legacy/`],
+    ['uv publish --trusted-publishing always', `${refused('uv publish --trusted-publishing never --token invalid')}
+- run: ${none} https://upload.pypi.org/_/oidc/audience
+- run: ${none} --json '{"token":"invalid"}' https://upload.pypi.org/_/oidc/mint-token`],
   ],
   aws: [
     [/- uses: aws-actions.*?aws-region: \S+\n/s, `- run: |
@@ -72,6 +73,17 @@ const instead = {
   ]],
 }
 
+// What the job before hands over, in the recipes with two jobs.
+const made = {
+  'github-create-a-release': 'mkdir dist && cp index.js dist/',
+  'publish-npm': 'npm pack',
+  'publish-pypi': 'mkdir dist && tar -czf dist/sample-1.0.0.tar.gz sample-1.0.0',
+}
+
+// The last job is the one that publishes. GitHub's action for Pages can only do
+// that for real, so this one runs the job before it.
+const tested = { 'github-deploy-to-pages': 'build' }
+
 // A cache would hide what a tool downloads. Only npm's tests use one, with a new key
 // each time.
 const uncached = [
@@ -85,9 +97,9 @@ const uncached = [
 const of = id => recipes.get(id) ?? (() => { throw new Error(`no recipe ${id}`) })()
 
 function policy(id) {
-  const { REPOSITORY_ID, WORKFLOW_REF, MODE } = process.env
+  const { REPOSITORY_ID, WORKFLOW_REF, MODE, GITHUB_JOB } = process.env
   const text = of(id).policy
-    .replace(/^match:\n(?: .*\n)+/m, `match:\n  repository_id: "${REPOSITORY_ID}"\n  workflow_ref: ${WORKFLOW_REF}\n`)
+    .replace(/^match:\n(?: .*\n)+/m, match => `match:\n  repository_id: "${REPOSITORY_ID}"\n  workflow_ref: ${WORKFLOW_REF}\n${/^ {2}job:/m.test(match) ? `  job: [${GITHUB_JOB}]\n` : ''}`)
     .replace(/^mode: .*/m, `mode: ${MODE || 'enforce'}`)
     // CodeQL really stores its database, but only on the default branch.
     .replace('/repos/example-org/api/code-scanning/', `/repos/${process.env.GITHUB_REPOSITORY}/code-scanning/`)
@@ -100,11 +112,19 @@ function policy(id) {
 // The steps themselves are GitHub's to run, so this can't be a script.
 function prepare(id) {
   const { workflow } = of(id)
-  let steps = workflow.split(/^ {4}steps:\n/m).at(-1).replace(/^ {6}/gm, '')
-  const items = steps.split(/^(?=- )/m)
+  const jobs = workflow.split(/^jobs:\n/m)[1].split(/^(?= {2}[\w-]+:\n)/m)
+  const job = tested[id] ? jobs.find(j => j.startsWith(`  ${tested[id]}:\n`)) : jobs.at(-1)
+  const stepsOf = j => j.split(/^ {4}steps:\n/m)[1].replace(/^ {6}/gm, '').split(/^(?=- )/m)
+  const items = stepsOf(job)
+  let steps
   if (!items[0].startsWith('- uses: example-org/ci-guard@')) throw new Error(`${id} doesn't start with ci-guard`)
   steps = items.slice(1).filter(s => !s.startsWith('- uses: actions/checkout@')).join('')
   const variables = /^env:\n((?: {2}\w+: .*\n)+)/m.exec(workflow)?.[1].trimEnd().split('\n').map(v => v.trim().replace(/ #.*/, '').replace(': ', '='))
+  steps = steps.replace(/- uses: actions\/download-artifact@(?:.*\n)(?: .*\n)+/, download => {
+    const upload = stepsOf(jobs[0]).find(s => s.startsWith('- uses: actions/upload-artifact@'))
+    const named = step => step.replace(/^ {4}name: .*/m, `    name: ${id}-${process.env.MODE}`)
+    return `- run: ${made[id]}\n${named(upload)}    retention-days: 1\n- run: rm -rf dist *.tgz\n${named(download)}`
+  })
   if (variables) steps = `- run: printf '%s\\n' ${variables.map(v => `'${v}'`).join(' ')} >> "$GITHUB_ENV"\n${steps}`
   for (const [from, to] of [...(/^(aws|kubernetes)-/.test(id) ? instead.aws : []), ...(instead[id] ?? [])]) {
     const changed = steps.replace(from, typeof to === 'string' && typeof from === 'string' ? () => to : to)

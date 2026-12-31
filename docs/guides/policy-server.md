@@ -111,7 +111,7 @@ permissions:
 ```
 
 {: .warning }
-> With `id-token: write`, every step of the job can request a token for any service. Check first that your cloud accounts trust specific workflows and not a whole repository.
+> With `id-token: write`, every step of the job can request a token for any service. Check first that your cloud accounts trust [only the jobs that need them](../recipes/index.md#jobs-that-log-in-or-publish), and not a whole repository.
 
 A job without this permission gets the [strict default](../reference/policy-file.md#the-strict-default).
 

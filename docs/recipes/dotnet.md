@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
       - run: dotnet restore
       - run: dotnet build --no-restore
       - run: dotnet test --no-build
@@ -42,7 +42,11 @@ match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
 mode: enforce
-dns: [api.nuget.org, builds.dotnet.microsoft.com]
+dns: [builds.dotnet.microsoft.com]
+# Steps can install packages, but not publish any.
+https:
+  - host: api.nuget.org
+    methods: [GET, HEAD]
 privileges: { sudo: false, docker: none }
 ```
 

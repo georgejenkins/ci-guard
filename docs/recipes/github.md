@@ -10,7 +10,7 @@ These need few hosts or none, because every job can write to its own repository.
 
 ## Create a release
 
-Files of a release go to a host of their own.
+Tools and packages by others run in the `build` job, whose token can only read. The `release` job's token can write to the repository, so that job only uploads the result. Files of a release go to a host of their own.
 
 `.github/workflows/release.yml`:
 
@@ -21,19 +21,36 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
   id-token: write # the server needs to know which job this is
 jobs:
-  release:
+  build:
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
+          package-manager-cache: false # other jobs can write to the cache
       - run: npm ci --no-audit
       - run: npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files
+          path: dist
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files
+          path: dist
       - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,23 +59,31 @@ jobs:
 ```
 {% endraw %}
 
-The policy:
+The policy for `release`. A policy for one job needs ci-guard `v0.4.0` or later.
 
 ```yaml
 version: 1
 match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/release.yml@refs/tags/v*
+  job: [release]
 mode: enforce
 https:
-  - host: registry.npmjs.org
-    methods: [GET, HEAD]
   - host: uploads.github.com
     methods: [POST]
     paths: ["/repos/example-org/api/releases/*"]
 privileges: { sudo: false, docker: none }
-# A release has valuable secrets, so end the job as soon as one of these is seen.
+# This job can change the repository, so end it as soon as one of these is seen.
 kill_on: [runner-memory-access, action-changed]
+```
+
+The policy for `build` is the one for [Node.js](node.md#npm) with this `match`:
+
+```yaml
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/release.yml@refs/tags/v*
+  job: [build]
 ```
 
 ## Deploy to Pages
@@ -73,27 +98,34 @@ on:
     branches: [main]
 permissions:
   contents: read
-  pages: write
-  id-token: write
+  id-token: write # the server needs to know which job this is
 jobs:
-  pages:
+  build:
     runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: example-org/ci-guard@<commit SHA>
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with:
-          path: site
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: deploy
 ```
 {% endraw %}
 
-The policy:
+The policy covers both jobs:
 
 ```yaml
 version: 1
@@ -106,7 +138,7 @@ dns: []
 privileges: { sudo: false, docker: none }
 ```
 
-If a step builds the site, add the hosts of that tool, such as those for [Node.js](node.md) or [Ruby](ruby.md).
+If a tool makes the site, run it in `build`, because `deploy` can change what the site shows. Then give `build` [a policy of its own](index.md#combine-recipes) with the hosts of that tool, such as those for [Node.js](node.md) or [Ruby](ruby.md).
 
 ## Scan with CodeQL
 

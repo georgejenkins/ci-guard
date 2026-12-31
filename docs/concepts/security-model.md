@@ -52,7 +52,7 @@ For the most valuable secrets, add a layer outside the VM. [GitHub's own firewal
 
 ## Identity tokens
 
-With a policy server, a job needs `id-token: write` to identify itself, and then every step of it can request a token for any service. Check that your cloud accounts trust a specific workflow and branch, and not a whole repository or organization.
+With a policy server, a job needs `id-token: write` to identify itself, and then every step of it can request a token for any service. Cloud accounts and registries should trust only the job that needs them, and not a whole repository or branch. [Jobs that log in or publish](../recipes/index.md#jobs-that-log-in-or-publish) shows how.
 
 ## What is stored
 

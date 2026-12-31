@@ -51,16 +51,19 @@ dns:
   - production.cloudfront.docker.com
   - production.cloudflare.docker.com
   - docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
-  # For RUN npm ci in the Dockerfile.
-  - registry.npmjs.org
 https:
   - host: ghcr.io
     paths: ["/token", "/v2/", "/v2/example-org/*"]
+  # For RUN npm ci in the Dockerfile. It can install packages, but not publish any.
+  - host: registry.npmjs.org
+    methods: [GET, HEAD]
+build_proxy: true
 privileges: { sudo: false, docker: build }
+kill_on: [runner-memory-access, action-changed]
 ```
 
 - Leave out `docker/setup-buildx-action`. `docker build` already uses BuildKit, [without root](../guides/containers.md#build-an-image).
-- `RUN` steps don't trust ci-guard's certificate, so list the hosts that they need under `dns`, or turn on [`build_proxy`](../guides/containers.md#build-an-image).
+- With [`build_proxy`](../guides/containers.md#build-an-image), `RUN` steps can reach hosts under `https`. The job log then shows the URLs that they request, with their query strings. Without it, list what they need under `dns`.
 
 ## Test with a database
 

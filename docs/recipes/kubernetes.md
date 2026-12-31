@@ -23,6 +23,7 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
+    environment: production
     steps:
       - uses: example-org/ci-guard@<commit SHA>
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,4 +53,5 @@ kill_on: [runner-memory-access, action-changed]
 ```
 
 - List the API server under `dns`, not under `https`. `kubectl` and Helm trust only the cluster's own certificate, so they refuse a decrypted connection.
+- The role should [trust only this job](aws.md#trust-only-this-job).
 - For a chart from a repository, add its host. Charts on GitHub Pages are at a name such as `example-org.github.io`.

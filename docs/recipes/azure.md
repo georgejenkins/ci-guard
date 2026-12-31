@@ -9,6 +9,12 @@ nav_order: 16
 {: .note }
 > Only the login is tested, with an invalid account. The policy is in monitor mode. After a run, compare it with what [`ci-guard suggest`](../guides/enforce.md#2-suggest-a-policy) prints, and then set `mode: enforce`.
 
+## Trust only this job
+
+In the app registration, add a federated credential for GitHub with the entity type **Environment** and the name `production`. Its subject is then `repo:example-org/api:environment:production`. With the type **Branch**, every job on that branch that has `id-token: write` could log in, and so could every package that it installs.
+
+[Jobs that log in or publish](index.md#jobs-that-log-in-or-publish) shows how to set up the environment, and what the subject is in newer repositories.
+
 ## Deploy to App Service
 
 `.github/workflows/deploy.yml`:
@@ -26,6 +32,7 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
+    environment: production
     steps:
       - uses: example-org/ci-guard@<commit SHA>
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
