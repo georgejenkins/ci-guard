@@ -166,7 +166,7 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 	if h := a.getHealth(); h.Policy != nil {
 		a.monitor.SetPolicy(*h.Policy, a.policy)
 	}
-	if err := a.protect(startCtx, config); err != nil {
+	if err := a.protect(startCtx, config, setup.Workspace); err != nil {
 		return err
 	}
 	if a.policy != nil && slices.Contains(a.policy.Tetragon, policy.SourcePolicy) {

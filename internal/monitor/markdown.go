@@ -25,6 +25,7 @@ var alertText = map[string]string{
 	policy.AlertRawSocket:     "Opened a raw network socket",
 	policy.AlertTampering:     "Interfered with ci-guard",
 
+	policy.AlertActionChanged:  "Changed an action or a runner program that later steps use",
 	policy.AlertSourceChanged:  "Changed a source file after it was checked out",
 	policy.AlertNewDestination: "Used a destination that earlier runs didn't",
 }
@@ -154,12 +155,13 @@ type alertRow struct {
 	details []string
 }
 
-// grouped makes one row of the files that a program changed in a step.
+// grouped makes one row of the files that a program changed in a step, or tried
+// to change.
 func grouped(list []ReportAlert) (out []alertRow) {
 	index := make(map[string]int)
 	for _, a := range list {
-		if a.Name == policy.AlertSourceChanged {
-			k := strings.Join([]string{stepsKey(a.Steps), a.Container, a.Program, string(a.Source)}, "\x00")
+		if a.Name == policy.AlertSourceChanged || a.Name == policy.AlertActionChanged {
+			k := strings.Join([]string{a.Name, strconv.FormatBool(a.Blocked), stepsKey(a.Steps), a.Container, a.Program, string(a.Source)}, "\x00")
 			if i, ok := index[k]; ok {
 				if !slices.Contains(out[i].details, a.Detail) {
 					out[i].details = append(out[i].details, a.Detail)

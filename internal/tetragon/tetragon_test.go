@@ -288,6 +288,30 @@ func TestPolicies(t *testing.T) {
 		t.Errorf("got %+v", egress)
 	}
 
+	p.Files = &Files{Inodes: []uint64{7, 1 << 40}, Devices: []uint32{Device(8<<8 | 1)}}
+	for _, block := range []bool{false, true} {
+		p.Files.Block = block
+		if list, err = p.policies(); err != nil || len(list) != 3 {
+			t.Fatalf("got %d policies, %v", len(list), err)
+		}
+		mode, options, action := tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, 0, "Post"
+		if block {
+			mode, options, action = tetragon.TracingPolicyMode_TP_MODE_ENFORCE, 2, "Override"
+		}
+		doc := parse(t, list[1])
+		if list[1].name != runnerPolicy || list[1].mode != mode || len(doc.Spec.Options) != options || len(doc.Spec.Kprobes) != 4 {
+			t.Errorf("got %+v", doc)
+		}
+		for _, k := range doc.Spec.Kprobes {
+			for _, s := range k.Selectors {
+				if !slices.Equal(s.MatchPIDs[0].Values, p.RunnerPIDs) || len(s.MatchActions) != 1 || s.MatchActions[0].Action != action ||
+					!slices.Equal(s.MatchArgs[0].Values, []string{"7", "1099511627776"}) || !slices.Equal(s.MatchArgs[1].Values, []string{"8388609"}) {
+					t.Errorf("%s: got %+v", k.Call, s)
+				}
+			}
+		}
+	}
+
 	for name, change := range map[string]func(p *Protection){
 		"path that changes the policy": func(p *Protection) { p.RunnerRoot = "/x\"\n- evil" },
 		"no runner":                    func(p *Protection) { p.RunnerPIDs = nil },
@@ -299,6 +323,29 @@ func TestPolicies(t *testing.T) {
 				t.Errorf("%s: accepted", name)
 			}
 		}
+	}
+}
+
+func TestRunnerFileEvents(t *testing.T) {
+	var got []string
+	h := &Handler{Monitor: monitor.New(runnerlog.New(), time.Now(), nil)}
+	files := &Files{Block: true, Changed: func(_ time.Time, chain monitor.Chain, blocked bool, paths ...string) {
+		got = append(got, fmt.Sprintln(chain[0].PID, chain[0].Args, blocked, paths))
+	}}
+	dentry := func(path string) *tetragon.KprobeArgument {
+		return &tetragon.KprobeArgument{Arg: &tetragon.KprobeArgument_PathArg{PathArg: &tetragon.KprobePath{Path: path}}}
+	}
+	send := func(function string, action tetragon.KprobeAction, args ...*tetragon.KprobeArgument) {
+		ev := event(function, process(7, "/usr/bin/curl", "-u me:hunter2"), args...)
+		ev.GetProcessKprobe().PolicyName, ev.GetProcessKprobe().Action = runnerPolicy, action
+		h.Handle(ev)
+	}
+	send("security_file_open", tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE, dentry("/a")) // not expected yet
+	h.Protect(&Protection{Files: files})
+	send("security_file_open", tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE, dentry("/a"))
+	send("security_inode_rename", tetragon.KprobeAction_KPROBE_ACTION_POST, dentry("/a"), dentry("/b"))
+	if want := []string{"7 -u *** true [/a]\n", "7 -u *** false [/a /b]\n"}; !slices.Equal(got, want) {
+		t.Errorf("got %q", got)
 	}
 }
 

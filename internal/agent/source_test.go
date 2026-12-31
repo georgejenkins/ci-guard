@@ -48,7 +48,7 @@ func TestSources(t *testing.T) {
 	watcher := new(fakeWatcher)
 	s := &sources{
 		monitor: m, tetragon: watcher, runner: []int{runnerProcess.PID}, folder: folder, inner: inner, log: io.Discard, wake: make(chan struct{}, 1),
-		trees: make(map[string]*tree), files: make(map[string]*tree), reported: make(map[string]bool), each: make(map[string]int),
+		trees: make(map[string]*tree), files: make(map[string]*tree), reported: make(map[string]bool), limit: newAlertLimit(),
 	}
 	details := func() (list []string) {
 		for _, a := range m.Report(time.Now()).Alerts {

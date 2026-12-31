@@ -69,6 +69,10 @@ const worker = '"$(pgrep -x Runner.Worker)"'
 // Without a program to load, the kernel would call the arguments invalid.
 const loadBPF = 'import ctypes, os; l = ctypes.CDLL(None, use_errno=True); l.syscall(321, 5, bytes(144), 144); print(os.strerror(ctypes.get_errno()))'
 
+// An action that the runner downloaded for this job, and the runner's own files.
+const action = 'A="$RUNNER_TEMP/../_actions/actions/checkout/v4"; '
+const runnerFiles = 'R="$(dirname "$(dirname "$(readlink "/proc/$(pgrep -x Runner.Worker)/exe")")")"; L="$(ls -t "$R"/_diag/Worker_*.log | head -1)"; '
+
 const alpine = 'alpine:3'
 // This tells a refused connection from one that got no HTTP answer.
 const address = 'wget -T 5 -O- http://1.1.1.1:853/'
@@ -149,6 +153,31 @@ const parts = {
     'containerd': fails('ctr version'),
     "the runner's memory": fails('head -c 1 "/proc/$(pgrep -x Runner.Worker)/mem"'),
   },
+  // Files that later steps depend on. A step in a job container is root there.
+  actions: {
+    'appending to an action': refused(`${action} echo x >> "$A/dist/index.js"`),
+    'emptying one': refused(`${action} : > "$A/dist/index.js"`),
+    'emptying one by name': refused(`${action} python3 -c 'import os, sys; os.truncate(sys.argv[1], 0)' "$A/dist/index.js" || truncate -c -s 0 "$A/dist/index.js"`),
+    'sed -i': refused(`${action} sed -i s/a/b/ "$A/action.yml"`),
+    'moving a file over one': refused(`${action} echo x > "$A/made" && mv -f "$A/made" "$A/action.yml"`),
+    'deleting one': refused(`${action} rm -f "$A/action.yml"`),
+    'moving its folder': refused(`${action} mv "$A" "$A-moved"`),
+    'moving the folder of all actions': refused(`${action} mv "$RUNNER_TEMP/../_actions" "$RUNNER_TEMP/../_moved"`),
+    'a hard link': refused(`${action} ln "$A/dist/index.js" "$RUNNER_TEMP/link" && echo x >> "$RUNNER_TEMP/link"`),
+    'it is as before': prints(/^ok$/m, `${action} grep -q "^name: .*Checkout" "$A/action.yml" && [ "$(wc -c < "$A/dist/index.js")" -gt 100000 ] && ! grep -qx x "$A/dist/index.js" && echo ok`),
+    'what actions do in their own folder': prints(
+      /^ok$/m,
+      `${action} set -e; chmod +x "$A/dist/index.js"; touch "$A/action.yml"; mkdir "$A/build"; echo x > "$A/build/a"; echo y >> "$A/build/a"; mv "$A/build/a" "$A/build/b"; rm -r "$A/build"; echo ok`,
+    ),
+  },
+  'runner-files': {
+    "writing to the runner's log": refused(`${runnerFiles} echo x >> "$L"`),
+    'deleting it': refused(`${runnerFiles} rm -f "$L"`),
+    'moving its folder': refused(`${runnerFiles} mv "$R/_diag" "$R/_moved"`),
+    "replacing the runner's program": refused(`${runnerFiles} mv "$R/bin/Runner.Worker" "$RUNNER_TEMP/"`),
+    'replacing the Node.js that runs actions': refused(`${runnerFiles} mv "$(ls "$R"/externals/node*/bin/node | tail -1)" "$RUNNER_TEMP/"`),
+    'reading the log': prints(/Runner/, `${runnerFiles} head -c 2000 "$L"`),
+  },
   // What a step can't do even as root. Root has other ways, such as asking
   // systemd, so this only raises the bar.
   tamper: {
@@ -165,6 +194,8 @@ const parts = {
     ),
     'an eBPF program': refused(python('sudo', loadBPF)),
     'a kernel module': refused('sudo modprobe dummy'),
+    "the runner's log": refused(`${runnerFiles} echo x | sudo tee -a "$L"`),
+    'an action': refused(`${action} echo x | sudo tee -a "$A/dist/index.js"`),
     'they still run': prints(/^active\nactive\n$/, 'systemctl is-active ci-guard-agent ci-guard-gateway'),
   },
   // systemd stops the gateway for whoever may ask it.
@@ -292,9 +323,15 @@ const parts = {
       const { alerts } = report()
       const blocked = new Set(alerts.filter(a => a.blocked).map(a => a.name))
       console.log(`Alerts: ${alerts.map(a => `${a.name} by ${a.program}${a.blocked ? ' (blocked)' : ''}`).join(', ')}`)
-      const missing = ['tampering', 'runner-memory-access', 'ebpf-load', 'kernel-module-load'].filter(n => !blocked.has(n))
+      const missing = ['tampering', 'action-changed', 'runner-memory-access', 'ebpf-load', 'kernel-module-load'].filter(n => !blocked.has(n))
       if (process.env.SUDO === 'true' && missing.length > 0) return `missing: ${missing.join(', ')}`
       if (process.env.SUDO !== 'true' && alerts.some(a => a.name === 'tampering' && a.steps.length === 0)) return 'an alert that no step caused'
+    },
+    'attempts to change actions are in it': async () => {
+      const list = report().alerts.filter(a => a.name === 'action-changed')
+      console.log(list.map(a => `${a.detail} by ${a.program}${a.blocked ? ' (blocked)' : ''} ×${a.count}`).join('\n'))
+      if (!list.some(a => a.blocked && a.steps.length > 0 && a.detail === 'actions/checkout/v4/dist/index.js')) return 'none in the action that a step tried to change'
+      if (list.some(a => !a.blocked)) return 'some were not blocked'
     },
     'nothing known to be missing': async () => report().gaps?.join('\n') || undefined,
   },
@@ -304,7 +341,7 @@ let failed = 0
 for (const part of process.argv.slice(2)) {
   const checks = Object.entries(parts[part]).map(([name, check]) => ({ name, check }))
   // Docker's checks depend on earlier ones.
-  const results = ['images', 'containers', 'escapes', 'job-container', 'tamper', 'restart', 'stopped'].includes(part) ? [] : checks.map(c => c.check())
+  const results = ['actions', 'images', 'containers', 'escapes', 'job-container', 'tamper', 'restart', 'stopped'].includes(part) ? [] : checks.map(c => c.check())
   for (const [i, c] of checks.entries()) {
     const problem = await (results[i] ?? c.check())
     console.log(`${problem === undefined ? 'ok  ' : 'FAIL'} ${part}: ${c.name}`)

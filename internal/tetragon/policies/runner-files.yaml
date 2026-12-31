@@ -1,0 +1,137 @@
+# Notices changes to files that later steps depend on: the actions that the
+# runner downloaded, its own programs and its log. In enforce mode it also stops
+# them. Only the runner itself may change them.
+#
+# security_file_open: opening one for writing. Mode bit 2 is FMODE_WRITE.
+# security_inode_setattr: changing its size. Attribute bit 8 is ATTR_SIZE.
+#                Other changes, such as chmod +x, are common and harmless.
+# security_inode_rename: moving one or its folder away, or something over it.
+# security_inode_unlink: deleting one.
+#
+# The files are known by their inode numbers, so a hard link, another mount or a
+# container's path makes no difference. {{INODES}} are those of the files and of
+# the folders that lead to them, and {{DEVICES}} their file systems.
+# {{RUNNER_PIDS}} are the runner's process IDs. {{OPTIONS}} and {{ACTION}} depend
+# on whether changes are stopped.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "ci-guard-runner-files"
+spec:
+  options: [{{OPTIONS}}]
+  kprobes:
+  - call: "security_file_open"
+    syscall: false
+    args:
+    - index: 0
+      type: "dentry"
+      resolve: "f_path.dentry"
+    - index: 0
+      type: "uint64"
+      resolve: "f_inode.i_ino"
+    - index: 0
+      type: "uint32"
+      resolve: "f_inode.i_sb.s_dev"
+    - index: 0
+      type: "uint32"
+      resolve: "f_mode"
+    selectors:
+    - matchPIDs: &others
+      - operator: NotIn
+        followForks: false
+        isNamespacePID: false
+        values: [{{RUNNER_PIDS}}]
+      matchArgs:
+      - args: [1]
+        operator: "InMap"
+        values: &inodes [{{INODES}}]
+      - args: [2]
+        operator: "InMap"
+        values: &devices [{{DEVICES}}]
+      - args: [3]
+        operator: "Mask"
+        values: ["2"]
+      matchActions: &action [{{ACTION}}]
+  - call: "security_inode_setattr"
+    syscall: false
+    args:
+    - index: 1
+      type: "dentry"
+    - index: 1
+      type: "uint64"
+      resolve: "d_inode.i_ino"
+    - index: 1
+      type: "uint32"
+      resolve: "d_sb.s_dev"
+    - index: 2
+      type: "uint32"
+      resolve: "ia_valid"
+    selectors:
+    - matchPIDs: *others
+      matchArgs:
+      - args: [1]
+        operator: "InMap"
+        values: *inodes
+      - args: [2]
+        operator: "InMap"
+        values: *devices
+      - args: [3]
+        operator: "Mask"
+        values: ["8"]
+      matchActions: *action
+  - call: "security_inode_rename"
+    syscall: false
+    args:
+    - index: 1
+      type: "dentry"
+    - index: 3
+      type: "dentry"
+    - index: 1
+      type: "uint64"
+      resolve: "d_inode.i_ino"
+    - index: 3
+      type: "uint64"
+      resolve: "d_inode.i_ino"
+    - index: 1
+      type: "uint32"
+      resolve: "d_sb.s_dev"
+    selectors:
+    - matchPIDs: *others
+      matchArgs:
+      - args: [2]
+        operator: "InMap"
+        values: *inodes
+      - args: [4]
+        operator: "InMap"
+        values: *devices
+      matchActions: *action
+    - matchPIDs: *others
+      matchArgs:
+      - args: [3]
+        operator: "InMap"
+        values: *inodes
+      - args: [4]
+        operator: "InMap"
+        values: *devices
+      matchActions: *action
+  - call: "security_inode_unlink"
+    syscall: false
+    args:
+    - index: 1
+      type: "dentry"
+    - index: 1
+      type: "uint64"
+      resolve: "d_inode.i_ino"
+    - index: 1
+      type: "uint32"
+      resolve: "d_sb.s_dev"
+    selectors:
+    - matchPIDs: *others
+      matchArgs:
+      - args: [1]
+        operator: "InMap"
+        values: *inodes
+      - args: [2]
+        operator: "InMap"
+        values: *devices
+      matchActions: *action

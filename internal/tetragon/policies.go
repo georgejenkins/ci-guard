@@ -11,10 +11,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/cilium/tetragon/api/v1/tetragon"
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/sys/unix"
+
+	"github.com/georgejenkins/ci-guard/internal/monitor"
 )
 
 //go:embed policies/*.yaml
@@ -28,6 +32,7 @@ const (
 	egressPolicy      = "ci-guard-proxy-only-egress"
 	checkoutPolicy    = "ci-guard-source-checkout"
 	filesPolicy       = "ci-guard-source-files" // with a number
+	runnerPolicy      = "ci-guard-runner-files"
 )
 
 // tracingPolicy is one of Tetragon's policies.
@@ -68,6 +73,37 @@ type Protection struct {
 	// Addresses.
 	Egress    bool
 	Addresses []netip.Prefix
+	// Files is nil if there are none to protect.
+	Files *Files
+}
+
+// Files are those that only the runner may change.
+type Files struct {
+	// Inodes are the numbers of the files, and of the folders that lead to
+	// them. Devices are their file systems, as Device returns them.
+	Inodes  []uint64
+	Devices []uint32
+	// Block stops others. Without it, there are only alerts.
+	Block bool
+	// Changed is called when a process other than the runner is about to change
+	// one, or was stopped. It gets both names if the file is moved.
+	Changed func(t time.Time, chain monitor.Chain, blocked bool, paths ...string)
+}
+
+// Device returns the kernel's own number for a device that stat returned.
+func Device(st uint64) uint32 { return unix.Major(st)<<20 | unix.Minor(st) }
+
+func (f *Files) policy(runner []int) (tracingPolicy, error) {
+	mode, options, action := tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, "", "action: Post"
+	if f.Block {
+		mode = tetragon.TracingPolicyMode_TP_MODE_ENFORCE
+		options = `{name: "policy-mode", value: "enforce"}, {name: "disable-kprobe-multi", value: "1"}`
+		action = "action: Override, argError: -1"
+	}
+	return read(runnerPolicy, "runner-files", mode, map[string]string{
+		"OPTIONS": options, "ACTION": "{" + action + "}",
+		"RUNNER_PIDS": numbers(runner, "%d"), "INODES": numbers(f.Inodes, `"%d"`), "DEVICES": numbers(f.Devices, `"%d"`),
+	})
 }
 
 func (p *Protection) policies() ([]tracingPolicy, error) {
@@ -88,8 +124,14 @@ func (p *Protection) policies() ([]tracingPolicy, error) {
 	if err == nil && !p.Secrets {
 		secrets, err = secrets.withoutBlocking()
 	}
+	list := []tracingPolicy{secrets}
+	if err == nil && p.Files != nil {
+		var files tracingPolicy
+		files, err = p.Files.policy(p.RunnerPIDs)
+		list = append(list, files)
+	}
 	if err != nil || !p.Egress {
-		return []tracingPolicy{secrets}, err
+		return list, err
 	}
 	var addresses []string
 	for _, a := range p.Addresses {
@@ -102,7 +144,7 @@ func (p *Protection) policies() ([]tracingPolicy, error) {
 	egress, err := read(egressPolicy, "proxy-only-egress", tetragon.TracingPolicyMode_TP_MODE_ENFORCE, map[string]string{
 		"AGENT": strconv.Itoa(p.Guard[0]), "ADDRESSES": strings.Join(addresses, ", "),
 	})
-	return []tracingPolicy{secrets, egress}, err
+	return append(list, egress), err
 }
 
 // withoutBlocking leaves out what blocks. Tetragon's own monitor mode would do
@@ -184,7 +226,7 @@ func watchFiles(number int, files, folders []string) (list []tracingPolicy, err 
 	return list, nil
 }
 
-func numbers(list []int, format string) string {
+func numbers[T any](list []T, format string) string {
 	var out []string
 	for _, n := range list {
 		out = append(out, fmt.Sprintf(format, n))

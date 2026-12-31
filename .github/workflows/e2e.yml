@@ -163,6 +163,9 @@ jobs:
       - name: Becoming root
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: node e2e/enforce.mjs root
+      - name: Files of the runner
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/enforce.mjs actions runner-files
       - name: Images
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: node e2e/enforce.mjs images
@@ -320,7 +323,7 @@ jobs:
         run: node e2e/enforce.mjs allowed github
       - name: Blocked
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
-        run: node e2e/enforce.mjs job-container
+        run: node e2e/enforce.mjs job-container actions
       - name: Report
         if: always()
         run: |

@@ -3,5 +3,5 @@
 version: 1
 mode: monitor
 dns: [registry.npmjs.org, pypi.org, files.pythonhosted.org]
-tetragon: [proxy-only-egress, protect-secrets]
+tetragon: [proxy-only-egress, protect-secrets, protect-actions]
 privileges: { sudo: false, docker: build }

@@ -24,11 +24,7 @@ import (
 )
 
 const (
-	// A formatter can change thousands of files. These limits leave room for
-	// other alerts.
-	maxPerProcess = 20
-	maxPerJob     = 500
-	maxTrees      = 100
+	maxTrees = 100
 	// treeInterval is how often the files themselves are compared.
 	treeInterval = 30 * time.Second
 	// indexDelay is how long a new index may take to be in place after the
@@ -59,9 +55,8 @@ type sources struct {
 	trees    map[string]*tree // by the path of the index in events
 	files    map[string]*tree // by their path in events; folders too
 	reported map[string]bool  // files with an alert, by their path in events
-	each     map[string]int   // alerts by exec ID
-	alerts   int              // all of them
-	watched  int              // names that Tetragon knows
+	limit    alertLimit
+	watched  int // names that Tetragon knows
 }
 
 // tree is a work tree that git filled.
@@ -83,7 +78,7 @@ func newSources(m *monitor.Monitor, t *tetragon.Tetragon, runner []int, folder s
 	}
 	return &sources{
 		monitor: m, tetragon: t, runner: runner, folder: folder, inner: innerPath(string(mounts), folder), log: log,
-		wake: make(chan struct{}, 1), trees: make(map[string]*tree), files: make(map[string]*tree), reported: make(map[string]bool), each: make(map[string]int),
+		wake: make(chan struct{}, 1), trees: make(map[string]*tree), files: make(map[string]*tree), reported: make(map[string]bool), limit: newAlertLimit(),
 	}, nil
 }
 
@@ -191,13 +186,12 @@ func (s *sources) alert(t time.Time, chain monitor.Chain, name string) {
 	if len(chain) > 0 {
 		id = chain[0].ExecID
 	}
-	if s.alerts++; s.alerts > maxPerJob {
+	named, known := s.limit.next(id)
+	if !known {
 		chain = nil
-	} else {
-		s.each[id]++
 	}
-	detail := "more files"
-	if s.alerts <= maxPerJob && s.each[id] <= maxPerProcess {
+	detail := moreFiles
+	if named {
 		detail = redact.Text(strings.TrimPrefix(name, s.inner+"/"))
 	}
 	if len(chain) > 0 {

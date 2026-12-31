@@ -7,5 +7,5 @@ match:
   event_name: [pull_request]
 mode: enforce
 dns: [registry.npmjs.org]
-tetragon: [proxy-only-egress, protect-secrets]
+tetragon: [proxy-only-egress, protect-secrets, protect-actions]
 privileges: { sudo: false, docker: none }

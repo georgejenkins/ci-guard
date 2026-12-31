@@ -34,7 +34,7 @@ func StrictDefault() Effective {
 		Mode:     ModeEnforce,
 		DNS:      []string{},
 		HTTPS:    []HTTPSRule{},
-		Tetragon: []string{"proxy-only-egress", "protect-secrets"},
+		Tetragon: []string{EgressPolicy, SecretsPolicy, ActionsPolicy},
 		Docker:   DockerBuild,
 		KillOn:   []string{},
 	}

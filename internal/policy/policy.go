@@ -82,11 +82,13 @@ type Privileges struct {
 }
 
 // TetragonPolicies are the names allowed under tetragon.
-var TetragonPolicies = []string{EgressPolicy, SecretsPolicy, SourcePolicy}
+var TetragonPolicies = []string{EgressPolicy, SecretsPolicy, ActionsPolicy, SourcePolicy}
 
 const (
 	EgressPolicy  = "proxy-only-egress"
 	SecretsPolicy = "protect-secrets"
+	// ActionsPolicy also covers the runner's own programs and its log.
+	ActionsPolicy = "protect-actions"
 	// SourcePolicy only raises alerts, whatever the mode is.
 	SourcePolicy = "source-integrity"
 )
@@ -100,6 +102,7 @@ var Alerts = []string{
 	AlertCredentials,
 	AlertRawSocket,
 	AlertTampering,
+	AlertActionChanged,
 	AlertSourceChanged,
 	AlertNewDestination,
 }
@@ -112,6 +115,9 @@ const (
 	AlertCredentials   = "credential-access"
 	AlertRawSocket     = "raw-socket"
 	AlertTampering     = "tampering"
+	// AlertActionChanged means that a step changed an action that the runner
+	// had downloaded, or one of the runner's programs. Later steps use both.
+	AlertActionChanged = "action-changed"
 	// AlertSourceChanged means that a file from the repository was changed after
 	// it was checked out.
 	AlertSourceChanged = "source-changed"

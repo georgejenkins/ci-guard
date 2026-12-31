@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,8 +27,9 @@ import (
 )
 
 // protect loads the Tetragon policies that can block. They do so if the job's
-// policy lists them and is in enforce mode.
-func (a *agent) protect(ctx context.Context, c *gateway.Config) error {
+// policy lists them and is in enforce mode. workspace is the folder that the job
+// builds in.
+func (a *agent) protect(ctx context.Context, c *gateway.Config, workspace string) error {
 	p := &tetragon.Protection{
 		Runner: []string{a.runner.exe}, RunnerRoot: a.runner.root, RunnerPIDs: a.runner.pids,
 		Guard: []int{os.Getpid(), a.tetragon.PID()},
@@ -52,8 +55,37 @@ func (a *agent) protect(ctx context.Context, c *gateway.Config) error {
 			return err
 		}
 	}
+	block := a.isEnforced() && slices.Contains(c.Policy.Tetragon, policy.ActionsPolicy)
+	files, err := a.runnerFiles(workspace)
+	if err != nil && block {
+		return fmt.Errorf("finding the runner's files: %w", err)
+	} else if err != nil {
+		a.problem("Changes to the downloaded actions and to the runner's log are not reported.")
+		fmt.Fprintln(a.log, "finding the runner's files:", err)
+	} else {
+		p.Files = files.rules(block)
+	}
 	a.handler.Protect(p)
-	return a.tetragon.Protect(ctx, p)
+	if err := a.tetragon.Protect(ctx, p); err != nil || !block {
+		return err
+	}
+	return checkRunnerFiles(a.runner)
+}
+
+func (a *agent) runnerFiles(workspace string) (*runnerFiles, error) {
+	if !filepath.IsAbs(workspace) {
+		return nil, errors.New("the action didn't say where the job's workspace is")
+	}
+	mounts, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return nil, err
+	}
+	// The workspace is work/repository/repository.
+	f, err := findRunnerFiles(a.monitor, a.runner, filepath.Join(workspace, "../../_actions"), string(mounts))
+	if err == nil {
+		fmt.Fprintf(a.log, "protecting %d of the runner's files and folders\n", len(f.inodes))
+	}
+	return f, err
 }
 
 // openAddresses returns where programs may connect without the gateway. The

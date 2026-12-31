@@ -125,7 +125,18 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 	if protection == nil {
 		protection = new(Protection)
 	}
-	blocked := protection.Secrets && k.GetAction() == tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE
+	stopped := k.GetAction() == tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE
+	if k.GetPolicyName() == runnerPolicy {
+		if f := protection.Files; f != nil {
+			paths := []string{arg(args, 0).GetPathArg().GetPath()}
+			if to := arg(args, 1).GetPathArg(); to != nil {
+				paths = append(paths, to.GetPath())
+			}
+			f.Changed(t, chain, f.Block && stopped, paths...)
+		}
+		return
+	}
+	blocked := protection.Secrets && stopped
 	alert := func(name, detail string) { h.Monitor.Alert(t, chain, name, detail, blocked) }
 	switch k.GetFunctionName() {
 	case "tcp_connect":
