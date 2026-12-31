@@ -1,6 +1,7 @@
 # Notices changes to files that later steps depend on: the actions that the
 # runner downloaded, its own programs and its log. In enforce mode it also stops
-# them. Only the runner itself may change them.
+# them. Only the runner itself may change them, and only it may open the files
+# with its credentials, which are SECRETS.
 #
 # security_file_open: opening one for writing. Mode bit 2 is FMODE_WRITE.
 # security_inode_setattr: changing its size. Attribute bit 8 is ATTR_SIZE.
@@ -9,16 +10,16 @@
 # security_inode_unlink: deleting one.
 #
 # The files are known by their inode numbers, so a hard link, another mount or a
-# container's path makes no difference. {{INODES}} are those of the files and of
-# the folders that lead to them, and {{DEVICES}} their file systems.
-# {{RUNNER_PIDS}} are the runner's process IDs. {{OPTIONS}} and {{ACTION}} depend
-# on whether changes are stopped.
+# container's path makes no difference. INODES are those of the files and of
+# the folders that lead to them, and DEVICES their file systems.
+# RUNNER_PIDS are the runner's process IDs. OPTIONS, ACTION and SECRET_ACTION
+# depend on what is stopped.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicy
 metadata:
   name: "ci-guard-runner-files"
 spec:
-  options: [{{OPTIONS}}]
+  options: [{{.OPTIONS}}]
   kprobes:
   - call: "security_file_open"
     syscall: false
@@ -40,18 +41,29 @@ spec:
       - operator: NotIn
         followForks: false
         isNamespacePID: false
-        values: [{{RUNNER_PIDS}}]
+        values: [{{.RUNNER_PIDS}}]
       matchArgs:
       - args: [1]
         operator: "InMap"
-        values: &inodes [{{INODES}}]
+        values: &inodes [{{.INODES}}]
       - args: [2]
         operator: "InMap"
-        values: &devices [{{DEVICES}}]
+        values: &devices [{{.DEVICES}}]
       - args: [3]
         operator: "Mask"
         values: ["2"]
-      matchActions: &action [{{ACTION}}]
+      matchActions: &action [{{.ACTION}}]
+{{- if .SECRETS}}
+    - matchPIDs: *others
+      matchArgs:
+      - args: [1]
+        operator: "InMap"
+        values: [{{.SECRETS}}]
+      - args: [2]
+        operator: "InMap"
+        values: *devices
+      matchActions: [{{.SECRET_ACTION}}]
+{{- end}}
   - call: "security_inode_setattr"
     syscall: false
     args:

@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
+	"text/template"
 	"time"
 	"unicode/utf8"
 
@@ -20,6 +22,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/georgejenkins/ci-guard/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 //go:embed policies/*.yaml
@@ -30,7 +33,8 @@ const (
 	dnsPolicy         = "ci-guard-dns"
 	attributionPolicy = "ci-guard-attribution"
 	secretsPolicy     = "ci-guard-protect-secrets"
-	hiddenPolicy      = "ci-guard-hidden-programs"
+	programsPolicy    = "ci-guard-programs"
+	featuresPolicy    = "ci-guard-kernel-features"
 	egressPolicy      = "ci-guard-proxy-only-egress"
 	checkoutPolicy    = "ci-guard-source-checkout"
 	filesPolicy       = "ci-guard-source-files" // with a number
@@ -71,8 +75,16 @@ type Protection struct {
 	// Secrets blocks access to the runner's secrets. Without it, there are only
 	// alerts.
 	Secrets bool
-	// Hidden blocks programs that have no file.
+	// Hidden blocks programs that have no file, or none that can be named.
 	Hidden bool
+	// Programs are those that may run, by their real paths. It is nil if all of
+	// them may.
+	Programs *policy.Programs
+	// NoNamespaces and NoRareFeatures are as in policy.Effective.
+	NoNamespaces, NoRareFeatures bool
+	// Restrict blocks what the three fields above don't allow. Without it, there
+	// are only alerts.
+	Restrict bool
 	// Temp is the runner's temporary folder, or empty.
 	Temp string
 	// SettingOpened is called when a process opens a file for writing that the
@@ -94,6 +106,9 @@ type Files struct {
 	Devices []uint32
 	// Block stops others. Without it, there are only alerts.
 	Block bool
+	// Secrets are the paths of the files with the runner's credentials, by inode
+	// number. Protection.Secrets is about them.
+	Secrets map[uint64]string
 	// Changed is called when a process other than the runner is about to change
 	// one, or was stopped. It gets both names if the file is moved.
 	Changed func(t time.Time, chain monitor.Chain, blocked bool, paths ...string)
@@ -102,18 +117,70 @@ type Files struct {
 // Device returns the kernel's own number for a device that stat returned.
 func Device(st uint64) uint32 { return unix.Major(st)<<20 | unix.Minor(st) }
 
-func (f *Files) policy(runner []int) (tracingPolicy, error) {
-	mode, options, action := tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, "", "action: Post"
-	if f.Block {
-		mode = tetragon.TracingPolicyMode_TP_MODE_ENFORCE
-		options = `{name: "policy-mode", value: "enforce"}, {name: "disable-kprobe-multi", value: "1"}`
-		action = "action: Override, argError: -1"
-	}
-	return read(runnerPolicy, "runner-files", mode, map[string]string{
-		"OPTIONS": options, "ACTION": "{" + action + "}",
+func (f *Files) policy(runner []int, blockSecrets bool) (tracingPolicy, error) {
+	mode, options, _ := blocking(f.Block || blockSecrets && len(f.Secrets) > 0)
+	_, _, action := blocking(f.Block)
+	_, _, secretAction := blocking(blockSecrets)
+	return read(runnerPolicy, "runner-files", mode, map[string]any{
+		"OPTIONS": options, "ACTION": action, "SECRET_ACTION": secretAction,
+		"SECRETS":     items(slices.Sorted(maps.Keys(f.Secrets)), `"%d"`),
 		"RUNNER_PIDS": items(runner, "%d"), "INODES": items(f.Inodes, `"%d"`), "DEVICES": items(f.Devices, `"%d"`),
 	})
 }
+
+// blocking returns what a policy needs that either stops everything it matches
+// or only reports it.
+func blocking(block bool) (mode tetragon.TracingPolicyMode, options, action string) {
+	if !block {
+		return tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, "", "{action: Post}"
+	}
+	return tetragon.TracingPolicyMode_TP_MODE_ENFORCE,
+		`{name: "policy-mode", value: "enforce"}, {name: "disable-kprobe-multi", value: "1"}`, "{action: Override, argError: -1}"
+}
+
+// condition is one that a program has to meet.
+type condition struct {
+	Arg              int // 0 is its path and 3 its number of links
+	Operator, Values string
+}
+
+// allowed returns the programs that may run. Each has to meet all conditions of
+// one of the lists.
+func (p *Protection) allowed() (out [][]condition) {
+	paths := func(list []string, exact, prefix string) (out []condition) {
+		var names, beginnings []string
+		for _, s := range list {
+			if b, ok := strings.CutSuffix(s, "*"); ok {
+				beginnings = append(beginnings, b)
+			} else {
+				names = append(names, s)
+			}
+		}
+		if names, _ = quote(names); len(names) > 0 {
+			out = append(out, condition{0, exact, strings.Join(names, ", ")})
+		}
+		if beginnings, _ = quote(beginnings); len(beginnings) > 0 {
+			out = append(out, condition{0, prefix, strings.Join(beginnings, ", ")})
+		}
+		return out
+	}
+	list, rest := []string{"/*"}, []condition(nil)
+	if p.blocksPrograms() {
+		if p.Programs.Allow != nil {
+			list = *p.Programs.Allow
+		}
+		rest = paths(p.Programs.Deny, "NotEqual", "NotPrefix")
+	}
+	if p.Hidden {
+		rest = append(rest, condition{3, "NotEqual", `"0"`})
+	}
+	for _, c := range paths(list, "Equal", "Prefix") {
+		out = append(out, append([]condition{c}, rest...))
+	}
+	return out
+}
+
+func (p *Protection) blocksPrograms() bool { return p.Restrict && p.Programs != nil }
 
 func (p *Protection) policies() ([]tracingPolicy, error) {
 	if len(p.Runner) == 0 || len(p.RunnerPIDs) == 0 || len(p.Guard) == 0 {
@@ -125,7 +192,7 @@ func (p *Protection) policies() ([]tracingPolicy, error) {
 			return nil, fmt.Errorf("unexpected characters in the runner's path %q", path)
 		}
 	}
-	values := map[string]string{
+	values := map[string]any{
 		"RUNNER": `"` + strings.Join(p.Runner, `", "`) + `"`, "RUNNER_ROOT": p.RunnerRoot,
 		"RUNNER_PIDS": items(p.RunnerPIDs, "%d"), "RUNNER_IDS": items(p.RunnerPIDs, `"%d"`), "GUARD_IDS": items(p.Guard, `"%d"`),
 		"TOKENS": items(watchedEnds(), `"%s"`), "SETTINGS": items(watchedStarts(p.Temp), `"%s"`),
@@ -135,14 +202,26 @@ func (p *Protection) policies() ([]tracingPolicy, error) {
 		secrets, err = secrets.withoutBlocking()
 	}
 	list := []tracingPolicy{secrets}
-	if err == nil && p.Hidden {
-		var hidden tracingPolicy
-		hidden, err = read(hiddenPolicy, "hidden-programs", tetragon.TracingPolicyMode_TP_MODE_ENFORCE, values)
-		list = append(list, hidden)
+	if err == nil && (p.Hidden || p.blocksPrograms()) {
+		values["ALLOWED"], values["PASS"] = p.allowed(), "NoPost"
+		if p.blocksPrograms() {
+			values["PASS"] = "Post"
+		}
+		var programs tracingPolicy
+		programs, err = read(programsPolicy, "programs", tetragon.TracingPolicyMode_TP_MODE_ENFORCE, values)
+		list = append(list, programs)
+	}
+	if err == nil && (p.NoNamespaces || p.NoRareFeatures) {
+		mode, options, action := blocking(p.Restrict)
+		values["OPTIONS"], values["ACTION"] = options, action
+		values["NAMESPACES"], values["RARE"] = p.NoNamespaces, p.NoRareFeatures
+		var features tracingPolicy
+		features, err = read(featuresPolicy, "kernel-features", mode, values)
+		list = append(list, features)
 	}
 	if err == nil && p.Files != nil {
 		var files tracingPolicy
-		files, err = p.Files.policy(p.RunnerPIDs)
+		files, err = p.Files.policy(p.RunnerPIDs, p.Secrets)
 		list = append(list, files)
 	}
 	if err != nil || !p.Egress {
@@ -156,7 +235,7 @@ func (p *Protection) policies() ([]tracingPolicy, error) {
 			addresses = append(addresses, fmt.Sprintf(`"::ffff:%s/%d"`, a.Addr(), a.Bits()+96))
 		}
 	}
-	egress, err := read(egressPolicy, "proxy-only-egress", tetragon.TracingPolicyMode_TP_MODE_ENFORCE, map[string]string{
+	egress, err := read(egressPolicy, "proxy-only-egress", tetragon.TracingPolicyMode_TP_MODE_ENFORCE, map[string]any{
 		"AGENT": strconv.Itoa(p.Guard[0]), "ADDRESSES": strings.Join(addresses, ", "),
 	})
 	return append(list, egress), err
@@ -185,13 +264,14 @@ func (p tracingPolicy) withoutBlocking() (tracingPolicy, error) {
 	return tracingPolicy{p.name, string(data), tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY}, err
 }
 
-func read(name, file string, mode tetragon.TracingPolicyMode, values map[string]string) (tracingPolicy, error) {
-	data, err := policyFiles.ReadFile("policies/" + file + ".yaml")
-	var pairs []string
-	for k, v := range values {
-		pairs = append(pairs, "{{"+k+"}}", v)
+func read(name, file string, mode tetragon.TracingPolicyMode, values map[string]any) (tracingPolicy, error) {
+	t, err := template.New(file+".yaml").Option("missingkey=error").ParseFS(policyFiles, "policies/"+file+".yaml")
+	if err != nil {
+		return tracingPolicy{}, err
 	}
-	return tracingPolicy{name, strings.NewReplacer(pairs...).Replace(string(data)), mode}, err
+	var b strings.Builder
+	err = t.Execute(&b, values)
+	return tracingPolicy{name, b.String(), mode}, err
 }
 
 const (
@@ -228,7 +308,7 @@ func watchFiles(number int, files, folders []string) (list []tracingPolicy, err 
 			size += len(files[n]) + 2
 			n++
 		}
-		p, err := read(filesPolicy+"-"+strconv.Itoa(number+len(list)), "source-files", tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, map[string]string{
+		p, err := read(filesPolicy+"-"+strconv.Itoa(number+len(list)), "source-files", tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, map[string]any{
 			"NAME": filesPolicy + "-" + strconv.Itoa(number+len(list)), "FILES": strings.Join(files[:n], ", "),
 			"FILES_AND_FOLDERS": strings.Join(slices.Concat(files[:n], folders), ", "),
 		})

@@ -253,7 +253,7 @@ func (m *Monitor) addAlert(t time.Time, chain Chain, name, detail string, blocke
 		switch name {
 		case policy.AlertRootGained:
 			key.execID = m.anchor(chain)
-		case policy.AlertHiddenProgram, policy.AlertProcessEnvironment, policy.AlertRiskySetting:
+		case policy.AlertHiddenProgram, policy.AlertProgramNotAllowed, policy.AlertKernelFeature, policy.AlertProcessEnvironment, policy.AlertRiskySetting:
 			key.execID = m.anchor(chain) + " " + chain[0].Binary
 		}
 	}

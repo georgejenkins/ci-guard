@@ -116,7 +116,7 @@ func (p *parser) document(data []byte) *yaml.Node {
 func (p *parser) policy(root *yaml.Node) *Policy {
 	pol := &Policy{}
 	fields, ok := p.mapping(root, "the policy", "version", "match", "mode", "dns", "https",
-		"tetragon", "privileges", "build_proxy", "kill_on", "tls_visibility")
+		"tetragon", "programs", "privileges", "build_proxy", "kill_on", "tls_visibility")
 	if !ok {
 		return pol
 	}
@@ -160,6 +160,13 @@ func (p *parser) policy(root *yaml.Node) *Policy {
 	}
 	if n := fields["privileges"]; n != nil {
 		pol.Privileges = p.privileges(n)
+	}
+	if n := fields["programs"]; n != nil {
+		pol.Programs = p.programs(n)
+		// A local file can leave the rest to the central one.
+		if pr := pol.Privileges; pol.Programs != nil && p.kind != Local && (pr == nil || !isOff(pr.UserNamespaces)) {
+			p.warnf(n, "in a user namespace, a step can put any program at an allowed path; if no step needs one, add user_namespaces: false under privileges")
+		}
 	}
 	if n := fields["build_proxy"]; n != nil {
 		pol.BuildProxy = p.boolean(n, "build_proxy")
@@ -353,7 +360,7 @@ func allowsGraphQL(r HTTPSRule) bool {
 }
 
 func (p *parser) privileges(n *yaml.Node) *Privileges {
-	fields, ok := p.mapping(n, "privileges", "sudo", "docker")
+	fields, ok := p.mapping(n, "privileges", "sudo", "docker", "user_namespaces", "rare_kernel_features")
 	if !ok {
 		return nil
 	}
@@ -367,10 +374,74 @@ func (p *parser) privileges(n *yaml.Node) *Privileges {
 			pr.Docker = &d
 		}
 	}
+	if f := fields["user_namespaces"]; f != nil {
+		pr.UserNamespaces = p.boolean(f, "user_namespaces")
+	}
+	if f := fields["rare_kernel_features"]; f != nil {
+		pr.RareKernelFeatures = p.boolean(f, "rare_kernel_features")
+	}
 	if (pr.Sudo != nil && *pr.Sudo) || (pr.Docker != nil && *pr.Docker == DockerFull) {
 		p.warnf(n, "steps can become root, so on a default hosted runner they could remove the network rules")
 	}
 	return pr
+}
+
+// openFolders are those in which steps can make programs on GitHub's runners,
+// even without sudo.
+var openFolders = []string{Home, "/tmp", "/var/tmp", "/dev/shm", "/run/user", "/run/lock", "/mnt", "/opt", "/usr/share"}
+
+func (p *parser) programs(n *yaml.Node) *Programs {
+	fields, ok := p.mapping(n, "programs", "allow", "deny")
+	if !ok {
+		return nil
+	}
+	list := func(name string, use func(n *yaml.Node, pattern string)) *[]string {
+		f := fields[name]
+		if f == nil {
+			return nil
+		}
+		paths, items, ok := p.strList(f, "programs."+name)
+		if !ok {
+			return nil
+		}
+		for i, s := range paths {
+			if rest, ok := strings.CutPrefix(s, "~/"); ok {
+				paths[i] = Home + "/" + rest
+			}
+			if err := checkProgram(paths[i]); err != nil {
+				p.errorf(items[i], "%s: %v", s, err)
+			} else if slices.Index(paths, paths[i]) < i {
+				p.warnf(items[i], "%s is listed twice", s)
+			} else {
+				use(items[i], paths[i])
+			}
+		}
+		return &paths
+	}
+	if len(fields) == 0 {
+		p.errorf(n, "programs has neither allow nor deny")
+	}
+	out := new(Programs)
+	out.Allow = list("allow", func(n *yaml.Node, pattern string) {
+		folder, wildcard := strings.CutSuffix(pattern, "*")
+		for _, open := range openFolders {
+			if below := strings.HasPrefix(folder, open+"/"); below || (wildcard && strings.HasPrefix(open+"/", folder)) {
+				what := pattern + " is in " + open
+				if !below {
+					what = pattern + " covers " + open
+				}
+				p.warnf(n, "%s, where steps can put programs of their own", what)
+				break
+			}
+		}
+	})
+	if deny := list("deny", func(*yaml.Node, string) {}); deny != nil {
+		out.Deny = *deny
+	}
+	if out.Allow == nil && len(out.Deny) > 0 && p.kind != Local {
+		p.warnf(n, "without programs.allow, a step can run a copy of a denied program")
+	}
+	return out
 }
 
 // mapping checks that n is a mapping with only the allowed keys, each at most

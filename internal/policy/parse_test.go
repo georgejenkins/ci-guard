@@ -126,6 +126,24 @@ func TestParseProblems(t *testing.T) {
 		{"sudo text", Local, "version: 1\nprivileges: { sudo: \"no\" }\n", "sudo must be true or false"},
 		{"sudo yes", Local, "version: 1\nprivileges: { sudo: yes }\n", "sudo must be true or false"},
 		{"sudo on", Local, "version: 1\nprivileges: { sudo: true }\n", "warning: steps can become root"},
+		{"namespaces text", Local, "version: 1\nprivileges: { user_namespaces: none }\n", "user_namespaces must be true or false"},
+		{"rare features text", Local, "version: 1\nprivileges: { rare_kernel_features: 0 }\n", "rare_kernel_features must be true or false"},
+		{"programs as a list", Local, "version: 1\nprograms: [/usr/bin/git]\n", "programs must be a set of fields"},
+		{"empty programs", Local, "version: 1\nprograms: {}\n", "programs has neither allow nor deny"},
+		{"name of a program", Local, "version: 1\nprograms: { allow: [git] }\n", "2:21: error: git: write the whole path"},
+		{"another user's home", Local, "version: 1\nprograms: { allow: [\"~root/x\"] }\n", "write the whole path"},
+		{"folder of programs", Local, "version: 1\nprograms: { allow: [/usr/bin/] }\n", "add * to cover everything"},
+		{"program wildcard middle", Local, "version: 1\nprograms: { deny: [\"/usr/*/git\"] }\n", "last character of a path"},
+		{"program with dots", Local, "version: 1\nprograms: { deny: [/usr/../git] }\n", ". or .. or empty parts"},
+		{"program with two slashes", Local, "version: 1\nprograms: { deny: [//usr/bin/git] }\n", ". or .. or empty parts"},
+		{"program with a line break", Local, "version: 1\nprograms: { deny: [\"/usr\\nx\"] }\n", "control characters"},
+		{"long program", Local, "version: 1\nprograms: { deny: [/" + strings.Repeat("x", 250) + "] }\n", "longer than 250"},
+		{"program twice", Local, "version: 1\nprograms: { deny: [/home/runner/x, ~/x] }\n", "warning: ~/x is listed twice"},
+		{"folder that steps can write to", Local, "version: 1\nprograms: { allow: [\"~/work/*\"] }\n", "warning: /home/runner/work/* is in /home/runner, where steps can put"},
+		{"parent of such a folder", Local, "version: 1\nprograms: { allow: [\"/usr/*\"] }\n", "warning: /usr/* covers /usr/share, where"},
+		{"beginning of such a folder", Local, "version: 1\nprograms: { allow: [\"/tmp*\"] }\n", "warning: /tmp* covers /tmp, where"},
+		{"only denied programs", Central, "version: 1\nmatch: { repository_id: \"1\" }\nprograms: { deny: [/usr/bin/nc] }\n", "warning: without programs.allow"},
+		{"programs with namespaces", Central, "version: 1\nmatch: { repository_id: \"1\" }\nprograms: { allow: [/usr/bin/git] }\n", "3:11: warning: in a user namespace"},
 		{"docker full", Local, "version: 1\nprivileges: { docker: full }\n", "warning: steps can become root"},
 		{"docker unknown", Local, "version: 1\nprivileges: { docker: yes }\n", "docker must be one of"},
 		{"local build proxy", Local, "version: 1\nbuild_proxy: true\n", "only be turned on in a central policy"},
@@ -142,6 +160,13 @@ func TestParseProblems(t *testing.T) {
 				t.Errorf("policy must be returned only without errors: policy=%v problems=%v", pol, problems)
 			}
 		})
+	}
+}
+
+func TestProgramsWithoutWarnings(t *testing.T) {
+	p, problems := Parse([]byte("version: 1\nmatch: { repository_id: \"1\" }\nmode: monitor\nprograms: { allow: [/usr/bin/git, \"/usr/lib/git-core/*\"], deny: [~/x] }\nprivileges: { user_namespaces: false }\n"), Central)
+	if len(problems) > 0 || !slices.Equal(p.Programs.Deny, []string{"/home/runner/x"}) || len(*p.Programs.Allow) != 2 {
+		t.Errorf("got %+v, %v", p, problems)
 	}
 }
 

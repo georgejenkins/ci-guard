@@ -1,6 +1,7 @@
 package tetragon
 
 import (
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -131,11 +132,20 @@ func (h *Handler) opened(t time.Time, chain monitor.Chain, k *tetragon.ProcessKp
 	} else if strings.HasPrefix(name, gitCredentials) {
 		users = append(git, "node")
 	} else {
-		alert(policy.AlertCredentials, redact.Text(file)) // the runner's own
+		// The runner's own. There may be an event about its inode number too.
+		if p.Files == nil || !slices.Contains(slices.Collect(maps.Values(p.Files.Secrets)), file) {
+			alert(policy.AlertCredentials, redact.Text(file))
+		}
 		return
 	}
 	uses := func(pattern string) bool { ok, _ := path.Match(pattern, program); return ok }
 	if mode&fileRead != 0 && !slices.ContainsFunc(users, uses) {
 		alert(policy.AlertCredentials, redact.Text(file))
 	}
+}
+
+// RunnerCredentials returns the paths of the files that can have those of the
+// runner. The policy protect-secrets has them too.
+func RunnerCredentials(root string) []string {
+	return []string{root + "/.credentials", root + "/.credentials_rsaparams"}
 }

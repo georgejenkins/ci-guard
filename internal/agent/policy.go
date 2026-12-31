@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -325,6 +326,7 @@ func bind(ctx context.Context, client *http.Client, id *Setup, key string) (res 
 	}
 	req.Header.Set("Authorization", "Bearer "+id.Token)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(api.RulesHeader, strconv.Itoa(api.Rules))
 	r, err := client.Do(req)
 	if err != nil {
 		return nil, true, fmt.Errorf("the policy server can't be reached: %w", errors.Unwrap(err))

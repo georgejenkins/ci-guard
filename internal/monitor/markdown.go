@@ -37,6 +37,9 @@ var alertText = map[string]string{
 	policy.AlertRootGained:     "Ran a program as root, although the policy doesn't allow that",
 	policy.AlertHiddenProgram:  "Ran a program in a way that hides what it is",
 	policy.AlertRiskySetting:   "Left a setting that changes what later steps run or trust",
+
+	policy.AlertProgramNotAllowed: "Started a program that the policy doesn't allow",
+	policy.AlertKernelFeature:     "Used a part of the kernel that the policy turns off",
 }
 
 // Markdown writes the job summary. Everything that comes from the job is
@@ -82,8 +85,11 @@ func (r *Report) Markdown() string {
 			if a.High {
 				what = "**" + what + "**"
 			}
-			if a.Blocked {
+			switch {
+			case a.Blocked:
 				what += " (blocked)"
+			case r.Mode != policy.ModeEnforce && (a.Name == policy.AlertProgramNotAllowed || a.Name == policy.AlertKernelFeature):
+				what += " (enforce mode would block it)"
 			}
 			fmt.Fprintf(&b, "| %s%s | %s | %s | %s |\n", what, times(a.Count), r.stepNames(a.ReportOrigin), a.led(), names(a.details, 10))
 		}
@@ -180,12 +186,13 @@ func (a *alertRow) led() string {
 
 // grouped makes one row of the files that a program changed in a step, or tried
 // to change, and one of the new programs that it started. It does the same for
-// settings and hidden programs.
+// settings, hidden programs and those that aren't allowed.
 func grouped(list []ReportAlert) (out []alertRow) {
 	index := make(map[string]int)
 	for _, a := range list {
 		switch a.Name {
-		case policy.AlertSourceChanged, policy.AlertActionChanged, policy.AlertNewProgram, policy.AlertRiskySetting, policy.AlertHiddenProgram:
+		case policy.AlertSourceChanged, policy.AlertActionChanged, policy.AlertNewProgram, policy.AlertRiskySetting, policy.AlertHiddenProgram,
+			policy.AlertProgramNotAllowed, policy.AlertKernelFeature:
 			k := strings.Join([]string{a.Name, strconv.FormatBool(a.Blocked), stepsKey(a.Steps), a.Container, a.Program, string(a.Source)}, "\x00")
 			if i, ok := index[k]; ok {
 				if !slices.Contains(out[i].details, a.Detail) {

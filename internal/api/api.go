@@ -10,6 +10,15 @@ import (
 // BindPath is where agents ask for a policy, with POST.
 const BindPath = "/v1/bind"
 
+const (
+	// RulesHeader says which rules of a policy an agent knows. The first
+	// release doesn't send it. An agent ignores what it doesn't know, so the
+	// server has to tell.
+	RulesHeader = "Ci-Guard-Rules"
+	// Rules is 2 for agents that know what policy.Effective.Restricts is about.
+	Rules = 2
+)
+
 // BindRequest asks for a job's policy. The identity token goes in the
 // Authorization header.
 type BindRequest struct {

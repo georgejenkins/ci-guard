@@ -7,7 +7,7 @@
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicy
 metadata:
-  name: "{{NAME}}"
+  name: "{{.NAME}}"
 spec:
   kprobes:
   - call: "security_file_open"
@@ -23,7 +23,7 @@ spec:
     - matchArgs:
       - args: [0]
         operator: "Equal"
-        values: [{{FILES}}]
+        values: [{{.FILES}}]
       - args: [1]
         operator: "Mask"
         values: ["2"]
@@ -38,11 +38,11 @@ spec:
     - matchArgs:
       - index: 1
         operator: "Equal"
-        values: [{{FILES_AND_FOLDERS}}]
+        values: [{{.FILES_AND_FOLDERS}}]
     - matchArgs:
       - index: 3
         operator: "Equal"
-        values: [{{FILES_AND_FOLDERS}}]
+        values: [{{.FILES_AND_FOLDERS}}]
   - call: "security_inode_unlink"
     syscall: false
     args:
@@ -52,4 +52,4 @@ spec:
     - matchArgs:
       - index: 1
         operator: "Equal"
-        values: [{{FILES}}]
+        values: [{{.FILES}}]

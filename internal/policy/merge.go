@@ -45,6 +45,18 @@ func Merge(central Effective, local *Policy) (merged Effective, notApplied []str
 				refuse("privileges: docker: %s, because the platform team's policy allows only %s", *p.Docker, central.Docker)
 			}
 		}
+		off := func(name string, local *bool, central bool) bool {
+			if local != nil && *local && central {
+				refuse("privileges: %s: true, because the platform team's policy doesn't allow it", name)
+			}
+			return central || isOff(local)
+		}
+		merged.NoUserNamespaces = off("user_namespaces", p.UserNamespaces, central.NoUserNamespaces)
+		merged.NoRareFeatures = off("rare_kernel_features", p.RareKernelFeatures, central.NoRareFeatures)
+	}
+	if local.Programs != nil {
+		merged.Programs = mergePrograms(central.Programs, local.Programs)
+		notApplied = append(notApplied, refusedPrograms(central.Programs, local.Programs)...)
 	}
 	if local.DNS != nil || local.HTTPS != nil {
 		both := intersect(&names{central.DNS, central.HTTPS}, localNames(central, local))
@@ -52,6 +64,31 @@ func Merge(central Effective, local *Policy) (merged Effective, notApplied []str
 		notApplied = append(notApplied, refusedNames(&central, &merged, local)...)
 	}
 	return merged, notApplied
+}
+
+func mergePrograms(central, local *Programs) *Programs {
+	if central == nil {
+		central = new(Programs)
+	}
+	return &Programs{Allow: intersectLists(central.Allow, local.Allow, pathCovers), Deny: union(central.Deny, &local.Deny)}
+}
+
+// refusedPrograms lists the programs that a local file allows but central
+// doesn't.
+func refusedPrograms(central, local *Programs) (out []string) {
+	if central == nil || central.Allow == nil || local.Allow == nil {
+		return nil
+	}
+	for _, p := range *local.Allow {
+		some := *intersectLists(central.Allow, &[]string{p}, pathCovers)
+		switch {
+		case len(some) == 0:
+			out = append(out, fmt.Sprintf("programs: allow: %s, because the platform team's policy doesn't allow it", p))
+		case !slices.Contains(some, p):
+			out = append(out, fmt.Sprintf("programs: allow: %s, except %s, because the platform team's policy doesn't allow the rest", p, strings.Join(some, ", ")))
+		}
+	}
+	return out
 }
 
 func union(a []string, b *[]string) []string {

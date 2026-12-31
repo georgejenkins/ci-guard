@@ -94,6 +94,11 @@ func TestSuggest(t *testing.T) {
 		})
 	}
 
+	var list bytes.Buffer
+	if code := run(append(base, workflow+"refs/heads/main", "--programs"), &list, &list); code != 0 || !strings.Contains(list.String(), "No programs were recorded") {
+		t.Errorf("--programs: exit code %d:\n%s", code, list.String())
+	}
+
 	// Without a server, from the reports that jobs left behind.
 	r := monitor.Report{Version: 1, Started: time.Now(), Finished: time.Now().Add(time.Minute), Connections: []monitor.ReportConnection{{
 		ReportOrigin: monitor.ReportOrigin{Source: monitor.SourceStep}, Protocol: "tcp", Address: "1.1.1.1", Port: 443, Hosts: []string{"pypi.org"}, First: time.Now(),

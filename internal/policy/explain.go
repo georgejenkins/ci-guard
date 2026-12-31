@@ -27,16 +27,18 @@ const (
 	fromRunner  = "needed by GitHub's runner"
 )
 
-// Explain lists an effective policy: first its settings, then its hosts.
-func (l *Layers) Explain() (settings, hosts []Line) {
+// Explain lists an effective policy: first its settings, then its programs and
+// its hosts. There are no programs if every one may run.
+func (l *Layers) Explain() (settings, programs, hosts []Line) {
 	c, b, m := l.Central, &l.Base, &l.Merged
 	if c == nil {
 		c = new(Policy)
 	}
 	var sudo *bool
 	var docker *DockerAccess
-	if c.Privileges != nil {
-		sudo, docker = c.Privileges.Sudo, c.Privileges.Docker
+	var namespaces, rare *bool
+	if p := c.Privileges; p != nil {
+		sudo, docker, namespaces, rare = p.Sudo, p.Docker, p.UserNamespaces, p.RareKernelFeatures
 	}
 	add := func(what string, base, merged any, set bool) {
 		from := fromDefault
@@ -51,6 +53,8 @@ func (l *Layers) Explain() (settings, hosts []Line) {
 	add("mode", b.Mode, m.Mode, c.Mode != nil)
 	add("sudo", b.Sudo, m.Sudo, sudo != nil)
 	add("docker", b.Docker, m.Docker, docker != nil)
+	add("user_namespaces", !b.NoUserNamespaces, !m.NoUserNamespaces, namespaces != nil)
+	add("rare_kernel_features", !b.NoRareFeatures, !m.NoRareFeatures, rare != nil)
 	add("build_proxy", b.BuildProxy, m.BuildProxy, c.BuildProxy != nil)
 	add("tetragon", b.Tetragon, m.Tetragon, c.Tetragon != nil)
 	add("kill_on", b.KillOn, m.KillOn, c.KillOn != nil)
@@ -92,7 +96,39 @@ func (l *Layers) Explain() (settings, hosts []Line) {
 	for _, host := range slices.Concat(runnerHosts, runnerServices) {
 		hosts = append(hosts, Line{host, "any request", fromRunner})
 	}
-	return settings, hosts
+	return settings, l.programs(), hosts
+}
+
+func (l *Layers) programs() (lines []Line) {
+	b, m := l.Base.Programs, l.Merged.Programs
+	if m == nil {
+		return nil
+	}
+	if b == nil {
+		b = new(Programs)
+	}
+	if m.Allow == nil {
+		lines = append(lines, Line{"every program", "allowed", fromDefault})
+	} else {
+		for _, p := range *m.Allow {
+			from := l.CentralName
+			if b.Allow == nil {
+				from = l.LocalName
+			} else if !slices.Contains(*b.Allow, p) {
+				from += ", narrowed by " + l.LocalName
+			}
+			lines = append(lines, Line{p, "allowed", from})
+		}
+		lines = append(lines, Line{"the runner's own programs", "allowed", fromRunner})
+	}
+	for _, p := range m.Deny {
+		from := l.CentralName
+		if !slices.Contains(b.Deny, p) {
+			from = l.LocalName
+		}
+		lines = append(lines, Line{p, "denied", from})
+	}
+	return lines
 }
 
 func httpsHosts(rules []HTTPSRule) (out []string) {

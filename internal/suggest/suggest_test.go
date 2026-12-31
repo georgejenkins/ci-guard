@@ -60,7 +60,7 @@ func TestPolicy(t *testing.T) {
 		}},
 	}
 	match := &policy.Match{RepositoryID: "456789", WorkflowRef: "example-org/api/.github/workflows/build.yml@refs/heads/main"}
-	got, err := Policy(match, jobs)
+	got, err := Policy(match, jobs, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,16 +124,68 @@ https:
 	}
 }
 
+func TestPrograms(t *testing.T) {
+	start := func(source monitor.Source, files ...string) (out []monitor.Event) {
+		for _, f := range files {
+			out = append(out, monitor.Event{Program: &monitor.ReportProgram{ReportOrigin: monitor.ReportOrigin{Steps: []int{1}, Source: source, Program: f}, Count: 1}})
+		}
+		return out
+	}
+	jobs := []Job{
+		{Run: "1", Events: append(start(monitor.SourceStep, "/usr/bin/bash", "/usr/bin/git", "/usr/lib/git-core/git-remote-http",
+			"/home/runner/actions-runner/cached/2.*/externals/node24/bin/node", "/usr/lib/ci-guard/ci-guard-agent",
+			"/opt/hostedtoolcache/go/1.*/x64/bin/go", "/opt/hostedtoolcache/go/1.*/x64/pkg/tool/linux_amd64/compile",
+			"/home/runner/work/api/api/node_modules/.bin/esbuild", "/home/runner/work/_temp/*.sh", "/home/runner/.cargo/bin/cargo",
+			"/home/runner/tool", "/tmp/go-build*/b001/exe/x", "/usr/lib/llvm-*/bin/clang", "/*/x", "(in memory)", "(path too long)", "/tmp/x (deleted)", "/usr/bin/a \"b\" # c",
+		), append(start(monitor.SourceSystem, "/usr/sbin/cron"), append(start(monitor.SourceContainer, "/app"), named)...)...)},
+		{Run: "2", Events: start(monitor.SourceStep, "/usr/bin/git")},
+	}
+	got, err := Policy(nil, jobs, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const once = "only in 1 of 2 runs; in Run make�mode: enforce # x\n"
+	want := `# These programs were started, by their real paths. Where steps can put files of
+# their own, the whole folder is listed.
+programs:
+  allow:
+    - "/opt/hostedtoolcache/go/*" # ` + once + `    - "/tmp/go-build*" # ` + once + `    - "/usr/bin/a \"b\" # c" # ` + once + `    - "/usr/bin/bash" # ` + once +
+		`    - "/usr/bin/git" # in Run make` + "�" + `mode: enforce # x
+    - "/usr/lib/git-core/git-remote-http" # ` + once + `    - "/usr/lib/llvm-*" # ` + once + `    - "~/.cargo/*" # ` + once + `    - "~/tool" # ` + once +
+		`    - "~/work/_temp/*" # ` + once + `    - "~/work/api/*" # ` + once + `# In a user namespace, a step can put any program at one of these paths. If a step
+# needs one, there is an alert.
+privileges: { user_namespaces: false }
+# Not listed, because these have no path that can be listed:
+#   (in memory): ` + once + `#   (path too long): ` + once + `#   /*/x: ` + once + `#   /tmp/x (deleted): ` + once
+	if !strings.Contains(got, want) {
+		t.Errorf("got:\n%s", got)
+	}
+	p, problems := policy.Parse([]byte(got), policy.Local)
+	if p == nil {
+		t.Fatalf("got %v from:\n%s", problems, got)
+	}
+	e := policy.Resolve(p)
+	if !e.NoUserNamespaces || !e.Programs.Allows("/usr/bin/git") || e.Programs.Allows("/usr/bin/nc") || e.Programs.Allows("/usr/sbin/cron") {
+		t.Errorf("got %+v", e.Programs)
+	}
+	if got, err := Policy(nil, jobs, false); err != nil || strings.Contains(got, "programs") {
+		t.Errorf("without asking for programs: %v\n%s", err, got)
+	}
+	if got, err := Policy(nil, []Job{{Run: "1"}}, true); err != nil || strings.Contains(got, "programs:") || !strings.Contains(got, "No programs were recorded") {
+		t.Errorf("nothing recorded: %v\n%s", err, got)
+	}
+}
+
 func TestOwnPolicy(t *testing.T) {
 	var events []monitor.Event
 	for i := range 6 {
 		events = append(events, connection("curl", "tcp", "1.1.1.1", 443, false, fmt.Sprintf("m%d.mirror.example.com", i)))
 	}
-	got, err := Policy(nil, []Job{{Run: "1", Events: events}})
+	got, err := Policy(nil, []Job{{Run: "1", Events: events}}, false)
 	if err != nil || strings.Contains(got, "match:") || !strings.Contains(got, "#   *.mirror.example.com for 6 names\n") {
 		t.Errorf("%v, got:\n%s", err, got)
 	}
-	if got, err := Policy(nil, []Job{{Run: "1"}}); err != nil || !strings.Contains(got, "dns: []\n") {
+	if got, err := Policy(nil, []Job{{Run: "1"}}, false); err != nil || !strings.Contains(got, "dns: []\n") {
 		t.Errorf("nothing used: %v\n%s", err, got)
 	}
 }

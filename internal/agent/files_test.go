@@ -47,6 +47,7 @@ func TestRunnerFiles(t *testing.T) {
 		}
 		return info.Sys().(*syscall.Stat_t).Ino
 	}
+	secret := write("runner/.credentials")
 	m := monitor.New(runnerlog.New(), time.Now(), []int{1})
 	// The folder is a file system of its own that begins at /disk.
 	mounts := fmt.Sprintf("1 0 8:1 / / rw - ext4 a rw\n2 1 8:2 /disk %s rw - ext4 b rw\n", top)
@@ -67,6 +68,9 @@ func TestRunnerFiles(t *testing.T) {
 		if slices.Contains(rules.Inodes, inode(name)) {
 			t.Errorf("%s is protected", name)
 		}
+	}
+	if len(rules.Secrets) != 1 || rules.Secrets[inode(secret)] != secret || slices.Contains(rules.Inodes, inode(secret)) {
+		t.Errorf("credentials: %v", rules.Secrets)
 	}
 	var s syscall.Stat_t
 	if err := syscall.Stat(top, &s); err != nil {

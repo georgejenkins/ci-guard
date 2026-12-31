@@ -80,6 +80,7 @@ func suggestPolicy(args []string, stdout, stderr io.Writer) int {
 	f := newFilter("suggest", stderr)
 	f.fs.StringVar(&f.match.RepositoryID, "repository-id", "", "")
 	f.fs.StringVar(&f.names, "event", "", "")
+	programs := f.fs.Bool("programs", false, "")
 	if ok, code := f.parse(args, stderr); !ok {
 		return code
 	}
@@ -118,7 +119,7 @@ func suggestPolicy(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	text, err := suggest.Policy(match, jobs)
+	text, err := suggest.Policy(match, jobs, *programs)
 	if err != nil {
 		fmt.Fprintf(stderr, "ci-guard: %v\n", err)
 		return 2

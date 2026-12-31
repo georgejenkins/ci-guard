@@ -166,7 +166,7 @@ func (t *Tetragon) WatchCheckouts(ctx context.Context, folder string) error {
 	if len(names) == 0 {
 		return fmt.Errorf("unexpected characters in the path %q", folder)
 	}
-	p, err := read(checkoutPolicy, "source-checkout", tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, map[string]string{"FOLDER": names[0]})
+	p, err := read(checkoutPolicy, "source-checkout", tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, map[string]any{"FOLDER": names[0]})
 	if err != nil {
 		return err
 	}

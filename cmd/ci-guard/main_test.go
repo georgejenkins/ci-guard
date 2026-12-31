@@ -59,6 +59,10 @@ func TestExplain(t *testing.T) {
 		return []string{"explain", "--policies", examples + "central", "--repository", "example-org/api", "--repository-id", "456789",
 			"--workflow-ref", "example-org/api/.github/workflows/build.yml@refs/" + s}
 	}
+	programs := filepath.Join(t.TempDir(), "programs.yml")
+	if err := os.WriteFile(programs, []byte("version: 1\nprograms: {allow: [/usr/bin/git], deny: [/usr/bin/nc]}\nprivileges: {user_namespaces: false}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	bad := filepath.Join(t.TempDir(), "bad.yml")
 	if err := os.WriteFile(bad, []byte("version: 2\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -79,6 +83,9 @@ func TestExplain(t *testing.T) {
 		{"no match", ref("heads/other"), 0, []string{"No central policy matches this job.", "docker build strict default"}},
 		{"standalone", []string{"explain", "--maximum", examples + "standalone/maximum-policy.yml", "--repository", "example-org/api", "--local", examples + "local/ci-policy.yml"}, 0, []string{
 			"api.github.com GET on /repos/example-org/api/* limits for GitHub's own hosts, narrowed by", "mode enforce",
+		}},
+		{"programs", append(ref("heads/main"), "--local", programs), 0, []string{
+			"user_namespaces off " + programs, "rare_kernel_features on strict default", "the runner's own programs allowed", "/usr/bin/git allowed " + programs, "/usr/bin/nc denied " + programs,
 		}},
 		{"invalid local file", append(ref("heads/main"), "--local", bad), 1, []string{"bad.yml:1:10: error: version must be 1"}},
 		{"missing local file", append(ref("heads/main"), "--local", bad+"x"), 2, []string{"no such file"}},

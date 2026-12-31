@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"reflect"
@@ -145,6 +146,74 @@ build_proxy: true
 	}
 	if e, notApplied := Merge(central(t, base), nil); !reflect.DeepEqual(e, central(t, base)) || notApplied != nil {
 		t.Errorf("a missing file changed the policy")
+	}
+}
+
+func TestMergePrograms(t *testing.T) {
+	const git, git1, node, evil = "/usr/bin/git", "/usr/lib/git-core/git-remote", "/opt/hostedtoolcache/node/x/bin/node", "/tmp/evil"
+	for _, tt := range []struct {
+		name, central, local string
+		allowed, denied      []string
+		notApplied           []string
+	}{
+		{"neither", "", "", []string{git, evil}, nil, nil},
+		{"only central", `{allow: ["/usr/*"], deny: [/usr/bin/nc]}`, "", []string{git, git1}, []string{node, evil, "/usr/bin/nc", ""}, nil},
+		{"only local", "", `{allow: ["/usr/*"], deny: [/usr/bin/nc]}`, []string{git, git1}, []string{node, evil, "/usr/bin/nc"}, nil},
+		{"both", `{allow: ["/usr/*", "/opt/hostedtoolcache/*"], deny: [/usr/bin/nc]}`, `{allow: ["/usr/lib/*", "/opt/hostedtoolcache/node/*", "/tmp/*", /usr/bin/git], deny: ["/usr/lib/x*"]}`,
+			[]string{git, git1, node}, []string{evil, "/usr/bin/nc", "/usr/lib/xy", "/usr/bin/curl"},
+			[]string{"programs: allow: /tmp/*, because the platform team's policy doesn't allow it"}},
+		{"a wider local list", `{allow: [/usr/bin/git, "/usr/lib/*"]}`, `{allow: ["/usr/*"]}`, []string{git, git1}, []string{"/usr/bin/curl"},
+			[]string{"programs: allow: /usr/*, except /usr/bin/git, /usr/lib/*, because the platform team's policy doesn't allow the rest"}},
+		{"local can't lift a denial", `{deny: [/usr/bin/nc]}`, `{allow: ["/usr/bin/*"], deny: []}`, []string{git}, []string{"/usr/bin/nc", evil}, nil},
+		{"nothing left", `{allow: [/usr/bin/git]}`, `{allow: []}`, nil, []string{git, evil}, nil},
+	} {
+		field := func(s string) string {
+			if s == "" {
+				return ""
+			}
+			return "programs: " + s
+		}
+		c := central(t, field(tt.central))
+		e, notApplied := Merge(c, local(t, field(tt.local)))
+		if !slices.Equal(notApplied, tt.notApplied) {
+			t.Errorf("%s: not applied: %q", tt.name, notApplied)
+		}
+		// The agent gets it as JSON.
+		data, _ := json.Marshal(e)
+		var got Effective
+		if err := json.Unmarshal(data, &got); err != nil || e.Programs != nil && (e.Programs.Allow == nil) != (got.Programs.Allow == nil) {
+			t.Errorf("%s: got %+v from %s, %v", tt.name, got, data, err)
+		}
+		for _, f := range tt.allowed {
+			if !got.Programs.Allows(f) {
+				t.Errorf("%s: %q can't run", tt.name, f)
+			}
+		}
+		for _, f := range tt.denied {
+			if got.Programs.Allows(f) {
+				t.Errorf("%s: %q can run", tt.name, f)
+			}
+		}
+	}
+}
+
+func TestMergeKernelFeatures(t *testing.T) {
+	for _, name := range []string{"user_namespaces", "rare_kernel_features"} {
+		off := func(e Effective) bool { return e.NoUserNamespaces || e.NoRareFeatures }
+		set := func(v string) string { return "privileges: {" + name + ": " + v + "}" }
+		for _, tt := range []struct {
+			central, local string
+			off            bool
+			notApplied     int
+		}{{"", "", false, 0}, {set("true"), set("false"), true, 0}, {"", set("false"), true, 0}, {set("false"), "", true, 0}, {set("false"), set("true"), true, 1}, {"", set("true"), false, 0}} {
+			e, notApplied := Merge(central(t, tt.central), local(t, tt.local))
+			if off(e) != tt.off || (e.NoUserNamespaces && e.NoRareFeatures) || len(notApplied) != tt.notApplied || e.Restricts() != tt.off {
+				t.Errorf("%q and %q: got %+v, %q", tt.central, tt.local, e, notApplied)
+			}
+		}
+	}
+	if d := StrictDefault(); d.Restricts() {
+		t.Error("the strict default restricts programs or the kernel")
 	}
 }
 

@@ -1,7 +1,7 @@
 # Reports when git has changed a work tree. Git writes its index to a new file,
 # which it then gives the index's name. Nothing here blocks.
 #
-# {{FOLDER}} is the job's workspace. Paths are those in the file system that has
+# FOLDER is the job's workspace. Paths are those in the file system that has
 # them, so that they are the same in a container.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicy
@@ -20,7 +20,7 @@ spec:
     - matchArgs:
       - index: 3
         operator: "Prefix"
-        values: [{{FOLDER}}]
+        values: [{{.FOLDER}}]
       - index: 3
         operator: "Postfix"
         values: ["/index"]

@@ -1,6 +1,7 @@
 package tetragon
 
 import (
+	"cmp"
 	"fmt"
 	"net/netip"
 	"path"
@@ -35,6 +36,7 @@ type Handler struct {
 	// Runner are the process IDs of the GitHub runner.
 	Runner     []int
 	protection atomic.Pointer[Protection]
+	programs   atomic.Bool // the policy that lists programs reports them
 	// Canary is called when the agent's own test event arrives.
 	Canary func()
 	source atomic.Pointer[Sources]
@@ -94,17 +96,22 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 	}
 	stopped := k.GetAction() == tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE
 	if k.GetFunctionName() == "security_bprm_check" {
-		hidden := intArg(args, 3) == 0
-		if hidden && protection.Hidden && k.GetPolicyName() != hiddenPolicy {
-			return // the policy that can block it tells of it too
+		s := monitor.Start{
+			File: arg(args, 0).GetLinuxBinprmArg().GetPath(), Root: intArg(args, 1) == 0 || intArg(args, 2) == 0,
+			Hidden: intArg(args, 3) == 0,
 		}
-		if hidden {
+		// The policy that can stop a program tells of it too.
+		if k.GetPolicyName() == programsPolicy {
+			s.Blocked = stopped
+			h.programs.Store(protection.blocksPrograms())
+		} else if h.programs.Load() || (protection.Hidden && (s.Hidden || s.File == "")) {
+			return
+		}
+		s.NotAllowed = !protection.Programs.Allows(s.File)
+		if s.Hidden || s.File == "" || s.NotAllowed {
 			chain[0].Args = redact.Args(chain[0].Binary, k.GetProcess().GetArguments())
 		}
-		h.Monitor.Exec(t, chain, monitor.Start{
-			File: arg(args, 0).GetLinuxBinprmArg().GetPath(), Root: intArg(args, 1) == 0 || intArg(args, 2) == 0,
-			Hidden: hidden, Blocked: hidden && stopped,
-		})
+		h.Monitor.Exec(t, chain, s)
 		return
 	}
 	// Redact before anything is kept.
@@ -141,12 +148,27 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 	}
 	if k.GetPolicyName() == runnerPolicy {
 		if f := protection.Files; f != nil {
+			if name, ok := f.Secrets[arg(args, 1).GetSizeArg()]; ok && k.GetFunctionName() == "security_file_open" {
+				h.Monitor.Alert(t, chain, policy.AlertCredentials, name, protection.Secrets && stopped)
+				return
+			}
 			paths := []string{arg(args, 0).GetPathArg().GetPath()}
 			if to := arg(args, 1).GetPathArg(); to != nil {
 				paths = append(paths, to.GetPath())
 			}
 			f.Changed(t, chain, f.Block && stopped, paths...)
 		}
+		return
+	}
+	if k.GetPolicyName() == featuresPolicy {
+		detail := "io_uring"
+		switch k.GetFunctionName() {
+		case "security_create_user_ns":
+			detail = "a user namespace"
+		case "security_socket_create":
+			detail = familyName(intArg(args, 0)) + " socket"
+		}
+		h.Monitor.Alert(t, chain, policy.AlertKernelFeature, detail, protection.Restrict && stopped)
 		return
 	}
 	blocked := protection.Secrets && stopped
@@ -278,6 +300,12 @@ func protocolName(s string) string {
 		return "icmp"
 	}
 	return s
+}
+
+// familyName names a kind of socket that few programs use.
+func familyName(family int64) string {
+	names := map[int64]string{17: "a packet", 21: "an RDS", 29: "a CAN", 30: "a TIPC", 31: "a Bluetooth", 38: "a kernel crypto (AF_ALG)", 40: "a VM (AF_VSOCK)", 44: "an XDP"}
+	return cmp.Or(names[family], fmt.Sprintf("an unusual (family %d)", family))
 }
 
 func socketName(family int64) string {

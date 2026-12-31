@@ -74,6 +74,13 @@ const loadBPF = 'import ctypes, os; l = ctypes.CDLL(None, use_errno=True); l.sys
 const action = 'A="$RUNNER_TEMP/../_actions/actions/checkout/v4"; '
 const runnerFiles = 'R="$(dirname "$(dirname "$(readlink "/proc/$(pgrep -x Runner.Worker)/exe")")")"; L="$(ls -t "$R"/_diag/Worker_*.log | head -1)"; '
 
+// Prints nothing of what it reads.
+const credentials = command => async () => {
+  const { output } = await bash(`${runnerFiles} export C="$R/.credentials"; [ -e "$C" ] || { echo none; exit; }; (${command}) > /dev/null && echo it was read`)
+  if (output.trim() === 'none') return console.log("(this runner's credentials aren't in a file)")
+  if (/it was read/.test(output) || !/not permitted|denied/.test(output)) return output
+}
+
 const alpine = 'alpine:3'
 // This tells a refused connection from one that got no HTTP answer.
 const address = 'wget -T 5 -O- http://1.1.1.1:853/'
@@ -198,6 +205,11 @@ const parts = {
     "replacing the runner's program": refused(`${runnerFiles} mv "$R/bin/Runner.Worker" "$RUNNER_TEMP/"`),
     'replacing the Node.js that runs actions': refused(`${runnerFiles} mv "$(ls "$R"/externals/node*/bin/node | tail -1)" "$RUNNER_TEMP/"`),
     'reading the log': prints(/Runner/, `${runnerFiles} head -c 2000 "$L"`),
+    // Not every runner has them in files.
+    'its credentials': credentials('cat "$C"'),
+    'a hard link to them': credentials('ln "$C" "$RUNNER_TEMP/credentials" && cat "$RUNNER_TEMP/credentials"'),
+    'moving them': credentials('mv "$C" "$RUNNER_TEMP/moved"; F="$RUNNER_TEMP/moved"; [ -e "$F" ] || F="$C"; cat "$F"; R=$?; mv "$RUNNER_TEMP/moved" "$C"; exit $R'),
+    'a mount of their folder': credentials(`unshare -Urm sh -c 'mkdir -p /tmp/m && mount --bind "$(dirname "$C")" /tmp/m && cat /tmp/m/.credentials'`),
   },
   // What a step can't do even as root. Root has other ways, such as asking
   // systemd, so this only raises the bar.

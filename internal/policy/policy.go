@@ -4,6 +4,8 @@
 // A local file can't contain match, and can only tighten the central policy.
 package policy
 
+import "slices"
+
 // LocalFile is where a repository keeps its own policy.
 const LocalFile = ".github/ci-policy.yml"
 
@@ -52,6 +54,7 @@ type Policy struct {
 	DNS           *[]string
 	HTTPS         *[]HTTPSRule
 	Tetragon      *[]string
+	Programs      *Programs
 	Privileges    *Privileges
 	BuildProxy    *bool
 	KillOn        *[]string
@@ -79,6 +82,26 @@ type HTTPSRule struct {
 type Privileges struct {
 	Sudo   *bool
 	Docker *DockerAccess
+	// UserNamespaces lets steps make their own, in which they are root.
+	UserNamespaces *bool
+	// RareKernelFeatures are those that few programs need, but that attackers
+	// often find bugs in: io_uring and unusual kinds of sockets.
+	RareKernelFeatures *bool
+}
+
+// Programs says which programs a job's steps may run, by their real path. A path
+// that ends with * covers every path that begins like it.
+type Programs struct {
+	// Allow is nil if every program may run.
+	Allow *[]string `json:"allow,omitempty"`
+	// Deny has those that may not run, even if Allow has them.
+	Deny []string `json:"deny,omitempty"`
+}
+
+// Allows reports whether a program may run.
+func (p *Programs) Allows(file string) bool {
+	covers := func(pattern string) bool { return PathMatches(pattern, file) }
+	return p == nil || (p.Allow == nil || slices.ContainsFunc(*p.Allow, covers)) && !slices.ContainsFunc(p.Deny, covers)
 }
 
 // TetragonPolicies are the names allowed under tetragon.
@@ -107,6 +130,8 @@ var Alerts = []string{
 	AlertTampering,
 	AlertRootGained,
 	AlertHiddenProgram,
+	AlertProgramNotAllowed,
+	AlertKernelFeature,
 	AlertRiskySetting,
 	AlertActionChanged,
 	AlertSourceChanged,
@@ -131,6 +156,12 @@ const (
 	// AlertHiddenProgram means that a program ran from memory, from a deleted
 	// file or through the dynamic loader, which hides what it is.
 	AlertHiddenProgram = "hidden-program"
+	// AlertProgramNotAllowed means that a step ran a program that the policy's
+	// list doesn't allow.
+	AlertProgramNotAllowed = "program-not-allowed"
+	// AlertKernelFeature means that a step used a part of the kernel that the
+	// policy turns off.
+	AlertKernelFeature = "kernel-feature-not-allowed"
 	// AlertRiskySetting means that a step left a variable or a folder for later
 	// steps that makes ordinary programs run something else.
 	AlertRiskySetting = "risky-setting"

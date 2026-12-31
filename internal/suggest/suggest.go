@@ -84,8 +84,9 @@ func add(list *[]string, s string) {
 var githubStorage = regexp.MustCompile(`^productionresultssa\d+\.blob\.core\.windows\.net$`)
 
 // Policy writes a policy file in monitor mode that allows what jobs did. match
-// is nil for a repository's own policy.
-func Policy(match *policy.Match, jobs []Job) (string, error) {
+// is nil for a repository's own policy. If list is set, the policy also has the
+// programs that steps started.
+func Policy(match *policy.Match, jobs []Job, list bool) (string, error) {
 	hosts, others, lookups := make(places), make(places), make(places)
 	runs := make(map[string]bool)
 	started := make(map[string]map[string]bool) // runs by what started them
@@ -165,6 +166,10 @@ func Policy(match *policy.Match, jobs []Job) (string, error) {
 		}
 	}
 
+	if list {
+		b.WriteString(programs(jobs, len(runs)))
+	}
+
 	if w := wildcards(dns); len(w) > 0 {
 		b.WriteString("\n# A wildcard would be shorter, but it lets a build put data in the names that it\n# looks up, if someone else can create names below the domain:\n")
 		for _, s := range w {
@@ -209,12 +214,7 @@ func Policy(match *policy.Match, jobs []Job) (string, error) {
 
 // collect adds what the steps of one job did.
 func collect(j Job, hosts, others, lookups places) {
-	steps := make(map[int]string)
-	for _, e := range j.Events {
-		if e.Step != nil {
-			steps[e.Step.Index] = e.Step.Name
-		}
-	}
+	steps := stepNames(j)
 	base := policy.StrictDefault().WithRepository(j.Repository)
 	visit := func(p *place, o monitor.ReportOrigin, blocked bool) {
 		p.runs[j.Run] = true

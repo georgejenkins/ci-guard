@@ -27,6 +27,7 @@ import (
 
 	"github.com/georgejenkins/ci-guard/internal/fetch"
 	"github.com/georgejenkins/ci-guard/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 	"github.com/georgejenkins/ci-guard/internal/runnerlog"
 )
 
@@ -63,6 +64,10 @@ func file(path string) *tetragon.KprobeArgument {
 }
 
 // handle returns what the events add to the report, as short lines.
+func started(path string) *tetragon.KprobeArgument {
+	return &tetragon.KprobeArgument{Arg: &tetragon.KprobeArgument_LinuxBinprmArg{LinuxBinprmArg: &tetragon.KprobeLinuxBinprm{Path: path}}}
+}
+
 func handle(events ...*tetragon.GetEventsResponse) (lines []string, canaries int) {
 	m := monitor.New(runnerlog.New(), time.Now(), nil)
 	h := &Handler{Monitor: m, Self: []int{agentPID}, Runner: []int{workerPID}, Canary: func() { canaries++ }}
@@ -178,7 +183,7 @@ func TestDetachedProcessKeepsItsStep(t *testing.T) {
 	}
 	m := monitor.New(log, now, []int{workerPID})
 	h := &Handler{Monitor: m, Runner: []int{workerPID}}
-	h.Handle(event("security_bprm_check", process(100, "/usr/bin/bash", "")))
+	h.Handle(event("security_bprm_check", process(100, "/usr/bin/bash", ""), started("/usr/bin/curl"), num(1001), num(1001), num(1)))
 	connect := event("tcp_connect", process(100, "/usr/bin/curl", ""), sock("198.51.100.1", 443))
 	connect.GetProcessKprobe().Parent = process(1, "/usr/lib/systemd/systemd", "")
 	h.Handle(connect)
@@ -207,10 +212,12 @@ type spec struct {
 			Selectors []struct {
 				MatchPIDs []struct{ Values []int }
 				MatchArgs []struct {
+					Args     []int
 					Operator string
 					Values   []string
 				}
-				MatchActions []struct{ Action string }
+				MatchActions  []struct{ Action string }
+				MatchBinaries []struct{ FollowChildren bool }
 			}
 		}
 	}
@@ -319,14 +326,75 @@ func TestPolicies(t *testing.T) {
 
 	p.Secrets, p.Hidden = false, true
 	list, err = p.policies()
-	if err != nil || len(list) != 3 || list[1].name != hiddenPolicy || list[1].mode != tetragon.TracingPolicyMode_TP_MODE_ENFORCE {
+	if err != nil || len(list) != 3 || list[1].name != programsPolicy || list[1].mode != tetragon.TracingPolicyMode_TP_MODE_ENFORCE {
 		t.Fatalf("got %+v, %v", list, err)
 	}
-	hidden := parse(t, list[1]).Spec.Kprobes[0].Selectors
-	if len(hidden) != 2 || hidden[0].MatchActions[0].Action != "Override" || len(hidden[1].MatchActions) != 0 {
-		t.Errorf("got %+v", hidden)
+	selectors := func(p tracingPolicy) string {
+		var out []string
+		for _, s := range parse(t, p).Spec.Kprobes[0].Selectors {
+			who := ""
+			if len(s.MatchBinaries) == 1 && s.MatchBinaries[0].FollowChildren {
+				who = "job "
+			}
+			for _, a := range s.MatchArgs {
+				who += fmt.Sprint(a.Args[0], " ", a.Operator, " ", a.Values, " ")
+			}
+			out = append(out, who+s.MatchActions[0].Action)
+		}
+		return strings.Join(out, "; ")
 	}
-	p.Secrets, p.Hidden = true, false
+	// Programs with a name and a file pass. The job's others are stopped.
+	if got := selectors(list[1]); got != "0 Prefix [/] 3 NotEqual [0] NoPost; job Override; Post" {
+		t.Errorf("got %s", got)
+	}
+	allow := []string{"/usr/*", "/opt/a b", `/tmp/"x`}
+	p.Programs, p.Restrict = &policy.Programs{Allow: &allow, Deny: []string{"/usr/bin/nc", "/usr/bin/nmap*"}}, true
+	const rest = " 0 NotEqual [/usr/bin/nc] 0 NotPrefix [/usr/bin/nmap] 3 NotEqual [0] Post; "
+	for _, want := range []string{
+		`0 Equal [/opt/a b /tmp/"x]` + rest + "0 Prefix [/usr/]" + rest + "job Override; Post",
+		"0 Prefix [/]" + rest + "job Override; Post",
+	} {
+		if list, err = p.policies(); err != nil || len(list) != 3 {
+			t.Fatalf("got %d policies, %v", len(list), err)
+		}
+		if got := selectors(list[1]); got != want {
+			t.Errorf("got %s\nwant %s", got, want)
+		}
+		p.Programs.Allow = nil // only the denied ones
+	}
+	p.Hidden, p.Restrict = false, false
+	if list, err = p.policies(); err != nil || len(list) != 2 {
+		t.Errorf("monitor mode needs no policy for programs: got %d, %v", len(list), err)
+	}
+
+	// Parts of the kernel.
+	for _, tt := range []struct {
+		namespaces, rare bool
+		calls            string
+	}{{true, false, "security_create_user_ns"}, {false, true, "sys_io_uring_setup security_socket_create"}, {true, true, "security_create_user_ns sys_io_uring_setup security_socket_create"}} {
+		for _, block := range []bool{false, true} {
+			p.NoNamespaces, p.NoRareFeatures, p.Restrict, p.Programs = tt.namespaces, tt.rare, block, nil
+			if list, err = p.policies(); err != nil || len(list) != 3 || list[1].name != featuresPolicy {
+				t.Fatalf("got %+v, %v", list, err)
+			}
+			mode, options, action := tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY, 0, "Post"
+			if block {
+				mode, options, action = tetragon.TracingPolicyMode_TP_MODE_ENFORCE, 2, "Override"
+			}
+			doc := parse(t, list[1])
+			var calls []string
+			for _, k := range doc.Spec.Kprobes {
+				calls = append(calls, k.Call)
+				if s := k.Selectors; len(s) != 1 || len(s[0].MatchBinaries) != 1 || !s[0].MatchBinaries[0].FollowChildren || s[0].MatchActions[0].Action != action {
+					t.Errorf("%s: got %+v", k.Call, s)
+				}
+			}
+			if got := strings.Join(calls, " "); got != tt.calls || list[1].mode != mode || len(doc.Spec.Options) != options {
+				t.Errorf("got %s in %+v", got, doc)
+			}
+		}
+	}
+	p.Secrets, p.NoNamespaces, p.NoRareFeatures, p.Restrict = true, false, false, false
 
 	p.Files = &Files{Inodes: []uint64{7, 1 << 40}, Devices: []uint32{Device(8<<8 | 1)}}
 	for _, block := range []bool{false, true} {
@@ -349,6 +417,29 @@ func TestPolicies(t *testing.T) {
 					t.Errorf("%s: got %+v", k.Call, s)
 				}
 			}
+		}
+	}
+	// The runner's credentials and the files that steps may not change are
+	// blocked by different entries of the job's policy.
+	p.Files.Secrets = map[uint64]string{9: "/r/.credentials"}
+	for _, tt := range []struct {
+		files, secrets bool
+		want           string
+		mode           tetragon.TracingPolicyMode
+	}{
+		{false, false, "Post Post", tetragon.TracingPolicyMode_TP_MODE_MONITOR_ONLY},
+		{false, true, "Post Override", tetragon.TracingPolicyMode_TP_MODE_ENFORCE},
+		{true, false, "Override Post", tetragon.TracingPolicyMode_TP_MODE_ENFORCE},
+		{true, true, "Override Override", tetragon.TracingPolicyMode_TP_MODE_ENFORCE},
+	} {
+		p.Files.Block, p.Secrets = tt.files, tt.secrets
+		if list, err = p.policies(); err != nil {
+			t.Fatal(err)
+		}
+		s := parse(t, list[1]).Spec.Kprobes[0].Selectors
+		if len(s) != 2 || s[0].MatchActions[0].Action+" "+s[1].MatchActions[0].Action != tt.want || list[1].mode != tt.mode ||
+			!slices.Equal(s[1].MatchArgs[0].Values, []string{"9"}) || !slices.Equal(s[1].MatchPIDs[0].Values, p.RunnerPIDs) {
+			t.Errorf("%+v: got %+v", tt, s)
 		}
 	}
 
@@ -374,8 +465,7 @@ func TestProgramEvents(t *testing.T) {
 		return &tetragon.KprobeArgument{Arg: &tetragon.KprobeArgument_UintArg{UintArg: n}}
 	}
 	start := func(path string, uid, euid uint32) {
-		file := &tetragon.KprobeArgument{Arg: &tetragon.KprobeArgument_LinuxBinprmArg{LinuxBinprmArg: &tetragon.KprobeLinuxBinprm{Path: path}}}
-		h.Handle(event("security_bprm_check", process(100, "/usr/bin/bash", "-c plantedSecret"), file, id(uid), id(euid)))
+		h.Handle(event("security_bprm_check", process(100, "/usr/bin/bash", "-c plantedSecret"), started(path), id(uid), id(euid)))
 	}
 	start("/usr/bin/id", 1001, 1001)
 	start("/usr/bin/cat", 1001, 0)
@@ -423,15 +513,14 @@ func TestHiddenProgramEvents(t *testing.T) {
 		m := monitor.New(log, time.Now(), []int{workerPID})
 		h := &Handler{Monitor: m}
 		start := func(policy string, action tetragon.KprobeAction, links int32) {
-			file := &tetragon.KprobeArgument{Arg: &tetragon.KprobeArgument_LinuxBinprmArg{LinuxBinprmArg: &tetragon.KprobeLinuxBinprm{}}}
-			ev := event("security_bprm_check", process(100, "/usr/bin/curl", "-u me:hunter2"), file, num(1001), num(1001), num(links))
+			ev := event("security_bprm_check", process(100, "/usr/bin/curl", "-u me:hunter2"), started(""), num(1001), num(1001), num(links))
 			ev.GetProcessKprobe().PolicyName, ev.GetProcessKprobe().Action = policy, action
 			h.Handle(ev)
 		}
 		h.Protect(&Protection{Hidden: hidden})
 		start(attributionPolicy, tetragon.KprobeAction_KPROBE_ACTION_POST, 0)
 		if hidden { // both tell of the same program
-			start(hiddenPolicy, tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE, 0)
+			start(programsPolicy, tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE, 0)
 		}
 		r := m.Report(time.Now())
 		if len(r.Alerts) != 1 || r.Alerts[0].Name != "hidden-program" || r.Alerts[0].Blocked != hidden || r.Alerts[0].Count != 1 || r.Alerts[0].Args != "-u ***" {
@@ -444,6 +533,70 @@ func TestHiddenProgramEvents(t *testing.T) {
 	h.Handle(event("security_file_open", process(100, "/usr/bin/curl", ""), file("/proc/50/environ"), num(1)))
 	if r := m.Report(time.Now()); len(r.Alerts) != 1 || r.Alerts[0].Name != "process-environment-access" || r.Alerts[0].Detail != "of the GitHub runner" {
 		t.Errorf("got %+v", r.Alerts)
+	}
+}
+
+func TestRestrictedEvents(t *testing.T) {
+	log := runnerlog.New()
+	log.Line("["+time.Now().UTC().Add(-time.Minute).Format("2006-01-02 15:04:05Z")+" INFO StepsRunner] Processing step: DisplayName='Run x'", time.Now())
+	const override, post = tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE, tetragon.KprobeAction_KPROBE_ACTION_POST
+	for _, restrict := range []bool{false, true} {
+		m := monitor.New(log, time.Now(), []int{workerPID})
+		h := &Handler{Monitor: m}
+		send := func(policy string, action tetragon.KprobeAction, function string, args ...*tetragon.KprobeArgument) {
+			ev := event(function, process(100, "/usr/bin/curl", "-u me:hunter2"), args...)
+			ev.GetProcessKprobe().PolicyName, ev.GetProcessKprobe().Action = policy, action
+			h.Handle(ev)
+		}
+		run := func(path string, blocked bool) {
+			action := post
+			if blocked && restrict {
+				action = override
+			}
+			// Both policies tell of it once the second one is there.
+			if restrict {
+				send(programsPolicy, action, "security_bprm_check", started(path), num(1001), num(1001), num(1))
+			}
+			send(attributionPolicy, post, "security_bprm_check", started(path), num(1001), num(1001), num(1))
+		}
+		send(attributionPolicy, post, "security_bprm_check", started("/usr/bin/early"), num(1001), num(1001), num(1))
+		allow := []string{"/usr/*"}
+		h.Protect(&Protection{Programs: &policy.Programs{Allow: &allow}, NoRareFeatures: true, Restrict: restrict})
+		run("/usr/bin/id", false)
+		run("/tmp/evil", true)
+		run("", true)
+		action := post
+		if restrict {
+			action = override
+		}
+		send(featuresPolicy, action, "security_create_user_ns")
+		send(featuresPolicy, action, "__x64_sys_io_uring_setup")
+		send(featuresPolicy, action, "security_socket_create", num(38))
+		send(featuresPolicy, action, "security_socket_create", num(99))
+
+		r := m.Report(time.Now())
+		var programs, alerts []string
+		for _, p := range r.Programs {
+			programs = append(programs, fmt.Sprint(p.Program, " ", p.Count))
+		}
+		for _, a := range r.Alerts {
+			if alerts = append(alerts, a.Name+" "+a.Detail); a.Blocked != restrict || a.Count != 1 || a.Args != "-u ***" {
+				t.Errorf("got %+v", a)
+			}
+		}
+		want := []string{"/usr/bin/early 1", "/usr/bin/id 1", "/tmp/evil 1", "(path too long) 1"}
+		if restrict {
+			want = want[:2]
+		}
+		if !slices.Equal(programs, want) {
+			t.Errorf("got %q, want %q", programs, want)
+		}
+		if want := []string{
+			"program-not-allowed /tmp/evil", "hidden-program its path is too long to read", "kernel-feature-not-allowed a user namespace",
+			"kernel-feature-not-allowed io_uring", "kernel-feature-not-allowed a kernel crypto (AF_ALG) socket", "kernel-feature-not-allowed an unusual (family 99) socket",
+		}; !slices.Equal(alerts, want) {
+			t.Errorf("got %q", alerts)
+		}
 	}
 }
 
@@ -462,7 +615,9 @@ func TestSettingEvents(t *testing.T) {
 
 func TestRunnerFileEvents(t *testing.T) {
 	var got []string
-	h := &Handler{Monitor: monitor.New(runnerlog.New(), time.Now(), nil)}
+	log := runnerlog.New()
+	log.Line("["+time.Now().UTC().Add(-time.Minute).Format("2006-01-02 15:04:05Z")+" INFO StepsRunner] Processing step: DisplayName='Run x'", time.Now())
+	h := &Handler{Monitor: monitor.New(log, time.Now(), []int{workerPID})}
 	files := &Files{Block: true, Changed: func(_ time.Time, chain monitor.Chain, blocked bool, paths ...string) {
 		got = append(got, fmt.Sprintln(chain[0].PID, chain[0].Args, blocked, paths))
 	}}
@@ -480,6 +635,25 @@ func TestRunnerFileEvents(t *testing.T) {
 	send("security_inode_rename", tetragon.KprobeAction_KPROBE_ACTION_POST, dentry("/a"), dentry("/b"))
 	if want := []string{"7 -u *** true [/a]\n", "7 -u *** false [/a /b]\n"}; !slices.Equal(got, want) {
 		t.Errorf("got %q", got)
+	}
+
+	// The runner's credentials under another name. Two policies tell of them
+	// under their own.
+	files.Secrets = map[uint64]string{9: "/r/.credentials"}
+	h.Protect(&Protection{Files: files, Secrets: true})
+	inode := func(n uint64) *tetragon.KprobeArgument {
+		return &tetragon.KprobeArgument{Arg: &tetragon.KprobeArgument_SizeArg{SizeArg: n}}
+	}
+	send("security_file_open", tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE, dentry("/tmp/link"), inode(9))
+	send("security_file_open", tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE, dentry("/r/.credentials"), inode(9))
+	h.Handle(event("security_file_open", process(7, "/usr/bin/curl", ""), file("/r/.credentials"), num(1)))
+	h.Handle(event("security_file_open", process(7, "/usr/bin/curl", ""), file("/r/.credentials_rsaparams"), num(1)))
+	var alerts []string
+	for _, a := range h.Monitor.Report(time.Now()).Alerts {
+		alerts = append(alerts, fmt.Sprint(a.Name, " ", a.Detail, " ", a.Blocked, " ", a.Count))
+	}
+	if want := []string{"credential-access /r/.credentials true 2", "credential-access /r/.credentials_rsaparams false 1"}; !slices.Equal(alerts, want) || len(got) != 2 {
+		t.Errorf("got %q and %q", alerts, got)
 	}
 }
 

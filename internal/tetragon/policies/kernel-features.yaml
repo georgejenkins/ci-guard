@@ -1,0 +1,56 @@
+# Notices the use of parts of the kernel that a policy can turn off, because
+# attackers often find bugs in them that make them root. In enforce mode it also
+# stops it. Only the job's own processes count. Docker has rules of its own for
+# containers.
+#
+# security_create_user_ns: a new user namespace, in which a process is root.
+# io_uring_setup: a queue for system calls. It bypasses many checks of them.
+# security_socket_create: sockets other than Unix (1), IPv4 (2), IPv6 (10) and
+#                netlink (16). The kernel would load a module for most of them.
+#                Family 0 is never valid.
+#
+# OPTIONS and ACTION depend on whether it is stopped. RUNNER is explained in
+# protect-secrets.yaml.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "ci-guard-kernel-features"
+spec:
+  options: [{{.OPTIONS}}]
+  kprobes:
+{{- if .NAMESPACES}}
+  - call: "security_create_user_ns"
+    syscall: false
+    selectors:
+    - matchBinaries:
+      - operator: "In"
+        values: [{{.RUNNER}}]
+        followChildren: true
+      matchActions: [{{.ACTION}}]
+{{- end}}
+{{- if .RARE}}
+  - call: "sys_io_uring_setup"
+    syscall: true
+    selectors:
+    - matchBinaries:
+      - operator: "In"
+        values: [{{.RUNNER}}]
+        followChildren: true
+      matchActions: [{{.ACTION}}]
+  - call: "security_socket_create"
+    syscall: false
+    args:
+    - index: 0
+      type: "int"
+      label: "family"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "NotInMap"
+        values: ["0", "1", "2", "10", "16"]
+      matchBinaries:
+      - operator: "In"
+        values: [{{.RUNNER}}]
+        followChildren: true
+      matchActions: [{{.ACTION}}]
+{{- end}}

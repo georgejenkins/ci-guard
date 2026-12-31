@@ -284,6 +284,44 @@ func TestHiddenPrograms(t *testing.T) {
 	}
 }
 
+func TestProgramsNotAllowed(t *testing.T) {
+	m := newJob(t)
+	bash := proc(200, "/usr/bin/bash", 20)
+	sh := func(pid int) Chain { return Chain{proc(pid, "/usr/bin/bash", 21), bash, worker} }
+	const ld = "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+	m.Exec(sec(21), sh(210), Start{File: "/tmp/a.Xy12z3/evil", NotAllowed: true})
+	m.Exec(sec(21), sh(211), Start{File: "/tmp/a.Zz98y7/evil", NotAllowed: true})
+	m.Exec(sec(21), sh(212), Start{File: "/usr/bin/nc", NotAllowed: true, Blocked: true})
+	m.Exec(sec(21), sh(213), Start{File: ld, NotAllowed: true, Blocked: true})
+	m.Exec(sec(21), sh(214), Start{NotAllowed: true, Blocked: true})
+	// The runner starts a step's shell itself, in a new process.
+	m.Exec(sec(21), Chain{proc(215, "/home/runner/bin/Runner.Worker", 21), worker}, Start{File: "/usr/bin/sh", NotAllowed: true, Blocked: true})
+	// A list isn't about containers and the VM's own services.
+	m.Exec(sec(21), Chain{in(appID[:30], proc(320, "/bin/sh", 21)), shim, systemd}, Start{File: "/app", NotAllowed: true})
+	m.Exec(sec(21), Chain{systemd}, Start{File: "/usr/lib/x", NotAllowed: true})
+	r := m.Report(sec(30))
+	var alerts []string
+	for _, a := range r.Alerts {
+		alerts = append(alerts, fmt.Sprint(a.Name, " ", a.Detail, " by ", a.Program, " ", a.Steps, " ", a.Blocked, " ", a.Count))
+	}
+	slices.Sort(alerts)
+	if want := []string{
+		"hidden-program its path is too long to read by /usr/bin/bash [2] true 1",
+		"program-not-allowed /tmp/a.*/evil by /usr/bin/bash [2] false 2",
+		"program-not-allowed /usr/bin/nc by /usr/bin/bash [2] true 1",
+		"program-not-allowed /usr/bin/sh by /home/runner/bin/Runner.Worker [2] true 1",
+		"program-not-allowed " + ld + " by /usr/bin/bash [2] true 1",
+	}; !slices.Equal(alerts, want) {
+		t.Errorf("got %q", alerts)
+	}
+	if md := r.Markdown(); !strings.Contains(md, "Started a program that the policy doesn't allow (blocked)") || !strings.Contains(md, "(enforce mode would block it) ×2") {
+		t.Errorf("got\n%s", md)
+	}
+	if got := r.StartedPrograms(sec(30)); slices.Contains(got, "/usr/bin/nc") || slices.Contains(got, tooLong) || !slices.Contains(got, "/tmp/a.*/evil") {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestChainOf(t *testing.T) {
 	m := newJob(t)
 	var long Chain

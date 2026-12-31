@@ -496,14 +496,85 @@ jobs:
       - name: End the job
         if: always()
         run: |
+          began="$(date +%s%3N)"
           STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js"
           curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
-          node e2e/events.mjs stored
+          node e2e/events.mjs stored "$began"
       - name: Logs
         if: always()
         run: |
           cat "$RUNNER_TEMP/server.log"
           journalctl --no-pager -o cat -u ci-guard-agent -u ci-guard-gateway | grep -v '^level=info' | tail -60
+
+  # A policy can say which programs may run, and switch off parts of the kernel.
+  programs:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, mode: enforce}
+          - {os: ubuntu-26.04, mode: enforce}
+          - {os: ubuntu-24.04, mode: monitor}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TOKEN: ${{ github.token }}
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Start the policy server
+        env:
+          REPOSITORY_ID: ${{ github.repository_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          mkdir "$RUNNER_TEMP/policies"
+          envsubst < e2e/programs/policy.yml | tee "$RUNNER_TEMP/policies/programs.yml"
+          e2e/server.sh policies
+      - name: Set up
+        id: start
+        run: |
+          e2e/start.sh '{"server": "https://localhost:8443"}'
+      - name: Programs
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/programs.mjs programs
+      - name: Parts of the kernel
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/programs.mjs features
+      - name: A denied shell
+        id: shell
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        continue-on-error: true
+        shell: python
+        run: print("it ran")
+      # The runner's own copy of Node.js runs this.
+      - uses: actions/setup-node@v4
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        with:
+          node-version: 24
+      - name: Report
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        env:
+          DENIED: ${{ steps.shell.outcome }}
+        run: |
+          test "$DENIED" = "$([ "$MODE" = enforce ] && echo failure || echo success)"
+          curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
+          node e2e/programs.mjs report
+          STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js"
+      - name: Agent log
+        if: always()
+        run: journalctl --no-pager -o cat -u ci-guard-agent | grep -v '^level=info' | tail -60
 
   # An alert that the policy lists under kill_on ends the job.
   kill:
@@ -650,5 +721,5 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: georgejenkins/ci-guard@8df63b172ba559f9236b06700e1e9b7a87f020f8
+      - uses: georgejenkins/ci-guard@b00fc45c7851a413db9b2d3dda60f9fb74677227
       - run: curl -sS --fail --unix-socket /run/ci-guard/agent.sock http://agent/health | grep '"state":"ready"'

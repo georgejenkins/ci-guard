@@ -116,7 +116,7 @@ func explain(args []string, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintf(stdout, "Repository's own policy: %s\n", l.LocalName)
 	}
-	settings, hosts := l.Explain()
+	settings, programs, hosts := l.Explain()
 	table := func(title string, lines []policy.Line) {
 		fmt.Fprintf(stdout, "\n%s\n", title)
 		w := tabwriter.NewWriter(stdout, 0, 0, 3, ' ', 0)
@@ -126,6 +126,9 @@ func explain(args []string, stdout, stderr io.Writer) int {
 		w.Flush()
 	}
 	table("Settings", settings)
+	if len(programs) > 0 {
+		table("Programs", programs)
+	}
 	table("Hosts that can be reached", hosts)
 	list := func(title string, items []string) {
 		if len(items) > 0 {

@@ -1,0 +1,60 @@
+# Stops the programs that a job may not run: those that the policy doesn't list,
+# and those that hide what they are. A program from memory or from a deleted file
+# has no more links. A path that is too long for Tetragon is empty here.
+#
+# The hook is the one that sees the interpreter of a script as well. The first
+# selector that matches decides. Programs that may run come first, and what is
+# left of the job's own is stopped. The other way around, a program without a
+# readable path would get through, because Tetragon compares it with nothing. The
+# last selector reports the others, such as those in containers.
+#
+# PASS is what happens to programs that may run, which are in ALLOWED. If the
+# policy lists programs, all of them are reported here, and the same reports of
+# attribution.yaml are ignored. That file has the same arguments.
+#
+# RUNNER is explained in protect-secrets.yaml.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "ci-guard-programs"
+spec:
+  options:
+  - name: "policy-mode"
+    value: "enforce"
+  - name: "disable-kprobe-multi"
+    value: "1"
+  kprobes:
+  - call: "security_bprm_check"
+    syscall: false
+    args:
+    - index: 0
+      type: "linux_binprm"
+    - index: 0
+      type: "uint32"
+      resolve: "cred.uid.val"
+    - index: 0
+      type: "uint32"
+      resolve: "cred.euid.val"
+    - index: 0
+      type: "uint32"
+      resolve: "file.f_inode.i_nlink"
+    selectors:
+{{- range .ALLOWED}}
+    - matchArgs:
+{{- range .}}
+      - args: [{{.Arg}}]
+        operator: "{{.Operator}}"
+        values: [{{.Values}}]
+{{- end}}
+      matchActions:
+      - action: {{$.PASS}}
+{{- end}}
+    - matchBinaries:
+      - operator: "In"
+        values: [{{.RUNNER}}]
+        followChildren: true
+      matchActions:
+      - action: Override
+        argError: -1
+    - matchActions:
+      - action: Post

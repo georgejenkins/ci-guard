@@ -382,6 +382,7 @@ type fixture struct {
 	http   *httptest.Server
 	data   string
 	logs   *bytes.Buffer
+	rules  string // the header of an agent, if not empty
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -430,6 +431,9 @@ func (f *fixture) bind(t *testing.T, token, key string) (int, *api.BindResponse,
 	body, _ := json.Marshal(api.BindRequest{Key: key})
 	req, _ := http.NewRequest("POST", f.http.URL+api.BindPath, bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
+	if f.rules != "" {
+		req.Header.Set(api.RulesHeader, f.rules)
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -597,6 +601,37 @@ func TestFirstRequestWins(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Join(f.data, "bindings"))
 	if len(entries) != 1 {
 		t.Errorf("%d files are left", len(entries))
+	}
+}
+
+// The first release of the agent would ignore rules that it doesn't know.
+func TestOldAgents(t *testing.T) {
+	f := newFixture(t)
+	key := agentKey(t)
+	bind := func(rules string, change func(*policy.Effective)) (int, string) {
+		b := &Binding{Identity: Identity{CheckRunID: "5001", RunAttempt: "1"}, BindResponse: api.BindResponse{Key: key, Policy: policy.StrictDefault()}}
+		change(&b.Policy)
+		os.RemoveAll(f.server.Store.dir)
+		if err := os.Mkdir(f.server.Store.dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := f.server.Store.Create(b); err != nil {
+			t.Fatal(err)
+		}
+		f.rules = rules
+		code, _, bad := f.bind(t, f.is.token(nil), key)
+		return code, bad.Error
+	}
+	limit := func(p *policy.Effective) { p.NoUserNamespaces = true }
+	if code, got := bind("", limit); code != http.StatusUpgradeRequired || !strings.Contains(got, "Use a newer one") {
+		t.Errorf("got %d %q", code, got)
+	}
+	for rules, change := range map[string]func(*policy.Effective){
+		"2": limit, "": func(*policy.Effective) {}, "1": func(p *policy.Effective) { limit(p); p.Mode = policy.ModeMonitor },
+	} {
+		if code, got := bind(rules, change); code != 200 {
+			t.Errorf("%q: got %d %q", rules, code, got)
+		}
 	}
 }
 

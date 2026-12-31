@@ -68,8 +68,9 @@ const parts = {
     check('the server is back', curl('https://localhost:8443/healthz') === '200')
   },
 
-  // Usage: node events.mjs stored, after the action's post hook.
-  stored() {
+  // Usage: node events.mjs stored TIME, after the action's post hook, which
+  // began at that time, in milliseconds.
+  stored(began) {
     const report = JSON.parse(readFileSync(`${temp}/report.json`, 'utf8'))
     const lines = execFileSync(`${temp}/ci-guard`, ['events', '--data', data], { encoding: 'utf8', maxBuffer: 1 << 28 })
       .split('\n')
@@ -77,14 +78,13 @@ const parts = {
       .map(l => JSON.parse(l))
     const kinds = ['connection', 'request', 'lookup', 'program', 'alert', 'step']
     const of = kind => lines.filter(l => l[kind])
-    // This step still starts programs after the last upload.
-    const { index: end } = report.steps.find(s => s.name === 'End the job')
-    report.programs = report.programs.filter(p => !p.steps.includes(end))
-    check(
-      'every event of the report',
-      kinds.every(k => of(k).length >= report[k === 'step' ? 'steps' : `${k}s`].length),
-      JSON.stringify(Object.fromEntries(kinds.map(k => [k, [of(k).length, report[k === 'step' ? 'steps' : `${k}s`].length]]))),
-    )
+    // The report is newer than the last upload, so it can have more.
+    const missing = kinds.flatMap(kind => {
+      const stored = new Set(of(kind).map(l => l[kind].first ?? l[kind].index))
+      const list = report[kind === 'step' ? 'steps' : `${kind}s`]
+      return list.filter(e => (e.first ? Date.parse(e.first) < Number(began) : true) && !stored.has(e.first ?? e.index)).map(e => ({ kind, ...e }))
+    })
+    check('every event of the report', kinds.every(k => of(k).length > 0) && missing.length === 0, JSON.stringify(missing))
     check('they say which job and step', of('connection').some(l => l.connection.hosts?.includes('example.com') && l.repository === process.env.GITHUB_REPOSITORY && l.run_id === process.env.GITHUB_RUN_ID && l.step_names?.includes('Use the network')), JSON.stringify(of('connection')))
     check('nothing is missing', of('gap').length === 0 && report.gaps.length === 0, JSON.stringify([of('gap'), report.gaps]))
     const secret = spawnSync('grep', ['-rlE', 'plantedSecret', data, `${temp}/server.log`], { encoding: 'utf8' })

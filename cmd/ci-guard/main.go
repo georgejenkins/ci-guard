@@ -18,8 +18,8 @@ const usage = `Usage: ci-guard validate [--central | --maximum] [file ...]
        ci-guard explain --maximum FILE --repository OWNER/REPO [--local FILE]
        ci-guard firewall OPTIONS [--server URL]
        ci-guard suggest --data DIR --repository-id ID --workflow-ref REF
-                        [--event LIST] [--since TIME]
-       ci-guard suggest REPORT ...
+                        [--event LIST] [--since TIME] [--programs]
+       ci-guard suggest [--programs] REPORT ...
        ci-guard events --data DIR [--repository OWNER/REPO] [--workflow-ref REF]
                        [--run ID] [--since TIME] [--alerts]
 
@@ -54,6 +54,8 @@ policy server kept, or reports that jobs wrote.
   --event LIST       only jobs that these events started, such as push,schedule
   --since TIME       only what the server got since then: a duration such as 72h,
                      or a date such as 2026-12-31
+  --programs         also list the programs that steps started, which in enforce
+                     mode stops all others
 
 events prints what the policy server kept, as one JSON object per line.
 

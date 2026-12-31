@@ -12,13 +12,17 @@ type Effective struct {
 	DNS  []string `json:"dns"`
 	// HTTPS can list a host several times. A request is then allowed if any of
 	// those entries allows it.
-	HTTPS         []HTTPSRule  `json:"https"`
-	Tetragon      []string     `json:"tetragon"`
-	Sudo          bool         `json:"sudo"`
-	Docker        DockerAccess `json:"docker"`
-	BuildProxy    bool         `json:"build_proxy"`
-	KillOn        []string     `json:"kill_on"`
-	TLSVisibility bool         `json:"tls_visibility"`
+	HTTPS      []HTTPSRule  `json:"https"`
+	Tetragon   []string     `json:"tetragon"`
+	Programs   *Programs    `json:"programs,omitempty"` // nil if every one may run
+	Sudo       bool         `json:"sudo"`
+	Docker     DockerAccess `json:"docker"`
+	BuildProxy bool         `json:"build_proxy"`
+	// NoUserNamespaces and NoRareFeatures turn off what Privileges describes.
+	NoUserNamespaces bool     `json:"no_user_namespaces,omitempty"`
+	NoRareFeatures   bool     `json:"no_rare_kernel_features,omitempty"`
+	KillOn           []string `json:"kill_on"`
+	TLSVisibility    bool     `json:"tls_visibility"`
 	// Blocklist is the platform team's list of hosts that no job may reach,
 	// whatever its policy or mode.
 	Blocklist []string `json:"blocklist,omitempty"`
@@ -54,8 +58,21 @@ func Resolve(p *Policy) Effective {
 	if p.Privileges != nil {
 		set(&e.Sudo, p.Privileges.Sudo)
 		set(&e.Docker, p.Privileges.Docker)
+		e.NoUserNamespaces = isOff(p.Privileges.UserNamespaces)
+		e.NoRareFeatures = isOff(p.Privileges.RareKernelFeatures)
+	}
+	if p.Programs != nil {
+		e.Programs = &Programs{Allow: p.Programs.Allow, Deny: slices.Clone(p.Programs.Deny)}
 	}
 	return e
+}
+
+func isOff(b *bool) bool { return b != nil && !*b }
+
+// Restricts reports whether a policy has rules for programs or parts of the
+// kernel. The first release of the agent doesn't know them.
+func (e *Effective) Restricts() bool {
+	return e.Programs != nil || e.NoUserNamespaces || e.NoRareFeatures
 }
 
 func set[T any](dst *T, v *T) {

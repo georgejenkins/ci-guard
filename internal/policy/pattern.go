@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // Wildcards are limited so that any two patterns are either disjoint or one
@@ -103,6 +104,43 @@ func checkPath(s string) error {
 	for _, seg := range strings.Split(strings.TrimSuffix(s, "*"), "/") {
 		if seg == "." || seg == ".." {
 			return errors.New("paths can't contain . or .. segments")
+		}
+	}
+	return nil
+}
+
+// Home is the home folder of the user that jobs run as on GitHub's runners.
+const Home = "/home/runner"
+
+// maxProgram is a little less than Tetragon can compare.
+const maxProgram = 250
+
+// checkProgram validates the path of a program, or a pattern for several.
+func checkProgram(s string) error {
+	name := strings.TrimSuffix(s, "*")
+	switch {
+	case s == "":
+		return errors.New("path is empty")
+	case !strings.HasPrefix(s, "/"):
+		return errors.New("write the whole path, such as /usr/bin/git, or begin it with ~/")
+	case strings.Contains(name, "*"):
+		return errors.New("a wildcard can only be the last character of a path")
+	case name == s && strings.HasSuffix(s, "/"):
+		return errors.New("add * to cover everything in a folder")
+	case len(s) > maxProgram:
+		return fmt.Errorf("path is longer than %d characters", maxProgram)
+	case !utf8.ValidString(s):
+		return errors.New("path isn't valid text")
+	}
+	for _, r := range s {
+		if r < ' ' || r == 0x7f {
+			return errors.New("paths can't contain control characters")
+		}
+	}
+	parts := strings.Split(name[1:], "/")
+	for i, part := range parts {
+		if part == "." || part == ".." || (part == "" && i < len(parts)-1) {
+			return errors.New("paths can't contain . or .. or empty parts")
 		}
 	}
 	return nil

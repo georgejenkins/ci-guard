@@ -52,13 +52,20 @@ func (a *agent) protect(ctx context.Context, c *gateway.Config, workspace string
 		p.Secrets = slices.Contains(c.Policy.Tetragon, policy.SecretsPolicy)
 		p.Egress = slices.Contains(c.Policy.Tetragon, policy.EgressPolicy)
 		p.Hidden = slices.Contains(c.Policy.Tetragon, policy.HiddenPolicy)
-		if (p.Secrets || p.Hidden) && len(p.Runner) == 1 {
+		if (p.Secrets || p.Hidden || c.Policy.Restricts()) && len(p.Runner) == 1 {
 			return fmt.Errorf("the runner was started by an unknown program %q, so Tetragon can't tell which processes are the job's", a.runner.parent)
 		}
 		var err error
 		if p.Addresses, err = openAddresses(c.Containers); err != nil {
 			return err
 		}
+	}
+	if c.Policy != nil {
+		var err error
+		if p.Programs, err = a.runner.realPrograms(c.Policy.Programs); err != nil {
+			return fmt.Errorf("finding the runner's programs: %w", err)
+		}
+		p.NoNamespaces, p.NoRareFeatures, p.Restrict = c.Policy.NoUserNamespaces, c.Policy.NoRareFeatures, a.isEnforced()
 	}
 	block := a.isEnforced() && slices.Contains(c.Policy.Tetragon, policy.ActionsPolicy)
 	files, err := a.runnerFiles(workspace)

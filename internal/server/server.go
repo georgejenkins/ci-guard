@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,6 +94,14 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created := false
+	rules, _ := strconv.Atoi(r.Header.Get(api.RulesHeader))
+	tooOld := func(b *Binding) bool {
+		if b.Policy.Mode != policy.ModeEnforce || !b.Policy.Restricts() || rules >= api.Rules {
+			return false
+		}
+		s.fail(w, id, http.StatusUpgradeRequired, "this release of the action doesn't know the policy's rules for programs or parts of the kernel. Use a newer one", nil)
+		return true
+	}
 	if b == nil {
 		if s.GitHub != nil {
 			if err := s.GitHub.ConfirmJob(ctx, id); errors.Is(err, errNotRunning) || errors.Is(err, errNoAccess) {
@@ -108,12 +117,18 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, id, problem.code, problem.message, problem.err)
 			return
 		}
+		if tooOld(b) {
+			return
+		}
 		if b, created, err = s.Store.Create(b); err != nil {
 			s.fail(w, id, http.StatusInternalServerError, "the job's policy can't be saved", err)
 			return
 		}
 	}
 
+	if tooOld(b) {
+		return
+	}
 	s.Watch.Bound(b, time.Now())
 	log := s.Log.With(jobAttrs(id)...)
 	switch {

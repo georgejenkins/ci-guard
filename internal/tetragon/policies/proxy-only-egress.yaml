@@ -7,8 +7,8 @@
 # connect() on a UDP socket sends nothing. Programs use it to pick a route, and
 # they can send without it, so UDP is left to the firewall.
 #
-# {{ADDRESSES}} are the VM's own, those of its cloud's services and, if the job
-# may run containers, private networks. {{AGENT}} is the agent's process ID.
+# ADDRESSES are the VM's own, those of its cloud's services and, if the job
+# may run containers, private networks. AGENT is the agent's process ID.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicy
 metadata:
@@ -38,7 +38,7 @@ spec:
       - operator: NotIn
         followForks: false
         isNamespacePID: false
-        values: [{{AGENT}}]
+        values: [{{.AGENT}}]
       matchArgs:
       - index: 1
         operator: "Family"
@@ -48,7 +48,7 @@ spec:
         values: ["53", "80", "443"]
       - index: 1
         operator: "NotSAddr"
-        values: [{{ADDRESSES}}]
+        values: [{{.ADDRESSES}}]
       matchActions:
       - action: Override
         argError: -1

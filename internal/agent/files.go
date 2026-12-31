@@ -57,6 +57,7 @@ type runnerFiles struct {
 	names   map[string]bool // of all of them, as in events
 	inodes  map[uint64]bool
 	devices map[uint32]bool
+	secrets map[uint64]string
 
 	mu    sync.Mutex
 	limit alertLimit
@@ -65,7 +66,7 @@ type runnerFiles struct {
 // findRunnerFiles lists them. actions is the folder that the runner downloaded
 // them to. It is missing if there are none.
 func findRunnerFiles(m *monitor.Monitor, r *runner, actions, mountinfo string) (*runnerFiles, error) {
-	f := &runnerFiles{monitor: m, names: make(map[string]bool), inodes: make(map[uint64]bool), devices: make(map[uint32]bool), limit: newAlertLimit()}
+	f := &runnerFiles{monitor: m, names: make(map[string]bool), inodes: make(map[uint64]bool), devices: make(map[uint32]bool), secrets: make(map[uint64]string), limit: newAlertLimit()}
 	add := func(name string, info fs.FileInfo) {
 		s := info.Sys().(*syscall.Stat_t)
 		f.names[innerPath(mountinfo, name)] = true
@@ -112,6 +113,17 @@ func findRunnerFiles(m *monitor.Monitor, r *runner, actions, mountinfo string) (
 		return nil, err
 	}
 	f.log = innerPath(mountinfo, r.log)
+	for _, name := range tetragon.RunnerCredentials(r.root) {
+		// They can be missing, because the runner can also keep them in memory.
+		info, err := os.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		s := info.Sys().(*syscall.Stat_t)
+		f.secrets[s.Ino], f.devices[tetragon.Device(s.Dev)] = name, true
+	}
 	for _, t := range tops {
 		if real, err := filepath.EvalSymlinks(t); err != nil {
 			return nil, err
@@ -125,7 +137,7 @@ func findRunnerFiles(m *monitor.Monitor, r *runner, actions, mountinfo string) (
 func (f *runnerFiles) rules(block bool) *tetragon.Files {
 	return &tetragon.Files{
 		Inodes: slices.Sorted(maps.Keys(f.inodes)), Devices: slices.Sorted(maps.Keys(f.devices)),
-		Block: block, Changed: f.changed,
+		Secrets: f.secrets, Block: block, Changed: f.changed,
 	}
 }
 

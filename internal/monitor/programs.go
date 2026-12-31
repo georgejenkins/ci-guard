@@ -33,10 +33,17 @@ type Start struct {
 	Root    bool   // the process is root on the VM
 	Hidden  bool   // its file was deleted, or never had a name
 	Blocked bool   // it was stopped
+	// NotAllowed means that the policy doesn't allow it. That only matters for
+	// the steps' own processes.
+	NotAllowed bool
 }
 
-// inMemory is the name of a program that never had a file.
-const inMemory = "(in memory)"
+const (
+	// inMemory is the name of a program that never had a file.
+	inMemory = "(in memory)"
+	// tooLong is the name of one whose path is longer than Tetragon can read.
+	tooLong = "(path too long)"
+)
 
 // Exec records that a process is about to run a program. chain describes the
 // process as it was before. A script has two of these: one for itself and one
@@ -45,16 +52,19 @@ func (m *Monitor) Exec(t time.Time, chain Chain, s Start) {
 	if len(chain) == 0 {
 		return
 	}
-	if s.Hidden && s.File == "" && !isDaemon(chain[0]) { // runc runs itself like this
+	if s.File == "" && !isDaemon(chain[0]) { // runc runs a copy of itself in memory
 		s.File = inMemory
+		if !s.Hidden {
+			s.File = tooLong
+		}
 	}
 	m.mu.Lock()
 	chain = m.follow(t, chain)
 	if !s.Blocked {
 		m.addProgram(t, chain, s.File)
 	}
-	gained := s.Root && !s.Blocked && !m.rootSince.IsZero() && t.After(m.rootSince) && chain[0].Container == "" &&
-		slices.ContainsFunc(chain, m.isRunner)
+	byStep := chain[0].Container == "" && slices.ContainsFunc(chain, m.isRunner)
+	gained := s.Root && !s.Blocked && !m.rootSince.IsZero() && t.After(m.rootSince) && byStep
 	name := m.names.get(s.File)
 	m.mu.Unlock()
 	if gained {
@@ -64,8 +74,12 @@ func (m *Monitor) Exec(t time.Time, chain Chain, s Start) {
 	case s.File == "":
 	case s.File == inMemory:
 		m.alert(t, chain, policy.AlertHiddenProgram, "it ran from memory", s.Blocked)
+	case s.File == tooLong:
+		m.alert(t, chain, policy.AlertHiddenProgram, "its path is too long to read", s.Blocked)
 	case s.Hidden:
 		m.alert(t, chain, policy.AlertHiddenProgram, "its file was deleted: "+strings.TrimSuffix(name, " (deleted)"), s.Blocked)
+	case s.NotAllowed && byStep:
+		m.alert(t, chain, policy.AlertProgramNotAllowed, name, s.Blocked)
 	case loader.MatchString(s.File) && chain[0].Binary != "/usr/bin/ldd" && chain[0].Binary != "/bin/ldd":
 		m.alert(t, chain, policy.AlertHiddenProgram, "the dynamic loader ran it", s.Blocked)
 	}
@@ -253,8 +267,9 @@ func (r *Report) StartedPrograms(until time.Time) (out []string) {
 	seen := make(map[string]bool)
 	for i := range r.Programs {
 		p := &r.Programs[i]
-		// Each run could have another program in memory, and there is an alert.
-		if name := p.inBaseline(); p.First.Before(until) && !seen[name] && p.Program != inMemory {
+		// Each run could have another program under such a name, and there is an
+		// alert.
+		if name := p.inBaseline(); p.First.Before(until) && !seen[name] && p.Program != inMemory && p.Program != tooLong {
 			seen[name] = true
 			out = append(out, name)
 		}
