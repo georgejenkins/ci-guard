@@ -54,10 +54,35 @@ func (m *Monitor) WatchRoot(from time.Time) {
 	m.rootSince = from
 }
 
+// Installing says which process sets ci-guard up. The programs that it starts
+// are left out until it has ended.
+func (m *Monitor) Installing(pid int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.installer = pid
+}
+
+// Installed says when that process had ended.
+func (m *Monitor) Installed(t time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.installed = t
+}
+
 // addProgram adds to the record. m.mu must be held.
 func (m *Monitor) addProgram(t time.Time, chain Chain, file string) {
 	anchor := m.anchor(chain)
 	if file == "" || anchor == "" {
+		return
+	}
+	// Docker starts runc for each container. A step could give a program of its
+	// own that name.
+	byDocker := !slices.ContainsFunc(chain, func(p Process) bool { return p.Container != "" || m.isRunner(p) })
+	if byDocker && isDaemon(Process{Binary: file}) {
+		return
+	}
+	if m.installer > 0 && (m.installed.IsZero() || t.Before(m.installed)) &&
+		slices.ContainsFunc(chain, func(p Process) bool { return p.PID == m.installer }) {
 		return
 	}
 	key := programKey{anchor, m.names.get(file), chain[0].Binary}
@@ -69,7 +94,44 @@ func (m *Monitor) addProgram(t time.Time, chain Chain, file string) {
 		m.unrecorded++
 		return
 	}
-	m.programs[key] = &Program{First: t, Count: 1, Path: key.path, Chain: chain}
+	p := &Program{First: t, Count: 1, Path: key.path, Chain: chain}
+	m.programs[key] = p
+	if byDocker {
+		if e, ok := m.entered[chain[0].PID]; ok && t.Sub(e.at).Abs() < time.Second {
+			p.enter(e.container)
+		} else if len(m.entered) < maxPrograms {
+			m.entered[chain[0].PID] = entry{at: t, program: p}
+		}
+	}
+}
+
+// entry is a process that begins to run a container's or a build's own program.
+// Two events tell of it, in any order: one with the program's real path, and one
+// with the container.
+type entry struct {
+	at        time.Time
+	program   *Program // nil if the first event hasn't come
+	container string
+}
+
+func (p *Program) enter(container string) {
+	p.Chain = slices.Clone(p.Chain)
+	p.Chain[0].Container = container
+}
+
+// Enter records that a process has begun to run in a container.
+func (m *Monitor) Enter(t time.Time, pid int, container string) {
+	if container == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e, ok := m.entered[pid]; ok && e.program != nil && t.Sub(e.at).Abs() < time.Second {
+		e.program.enter(container)
+		delete(m.entered, pid)
+	} else if ok || len(m.entered) < maxPrograms {
+		m.entered[pid] = entry{at: t, container: container}
+	}
 }
 
 // anchor returns the exec ID of the process that decides which step a program
@@ -87,12 +149,16 @@ func (m *Monitor) anchor(chain Chain) string {
 	if inside >= 0 {
 		return chain[inside].ExecID
 	}
-	// The daemon runs programs of its own, such as runc. Those of an image
-	// build follow after them.
-	if i := slices.IndexFunc(chain, isDaemon); i > 0 {
-		return chain[i-1].ExecID
+	// The daemons run programs of their own, such as runc, which starts the
+	// first one of a container or of a build's instruction.
+	i := slices.IndexFunc(chain, isDaemon)
+	if i > 0 {
+		i--
 	}
-	return ""
+	if i < 0 || (i == 0 && isDaemon(chain[0]) && !strings.HasSuffix(chain[0].Binary, "runc")) {
+		return ""
+	}
+	return chain[i].ExecID
 }
 
 // ReportProgram is a program that was started one or more times by the same

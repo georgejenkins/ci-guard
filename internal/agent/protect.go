@@ -89,9 +89,10 @@ func (a *agent) runnerFiles(workspace string) (*runnerFiles, error) {
 	return f, err
 }
 
-// watchRoot looks for steps that become root, once the process that installed
-// the agent as root is gone.
-func (a *agent) watchRoot(ctx context.Context, installer int) {
+// afterInstall waits for the end of the process that installed the agent. From
+// then on, each program is recorded. If root is set, those that a step runs as
+// root raise an alert.
+func (a *agent) afterInstall(ctx context.Context, installer int, root bool) {
 	for installer > 0 && !errors.Is(syscall.Kill(installer, 0), syscall.ESRCH) {
 		select {
 		case <-ctx.Done():
@@ -99,7 +100,10 @@ func (a *agent) watchRoot(ctx context.Context, installer int) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	a.monitor.WatchRoot(time.Now())
+	a.monitor.Installed(time.Now())
+	if root {
+		a.monitor.WatchRoot(time.Now())
+	}
 }
 
 // openAddresses returns where programs may connect without the gateway. The

@@ -77,6 +77,9 @@ const parts = {
       .map(l => JSON.parse(l))
     const kinds = ['connection', 'request', 'lookup', 'program', 'alert', 'step']
     const of = kind => lines.filter(l => l[kind])
+    // This step still starts programs after the last upload.
+    const { index: end } = report.steps.find(s => s.name === 'End the job')
+    report.programs = report.programs.filter(p => !p.steps.includes(end))
     check(
       'every event of the report',
       kinds.every(k => of(k).length >= report[k === 'step' ? 'steps' : `${k}s`].length),
@@ -98,7 +101,10 @@ const parts = {
     const made = started.find(p => p.program === '/tmp/tmp.*/made')
     check('the programs of a step', made?.count === 3 && made.source === 'step' && made.method === 'process' && made.started_by === '/usr/bin/bash', JSON.stringify(started))
     check('those of a container', started.some(p => p.source === 'container' && p.program === '/bin/busybox' && p.image === 'alpine:3'))
+    const many = report.programs.filter(p => p.steps.includes(step('Many programs')) && p.program.endsWith('/true'))
+    check('none of 5,000 is missing', many.length === 1 && many[0].count === 5000 && many[0].started_by.endsWith('/xargs'), JSON.stringify(many))
     check('and nothing about their arguments', report.programs.every(p => !p.args))
+    check('nor of the setup', !report.programs.some(p => p.started_by.endsWith('/ci-guard-agent')))
     const news = report.alerts.filter(a => a.name === 'new-program')
     const isNew = path => news.some(a => a.detail === path)
     console.log(news.map(a => `${a.detail} by ${a.chain.join(' › ')}`).join('\n'))

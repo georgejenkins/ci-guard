@@ -337,8 +337,20 @@ const parts = {
     'the programs of each step are in it': async () => {
       const { programs, steps } = report()
       console.log(`${programs.length} different programs, started ${programs.reduce((n, p) => n + p.count, 0)} times`)
-      const without = steps.filter(s => /^(Run|Allowed|Blocked|Images)/.test(s.name) && !programs.some(p => p.steps.includes(s.index) && p.method === 'process'))
+      for (const s of steps) {
+        const by = Map.groupBy(programs.filter(p => p.steps.includes(s.index)), p => `${p.source}${p.method === 'process' ? '' : `, by ${p.method}`}`)
+        if (by.size > 0) console.log(`${s.name}: ${[...by].map(([k, list]) => `${list.length} (${k})`).join(', ')}`)
+      }
+      // Steps before the setup weren't watched.
+      const without = steps.filter(s => /^(Allowed|Blocked|Images|Interfere)$/.test(s.name) && !programs.some(p => p.steps.includes(s.index) && p.method === 'process'))
       if (without.length > 0) return `none for ${without.map(s => s.name).join(', ')}`
+    },
+    'the programs of image builds are in it': async () => {
+      const { programs, steps } = report()
+      const index = steps.find(s => s.name === 'Images')?.index
+      const builds = programs.filter(p => p.source !== 'step' && p.steps.includes(index))
+      console.log([...new Set(builds.map(p => `${p.source}${p.method === 'time' ? ' (likely)' : ''}: ${p.program}`))].slice(0, 30).join('\n'))
+      if (index && !builds.some(p => p.program === '/bin/busybox')) return 'the shell of the RUN instructions is missing'
     },
     'steps that became root are in it': async () => {
       const list = report().alerts.filter(a => a.name === 'root-gained')

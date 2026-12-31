@@ -129,6 +129,65 @@ func TestPrograms(t *testing.T) {
 	}
 }
 
+// The first program of a container is started by runc, before anything says
+// which container it is.
+func TestContainersFirstProgram(t *testing.T) {
+	m := newJob(t)
+	runc := func(pid int, at float64) Chain {
+		return Chain{proc(pid, "/usr/bin/runc", at), shim, systemd}
+	}
+	m.AddContainer(Container{ID: webID, Name: "web", Image: "nginx", Created: sec(1), Started: sec(1)})
+	m.AddContainer(Container{ID: appID, Name: "app", Image: "alpine:3", Created: sec(22), Started: sec(22.1)})
+	m.Exec(sec(22), runc(500, 22), "/usr/bin/runc", true)
+	m.Exec(sec(22.2), runc(500, 22), "/bin/busybox", true)
+	m.Enter(sec(22.2), 500, appID[:31])
+	// docker exec, with the events in the other order.
+	m.Enter(sec(31), 501, webID[:31])
+	m.Exec(sec(31), runc(501, 31), "/usr/sbin/nginx", true)
+	// The same process ID later, in an image build, which has no container.
+	m.Exec(sec(35), Chain{proc(500, "/usr/bin/buildkit-runc", 35), proc(80, "/usr/bin/buildkitd", 3), systemd}, "/bin/sh", false)
+	// What the daemon runs for itself.
+	m.Exec(sec(35), Chain{dockerd, systemd}, "/usr/sbin/iptables", true)
+	m.Exec(sec(35), Chain{containerd, systemd}, "/usr/bin/containerd-shim-runc-v2", true)
+	m.Exec(sec(35), Chain{proc(510, "/usr/bin/dockerd", 35), dockerd, systemd}, "/usr/bin/runc", true)
+	// A step's own program with such a name.
+	m.Exec(sec(36), Chain{proc(310, "/usr/bin/bash", 36), proc(300, "/usr/bin/bash", 30), worker}, "/tmp/runc", false)
+
+	var got []string
+	for _, p := range m.Report(sec(40)).Programs {
+		got = append(got, fmt.Sprintln(p.Steps, p.Source, p.Container, p.Image, p.Program))
+	}
+	if want := []string{
+		"[2] container app alpine:3 /bin/busybox\n",
+		"[3] container web nginx /usr/sbin/nginx\n",
+		"[3] docker   /bin/sh\n",
+		"[3] step   /tmp/runc\n",
+	}; !slices.Equal(got, want) {
+		t.Errorf("got\n%s", strings.Join(got, ""))
+	}
+}
+
+func TestInstallerIsLeftOut(t *testing.T) {
+	m := newJob(t)
+	bash, installer := proc(200, "/usr/bin/bash", 20), proc(210, "/tmp/ci-guard-agent", 20)
+	run := func(at float64, program string) {
+		m.Exec(sec(at), Chain{proc(211, "/tmp/ci-guard-agent", at), installer, bash, worker}, program, true)
+	}
+	m.Installing(210)
+	run(21, "/usr/bin/systemctl")
+	m.Exec(sec(21), Chain{bash, worker}, "/usr/bin/sleep", false)
+	m.Installed(sec(22))
+	run(21.5, "/usr/bin/systemctl") // comes late
+	run(23, "/usr/bin/evil")        // another process with the same ID
+	var got []string
+	for _, p := range m.Report(sec(30)).Programs {
+		got = append(got, p.Program)
+	}
+	if want := []string{"/usr/bin/sleep", "/usr/bin/evil"}; !slices.Equal(got, want) {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestNewPrograms(t *testing.T) {
 	m := newJob(t)
 	npm, sh := proc(210, "/opt/hostedtoolcache/node/22.1.0/x64/bin/npm", 20), proc(220, "/bin/sh", 20)
@@ -170,6 +229,11 @@ func TestRootGained(t *testing.T) {
 	if len(raised) != 1 || raised[0].Name != policy.AlertRootGained || !raised[0].High || raised[0].Detail != "/usr/bin/sh" ||
 		!slices.Equal(raised[0].Steps, []int{2}) || !slices.Equal(raised[0].Chain, []string{"bash", "exploit"}) {
 		t.Errorf("got %+v", raised)
+	}
+	// Another process of the same step does the same.
+	m.Exec(sec(25), Chain{proc(211, "/home/runner/exploit", 25), bash, worker}, "/usr/bin/sh", true)
+	if r := m.Report(sec(30)); len(raised) != 1 || len(r.Alerts) != 1 || r.Alerts[0].Count != 2 {
+		t.Errorf("got %+v", r.Alerts)
 	}
 	if md := m.Report(sec(30)).Markdown(); !strings.Contains(md, "Test | "+code("bash › exploit")+" | "+code("/usr/bin/sh")) {
 		t.Errorf("got\n%s", md)

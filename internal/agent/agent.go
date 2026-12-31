@@ -162,7 +162,7 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 	}()
 	if err == nil {
 		// Its policies must go on blocking if a step manages to stop it.
-		err = a.startMonitor(ctx, startCtx, setup.expectsPolicy())
+		err = a.startMonitor(ctx, startCtx, setup)
 		after("monitoring began")
 	}
 	if err = errors.Join(err, <-network); err != nil {
@@ -192,9 +192,7 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 		a.killOn = a.policy.KillOn
 	}
 	a.monitor.OnAlert(a.raised)
-	if a.isEnforced() && !a.policy.Sudo {
-		go a.watchRoot(ctx, setup.Installer)
-	}
+	go a.afterInstall(ctx, setup.Installer, a.isEnforced() && !a.policy.Sudo)
 	if a.binder != nil {
 		a.uploads = newUploader(a.monitor, a.binder.events, a.isNew)
 		go a.upload(ctx)
@@ -223,13 +221,13 @@ func (a *agent) watchSources(ctx, startCtx context.Context, workspace string) er
 }
 
 // startMonitor begins to record what the job's processes do.
-func (a *agent) startMonitor(ctx, startCtx context.Context, stay bool) error {
+func (a *agent) startMonitor(ctx, startCtx context.Context, setup *Setup) error {
 	workerLog, err := os.Open(a.runner.log)
 	if err != nil {
 		return err
 	}
 	steps := runnerlog.New()
-	if a.tetragon, err = tetragon.Start(startCtx, filepath.Join(Dir, "tetragon"), RunDir, stay, a.log); err != nil {
+	if a.tetragon, err = tetragon.Start(startCtx, filepath.Join(Dir, "tetragon"), RunDir, setup.expectsPolicy(), a.log); err != nil {
 		return err
 	}
 	stream, err := a.tetragon.Subscribe(ctx)
@@ -242,6 +240,7 @@ func (a *agent) startMonitor(ctx, startCtx context.Context, stay bool) error {
 	started := time.Now()
 	a.mu.Lock()
 	a.monitor = monitor.New(steps, started, a.runner.pids)
+	a.monitor.Installing(setup.Installer)
 	a.health.Started = started
 	a.mu.Unlock()
 

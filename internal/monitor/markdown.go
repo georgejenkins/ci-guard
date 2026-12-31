@@ -416,7 +416,8 @@ func (r *Report) lookupTables(b *strings.Builder) {
 	})
 }
 
-// programTable lists the programs that each step or container started.
+// programTable lists the programs that each step started, itself or in the
+// containers of an image.
 func (r *Report) programTable(b *strings.Builder) {
 	type group struct {
 		ReportOrigin
@@ -427,7 +428,7 @@ func (r *Report) programTable(b *strings.Builder) {
 	index := make(map[string]*group)
 	for i := range r.Programs {
 		p := &r.Programs[i]
-		k := strings.Join([]string{stepsKey(p.Steps), p.Container, string(p.Source)}, "\x00")
+		k := strings.Join([]string{stepsKey(p.Steps), cmp.Or(p.Image, p.Container), string(p.Source)}, "\x00")
 		g := index[k]
 		if g == nil {
 			g = &group{ReportOrigin: p.ReportOrigin, counts: make(map[string]int)}

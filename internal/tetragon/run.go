@@ -130,10 +130,14 @@ func (t *Tetragon) Stop() {
 // Subscribe returns a stream of the events that the agent uses.
 func (t *Tetragon) Subscribe(ctx context.Context) (tetragon.FineGuidanceSensors_GetEventsClient, error) {
 	return t.client.GetEvents(ctx, &tetragon.GetEventsRequest{
-		AllowList: []*tetragon.Filter{{EventSet: []tetragon.EventType{
-			tetragon.EventType_PROCESS_KPROBE,
-			tetragon.EventType_PROCESS_EXIT,
-		}}},
+		AllowList: []*tetragon.Filter{
+			{EventSet: []tetragon.EventType{tetragon.EventType_PROCESS_KPROBE, tetragon.EventType_PROCESS_EXIT}},
+			// The first program of each container, and those of docker exec.
+			{
+				EventSet:          []tetragon.EventType{tetragon.EventType_PROCESS_EXEC},
+				ParentBinaryRegex: []string{`(^|/)(runc|containerd-shim[^/]*)$`},
+			},
+		},
 	})
 }
 

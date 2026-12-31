@@ -114,10 +114,13 @@ type Monitor struct {
 	lineages    map[int]lineage          // by process ID
 	tails       map[string]Chain         // shared by lineages, by exec ID
 	programs    map[programKey]*Program
-	names       *nameCache // by programName
-	paths       *nameCache // by redact.Path
-	unrecorded  int        // programs that didn't fit
-	rootSince   time.Time  // when WatchRoot began, or zero
+	names       *nameCache    // by programName
+	paths       *nameCache    // by redact.Path
+	unrecorded  int           // programs that didn't fit
+	entered     map[int]entry // by process ID
+	installer   int           // process ID, or 0
+	installed   time.Time     // when that had ended, or zero
+	rootSince   time.Time     // when WatchRoot began, or zero
 	flows       flows
 	dns         lookups
 	web         requests
@@ -144,6 +147,7 @@ func New(log *runnerlog.Log, start time.Time, runner []int) *Monitor {
 		lineages:    make(map[int]lineage),
 		tails:       make(map[string]Chain),
 		programs:    make(map[programKey]*Program),
+		entered:     make(map[int]entry),
 		names:       newNames(programName),
 		paths:       newNames(redact.Path),
 		flows:       newFlows(),
@@ -236,6 +240,10 @@ func (m *Monitor) addAlert(t time.Time, chain Chain, name, detail string, blocke
 	key := alertKey{name: name, detail: detail, blocked: blocked}
 	if len(chain) > 0 {
 		key.execID = chain[0].ExecID
+	}
+	if name == policy.AlertRootGained {
+		// Each command of a root shell comes from a new process.
+		key.execID = m.anchor(chain)
 	}
 	if a := m.alerts[key]; a != nil {
 		a.Count++

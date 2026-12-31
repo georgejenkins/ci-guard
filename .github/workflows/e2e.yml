@@ -427,6 +427,8 @@ jobs:
         run: cat app/README.md app/src/*.ts | wc -l
       - name: Use the network
         run: node e2e/events.mjs use
+      - name: Many programs
+        run: seq 5000 | xargs -P 8 -n 1 true
       - name: Change files
         working-directory: app
         run: |
