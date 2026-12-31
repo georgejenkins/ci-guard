@@ -496,7 +496,7 @@ jobs:
       - name: End the job
         if: always()
         run: |
-          began="$(date +%s%3N)"
+          began=$((${EPOCHREALTIME/[.,]/} / 1000)) # date leaves out zeros on ubuntu-26.04
           STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js"
           curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
           node e2e/events.mjs stored "$began"
