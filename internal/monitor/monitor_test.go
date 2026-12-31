@@ -238,8 +238,14 @@ func TestReportAlerts(t *testing.T) {
 	if got, want := m.AlertCounts(), map[string]int{"runner-memory-access": 2, "credential-access": 1, "ebpf-load": 2, "tampering": 2}; !maps.Equal(got, want) {
 		t.Errorf("counts %v, want %v", got, want)
 	}
-	if s := r.Markdown(); !strings.Contains(s, "**Loaded an eBPF program into the kernel** (blocked)") || !strings.Contains(s, "the gateway stopped") {
-		t.Errorf("summary: %s", s)
+	summary := r.Markdown()
+	for _, want := range []string{
+		"**Loaded an eBPF program into the kernel** (blocked)", "the gateway stopped",
+		"| VM service | <code>tool</code> |", "| Unknown | <code>unknown</code> | <code>monitoring stopped</code> |",
+	} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("no %q in:\n%s", want, summary)
+		}
 	}
 }
 

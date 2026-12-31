@@ -372,7 +372,8 @@ func shortVersion(s string) string {
 }
 
 func (r *Report) stepNames(o ReportOrigin) string {
-	if o.Source == SourceSystem {
+	// Without a program, nothing says what caused it.
+	if o.Source == SourceSystem && o.Program != "" {
 		return "VM service"
 	}
 	if len(o.Steps) == 0 {
