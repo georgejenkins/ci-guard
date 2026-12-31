@@ -203,6 +203,39 @@ func TestLargeUpload(t *testing.T) {
 	}
 }
 
+// If the policy server doesn't come back, the report says what it lacks.
+func TestFlush(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		log := runnerlog.New()
+		log.Line("["+time.Now().UTC().Add(-time.Minute).Format("2006-01-02 15:04:05Z")+" INFO StepsRunner] Processing step: DisplayName='Run x'", time.Now())
+		m := monitor.New(log, time.Now(), []int{100})
+		s := &fakeServer{}
+		a := &agent{log: io.Discard, monitor: m, uploads: newUploader(m, s.post, func(string, bool) {})}
+		a.stopped.Store(true)
+		connect := func(address string) {
+			c := monitor.Chain{{ExecID: "c", PID: 300, Binary: "/usr/bin/curl"}, {ExecID: "w", PID: 100}}
+			m.Connect(time.Now(), c, monitor.Flow{Protocol: "tcp", Server: netip.MustParseAddrPort(address)})
+		}
+		connect("203.0.113.1:443")
+		if err := a.uploads.send(t.Context(), m.Partial(time.Now()), time.Now(), false); err != nil {
+			t.Fatal(err)
+		}
+		s.down = down
+		connect("203.0.113.2:443")
+		connect("203.0.113.3:443")
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		a.flush(ctx)
+		gaps, sent := m.Report(time.Now()).Gaps, len(s.connections())
+		if down && (sent != 1 || !slices.Equal(gaps, []string{"2 events of this job never reached the policy server."})) {
+			t.Errorf("without the server: %d connections, %q", sent, gaps)
+		}
+		if !down && (sent != 3 || len(gaps) != 0 || !s.last) {
+			t.Errorf("with the server: %d connections, %q", sent, gaps)
+		}
+	}
+}
+
 func TestMoment(t *testing.T) {
 	m := &moment{at: 100, there: map[int]bool{1: true}}
 	for _, c := range []struct {
