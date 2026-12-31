@@ -41,8 +41,9 @@ var (
 	// usually environment variables.
 	envPair = regexp.MustCompile(`(^|[\s"';&|(])([A-Z_][A-Z0-9_]*=)(?:"[^"]*"|'[^']*'|[^\s"';&|)]+)`)
 	// knownToken matches token formats with a fixed prefix.
-	knownToken = regexp.MustCompile(`\b(?:gh[a-z]_|github_pat_|glpat-|npm_|pypi-|xox[a-z]-|sk-|sk_|rk_|pk_|AKIA|ASIA|AIza|ya29\.|eyJ|dop_v1_|hf_|SG\.|shp[a-z]{2}_)[A-Za-z0-9_.=/+-]{6,}`)
-	word       = regexp.MustCompile(`[A-Za-z0-9+_=-]{16,}`)
+	knownToken  = regexp.MustCompile(`\b(?:gh[a-z]_|github_pat_|glpat-|npm_|pypi-|xox[a-z]-|sk-|sk_|rk_|pk_|AKIA|ASIA|AIza|ya29\.|eyJ|dop_v1_|hf_|SG\.|shp[a-z]{2}_)[A-Za-z0-9_.=/+-]{6,}`)
+	word        = regexp.MustCompile(`[A-Za-z0-9+_=-]{16,}`)
+	hexadecimal = regexp.MustCompile(`^(?:[0-9a-f]+|[0-9A-F]+)$`)
 )
 
 const sensitiveWords = `token|secret|passw|passphrase|passin|passout|storepass|keypass|pwd|credential|cookie|auth|signature|session|header|private|api-?key|access-?key|bearer|-key|_key`
@@ -297,6 +298,8 @@ func looksRandom(w string) bool {
 	switch {
 	case letters == 0:
 		return digits >= 20
+	case digits > 0 && hexadecimal.MatchString(w):
+		return true
 	case digits >= 3 && entropy(w) >= 3.0 && float64(changes)/n >= 0.2:
 		return true
 	case len(w) >= 24 && digits >= 3 && entropy(w) >= 3.0:

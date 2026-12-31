@@ -50,7 +50,7 @@ In monitor mode, a job gets a warning and carries on if monitoring can't start o
 - In monitor mode on some hosted runners, connections to `api.github.com`. GitHub runs a proxy for it on the VM, and connections inside the VM are left out. The lookup is listed. In enforce mode, these requests go through ci-guard's proxy instead.
 - Proof that a connection was for the name shown. Many names can share an address, and a program can connect for a different one.
 - Connections that fail before a packet is sent, for example because there is no route.
-- Environment variables, request headers, bodies and query strings, which are never collected. Secrets in program arguments are removed before anything is kept. A short secret passed as a plain argument, such as `./deploy.sh hunter2`, can't be recognized. Neither is about 1 in 500 random keys of 20 characters, and hardly any with 32 or more.
+- Environment variables, request headers, bodies and query strings, which are never collected. Secrets in program arguments are removed before anything is kept. A short secret passed as a plain argument, such as `./deploy.sh hunter2`, can't be recognized. Nor can about half of the random keys with 16 characters and 1 in 450 of those with 20. With 32 characters it is fewer than 1 in 10,000.
 
 ### Supported runners
 

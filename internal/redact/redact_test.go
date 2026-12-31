@@ -117,13 +117,13 @@ func TestRandomKeys(t *testing.T) {
 		b := make([]byte, 24)
 		r.Read(b)
 		key := base64.RawURLEncoding.EncodeToString(b)
-		for _, s := range []string{key[:24], key, hex.EncodeToString(b[:16]), hex.EncodeToString(b)} {
+		for _, s := range []string{key[:24], key, hex.EncodeToString(b[:10]), hex.EncodeToString(b[:16]), hex.EncodeToString(b)} {
 			if strings.Contains(Args("/usr/bin/curl", "http://example.com/"+s+" "+s), s) {
 				missed[len(s)]++
 			}
 		}
 	}
-	if missed[32] > 2 || missed[48] > 0 || missed[24] > keys/200 {
+	if missed[20] > 2 || missed[32] > 2 || missed[48] > 0 || missed[24] > keys/200 {
 		t.Errorf("missed keys, by length: %v", missed)
 	}
 	for _, name := range []string{"actions-runner-linux-x64", "getElementsByClassName", "test_connection_refused", "application_default_credentials"} {
