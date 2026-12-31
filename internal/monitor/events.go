@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/georgejenkins/musical-spork/internal/redact"
+	"github.com/georgejenkins/ci-guard/internal/redact"
 )
 
 // Event is one entry of a report, as the policy server keeps it. Besides ID,

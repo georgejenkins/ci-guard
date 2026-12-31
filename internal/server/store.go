@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/api"
+	"github.com/georgejenkins/ci-guard/internal/api"
 )
 
 // Binding ties a policy to one attempt of one job. It never changes.

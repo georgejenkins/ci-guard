@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/monitor"
-	"github.com/georgejenkins/musical-spork/internal/redact"
+	"github.com/georgejenkins/ci-guard/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/redact"
 )
 
 // dockerClient reads container names, addresses and start times from the Docker

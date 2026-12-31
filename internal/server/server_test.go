@@ -27,8 +27,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/api"
-	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/api"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 const (

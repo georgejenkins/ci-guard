@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 const usage = `Usage: ci-guard validate [--central | --maximum] [file ...]

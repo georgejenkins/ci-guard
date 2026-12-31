@@ -20,7 +20,7 @@ Enforce mode needs your own copy of the action. The copy says which policy serve
    | `config.json` | Your settings |
 
    ```console
-   $ git clone https://github.com/georgejenkins/musical-spork source
+   $ git clone https://github.com/georgejenkins/ci-guard source
    $ cp -r source/action.yml source/dist source/config.json ci-guard/
    ```
 3. Set up [a policy server](policy-server.md) or [standalone mode](standalone.md), and change `config.json` as those guides say.

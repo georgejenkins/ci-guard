@@ -17,9 +17,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/georgejenkins/musical-spork/internal/netfilter"
-	"github.com/georgejenkins/musical-spork/internal/policy"
-	"github.com/georgejenkins/musical-spork/internal/resolver"
+	"github.com/georgejenkins/ci-guard/internal/netfilter"
+	"github.com/georgejenkins/ci-guard/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/resolver"
 )
 
 // Config is what the gateway enforces. It never changes while it runs.

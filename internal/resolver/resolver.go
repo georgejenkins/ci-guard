@@ -23,7 +23,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
 
-	"github.com/georgejenkins/musical-spork/internal/netfilter"
+	"github.com/georgejenkins/ci-guard/internal/netfilter"
 )
 
 // Query is one lookup and its answer.

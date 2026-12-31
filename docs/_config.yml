@@ -1,7 +1,7 @@
 title: ci-guard
 description: Egress control and runtime monitoring for GitHub Actions
 url: https://georgejenkins.github.io
-baseurl: /musical-spork
+baseurl: /ci-guard
 permalink: pretty
 
 remote_theme: just-the-docs/just-the-docs@v0.12.0
@@ -26,10 +26,10 @@ search:
   previews: 2
   tokenizer_separator: /[\s/]+/ # finds names with hyphens, such as those of alerts
 aux_links:
-  Source on GitHub: https://github.com/georgejenkins/musical-spork
+  Source on GitHub: https://github.com/georgejenkins/ci-guard
 nav_external_links:
   - title: Example policies
-    url: https://github.com/georgejenkins/musical-spork/tree/HEAD/examples
+    url: https://github.com/georgejenkins/ci-guard/tree/HEAD/examples
 callouts:
   note: { title: Note, color: blue }
   warning: { title: Warning, color: red }

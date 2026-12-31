@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 // maxSummary keeps the summary under GitHub's limit of 1 MiB per step.

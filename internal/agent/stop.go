@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/monitor"
-	"github.com/georgejenkins/musical-spork/internal/redact"
+	"github.com/georgejenkins/ci-guard/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/redact"
 )
 
 // stopJob makes the job fail and closes its network. end also ends all of its

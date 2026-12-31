@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/georgejenkins/musical-spork/internal/builder"
-	"github.com/georgejenkins/musical-spork/internal/gateway"
-	"github.com/georgejenkins/musical-spork/internal/lockdown"
+	"github.com/georgejenkins/ci-guard/internal/builder"
+	"github.com/georgejenkins/ci-guard/internal/gateway"
+	"github.com/georgejenkins/ci-guard/internal/lockdown"
 )
 
 const (

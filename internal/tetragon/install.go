@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/georgejenkins/musical-spork/internal/fetch"
+	"github.com/georgejenkins/ci-guard/internal/fetch"
 )
 
 // Version is the pinned Tetragon release.

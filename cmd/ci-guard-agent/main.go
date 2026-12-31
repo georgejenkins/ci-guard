@@ -17,10 +17,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/agent"
-	"github.com/georgejenkins/musical-spork/internal/builder"
-	"github.com/georgejenkins/musical-spork/internal/lockdown"
-	"github.com/georgejenkins/musical-spork/internal/netfilter"
+	"github.com/georgejenkins/ci-guard/internal/agent"
+	"github.com/georgejenkins/ci-guard/internal/builder"
+	"github.com/georgejenkins/ci-guard/internal/lockdown"
+	"github.com/georgejenkins/ci-guard/internal/netfilter"
 )
 
 func main() {

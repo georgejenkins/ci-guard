@@ -1,4 +1,4 @@
-module github.com/georgejenkins/musical-spork
+module github.com/georgejenkins/ci-guard
 
 go 1.27.0
 

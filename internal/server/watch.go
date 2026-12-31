@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/api"
-	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/api"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 // The alerts that the server raises itself. It can't be switched off from

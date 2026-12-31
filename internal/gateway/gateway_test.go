@@ -22,8 +22,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/georgejenkins/musical-spork/internal/netfilter"
-	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/netfilter"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 // secret stands for something that a build tries to send out, or that a

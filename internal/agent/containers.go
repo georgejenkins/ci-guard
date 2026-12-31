@@ -21,9 +21,9 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"golang.org/x/sys/unix"
 
-	"github.com/georgejenkins/musical-spork/internal/docker"
-	"github.com/georgejenkins/musical-spork/internal/lockdown"
-	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/docker"
+	"github.com/georgejenkins/ci-guard/internal/lockdown"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 const (

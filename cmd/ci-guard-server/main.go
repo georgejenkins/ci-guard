@@ -18,7 +18,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/server"
+	"github.com/georgejenkins/ci-guard/internal/server"
 )
 
 const usage = `Usage: ci-guard-server --audience URL --owner-id ID --data DIR POLICIES [options]

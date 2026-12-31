@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/api"
-	"github.com/georgejenkins/musical-spork/internal/monitor"
-	"github.com/georgejenkins/musical-spork/internal/policy"
-	"github.com/georgejenkins/musical-spork/internal/runnerlog"
+	"github.com/georgejenkins/ci-guard/internal/api"
+	"github.com/georgejenkins/ci-guard/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/runnerlog"
 )
 
 const (

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 // Report is what the agent observed, ready to show or store.

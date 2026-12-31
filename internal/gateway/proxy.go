@@ -19,9 +19,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/georgejenkins/musical-spork/internal/netfilter"
-	"github.com/georgejenkins/musical-spork/internal/policy"
-	"github.com/georgejenkins/musical-spork/internal/resolver"
+	"github.com/georgejenkins/ci-guard/internal/netfilter"
+	"github.com/georgejenkins/ci-guard/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/resolver"
 )
 
 // Request is one connection to a web port, or one request if it could be read.

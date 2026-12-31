@@ -12,8 +12,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/policy"
-	"github.com/georgejenkins/musical-spork/internal/server"
+	"github.com/georgejenkins/ci-guard/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/server"
 )
 
 // job is what a job's policy is made of.

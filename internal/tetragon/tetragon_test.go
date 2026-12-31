@@ -25,9 +25,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
-	"github.com/georgejenkins/musical-spork/internal/fetch"
-	"github.com/georgejenkins/musical-spork/internal/monitor"
-	"github.com/georgejenkins/musical-spork/internal/runnerlog"
+	"github.com/georgejenkins/ci-guard/internal/fetch"
+	"github.com/georgejenkins/ci-guard/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/runnerlog"
 )
 
 const (

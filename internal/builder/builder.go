@@ -22,8 +22,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/georgejenkins/musical-spork/internal/fetch"
-	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/fetch"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 const (

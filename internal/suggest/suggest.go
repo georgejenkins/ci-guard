@@ -14,8 +14,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/georgejenkins/musical-spork/internal/monitor"
-	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 const (

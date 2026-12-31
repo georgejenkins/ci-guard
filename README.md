@@ -2,7 +2,7 @@
 
 ci-guard shows what each step of a GitHub Actions job connects to and does. In enforce mode, it blocks everything that the job's policy doesn't allow.
 
-**[Read the documentation](https://georgejenkins.github.io/musical-spork/)**, or the same pages in [docs](docs/index.md).
+**[Read the documentation](https://georgejenkins.github.io/ci-guard/)**, or the same pages in [docs](docs/index.md).
 
 ## Quick start
 
@@ -10,7 +10,7 @@ Make it the first step of a job. Its setup then runs before the setup of any lat
 
 ```yaml
 steps:
-  - uses: georgejenkins/musical-spork@<commit SHA>
+  - uses: georgejenkins/ci-guard@<commit SHA>
   - uses: actions/checkout@v4
   - run: npm ci
 ```

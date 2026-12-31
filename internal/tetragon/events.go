@@ -11,9 +11,9 @@ import (
 
 	"github.com/cilium/tetragon/api/v1/tetragon"
 
-	"github.com/georgejenkins/musical-spork/internal/monitor"
-	"github.com/georgejenkins/musical-spork/internal/policy"
-	"github.com/georgejenkins/musical-spork/internal/redact"
+	"github.com/georgejenkins/ci-guard/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/redact"
 )
 
 // CanaryProtocol is an IP protocol number reserved for experiments. The agent

@@ -1,6 +1,6 @@
 package api
 
-import "github.com/georgejenkins/musical-spork/internal/monitor"
+import "github.com/georgejenkins/ci-guard/internal/monitor"
 
 // EventsPath is where agents send what they saw, with POST.
 const EventsPath = "/v1/events"

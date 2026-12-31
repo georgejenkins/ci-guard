@@ -17,11 +17,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/api"
-	"github.com/georgejenkins/musical-spork/internal/gateway"
-	"github.com/georgejenkins/musical-spork/internal/netfilter"
-	"github.com/georgejenkins/musical-spork/internal/policy"
-	"github.com/georgejenkins/musical-spork/internal/tetragon"
+	"github.com/georgejenkins/ci-guard/internal/api"
+	"github.com/georgejenkins/ci-guard/internal/gateway"
+	"github.com/georgejenkins/ci-guard/internal/netfilter"
+	"github.com/georgejenkins/ci-guard/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/tetragon"
 )
 
 // protect loads the Tetragon policies that can block. They do so if the job's

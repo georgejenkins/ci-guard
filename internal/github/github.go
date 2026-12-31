@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/georgejenkins/musical-spork/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 // API is the address of GitHub's API.

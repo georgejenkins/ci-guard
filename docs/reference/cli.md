@@ -9,8 +9,8 @@ nav_order: 5
 `ci-guard` checks policies and reads what the policy server keeps. To install it, you need [Go](https://go.dev/dl/) 1.27 or later:
 
 ```console
-$ git clone https://github.com/georgejenkins/musical-spork
-$ cd musical-spork
+$ git clone https://github.com/georgejenkins/ci-guard
+$ cd ci-guard
 $ go install ./cmd/ci-guard
 ```
 

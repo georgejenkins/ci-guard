@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/georgejenkins/musical-spork/internal/tetragon"
+	"github.com/georgejenkins/ci-guard/internal/tetragon"
 )
 
 // runner is the GitHub runner on this VM.

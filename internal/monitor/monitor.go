@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/policy"
-	"github.com/georgejenkins/musical-spork/internal/runnerlog"
+	"github.com/georgejenkins/ci-guard/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/runnerlog"
 )
 
 // Process is one process, with its arguments already redacted.

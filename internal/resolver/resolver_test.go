@@ -22,7 +22,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
 
-	"github.com/georgejenkins/musical-spork/internal/netfilter"
+	"github.com/georgejenkins/ci-guard/internal/netfilter"
 )
 
 // inNamespace runs the calling test again in a network of its own, so that it

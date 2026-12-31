@@ -16,12 +16,12 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: georgejenkins/musical-spork@<commit SHA>
+      - uses: georgejenkins/ci-guard@<commit SHA>
       - uses: actions/checkout@v4
       - run: npm ci
 ```
 
-Replace `<commit SHA>` with the full ID of a commit from the [list of commits](https://github.com/georgejenkins/musical-spork/commits). A branch or tag could change later without you noticing.
+Replace `<commit SHA>` with the full ID of a commit from the [list of commits](https://github.com/georgejenkins/ci-guard/commits). A branch or tag could change later without you noticing.
 
 ## 2. Run the workflow
 

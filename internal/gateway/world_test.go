@@ -32,7 +32,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
 
-	"github.com/georgejenkins/musical-spork/internal/netfilter"
+	"github.com/georgejenkins/ci-guard/internal/netfilter"
 )
 
 // These tests use three networks: the VM, the internet and a container.

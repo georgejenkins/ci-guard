@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/policy"
-	"github.com/georgejenkins/musical-spork/internal/runnerlog"
+	"github.com/georgejenkins/ci-guard/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/runnerlog"
 )
 
 // The job used by these tests:

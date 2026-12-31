@@ -17,10 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/gateway"
-	"github.com/georgejenkins/musical-spork/internal/monitor"
-	"github.com/georgejenkins/musical-spork/internal/redact"
-	"github.com/georgejenkins/musical-spork/internal/resolver"
+	"github.com/georgejenkins/ci-guard/internal/gateway"
+	"github.com/georgejenkins/ci-guard/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/redact"
+	"github.com/georgejenkins/ci-guard/internal/resolver"
 )
 
 // The gateway is a service of its own, so that filtering goes on if the agent

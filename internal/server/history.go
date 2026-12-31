@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/api"
-	"github.com/georgejenkins/musical-spork/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/api"
+	"github.com/georgejenkins/ci-guard/internal/monitor"
 )
 
 const (

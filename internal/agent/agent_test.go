@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/monitor"
-	"github.com/georgejenkins/musical-spork/internal/runnerlog"
+	"github.com/georgejenkins/ci-guard/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/runnerlog"
 )
 
 // fakeProc makes a /proc with one process per entry: "pid exe [open file]".

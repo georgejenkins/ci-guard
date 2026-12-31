@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/georgejenkins/musical-spork/internal/monitor"
-	"github.com/georgejenkins/musical-spork/internal/policy"
-	"github.com/georgejenkins/musical-spork/internal/server"
-	"github.com/georgejenkins/musical-spork/internal/suggest"
+	"github.com/georgejenkins/ci-guard/internal/monitor"
+	"github.com/georgejenkins/ci-guard/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/server"
+	"github.com/georgejenkins/ci-guard/internal/suggest"
 )
 
 // filter selects jobs that the policy server knows.
