@@ -225,7 +225,7 @@ These are for `credentials` and `expected_alerts`. [`programs`](#programs) has i
 A program can have any name, and a step can put one at most paths. So these lists are good against mistakes and careless thieves, not careful ones.
 
 {: .note }
-> `credentials` and `expected_alerts` need ci-guard `v0.2.0` or later, and `risky_settings` a release after `v0.2.0`. The action of an older one ignores them, and its policy server refuses the file.
+> `credentials` and `expected_alerts` need ci-guard `v0.2.0` or later, and `risky_settings` needs `v0.3.0` or later. The action of an older one ignores them, and its policy server refuses the file.
 
 ## Hostnames
 
