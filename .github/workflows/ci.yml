@@ -8,6 +8,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: georgejenkins/ci-guard@d677b1ee0b2e69dd5db7e7bc8b7e149af2104eb3 # v0.2.0
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
@@ -22,10 +23,17 @@ jobs:
       - run: go test ./internal/source -run '^$' -fuzz FuzzIndex -fuzztime 20s -fuzzminimizetime 1x
       - run: docker build -t ci-guard-server .
       - run: docker run --rm --entrypoint /ci-guard ci-guard-server help
+      - name: Show the report
+        if: always()
+        run: |
+          for what in summary report; do
+            echo "<<<$what"; curl -sS --unix-socket /run/ci-guard/agent.sock "http://agent/$what"; echo; echo "$what>>>"
+          done
   action:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: georgejenkins/ci-guard@d677b1ee0b2e69dd5db7e7bc8b7e149af2104eb3 # v0.2.0
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
@@ -48,10 +56,17 @@ jobs:
           test "$(git diff --name-only HEAD "$commit" | cut -d/ -f1 | sort -u)" = dist
           mkdir "$RUNNER_TEMP/release" && git archive v0.0.0 | tar -x -C "$RUNNER_TEMP/release"
           diff -r dist "$RUNNER_TEMP/release/dist"
+      - name: Show the report
+        if: always()
+        run: |
+          for what in summary report; do
+            echo "<<<$what"; curl -sS --unix-socket /run/ci-guard/agent.sock "http://agent/$what"; echo; echo "$what>>>"
+          done
   docs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: georgejenkins/ci-guard@d677b1ee0b2e69dd5db7e7bc8b7e149af2104eb3 # v0.2.0
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
@@ -71,3 +86,9 @@ jobs:
         run: |
           docker compose config --quiet
           docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 caddy validate --config /etc/caddy/Caddyfile
+      - name: Show the report
+        if: always()
+        run: |
+          for what in summary report; do
+            echo "<<<$what"; curl -sS --unix-socket /run/ci-guard/agent.sock "http://agent/$what"; echo; echo "$what>>>"
+          done
