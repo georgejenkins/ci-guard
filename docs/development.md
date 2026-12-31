@@ -46,6 +46,8 @@ GitHub runs an action from the files of a commit, so workflows can only use a re
 
 ci-guard watches its own builds: each job of the `ci` and `release` workflows starts with a released version. The `hooks` job in the `e2e` workflow uses one too. Change the commit in all three after each release.
 
+What those jobs can do is in `.github/ci-policy.yml`. It applies to the `e2e` jobs too, which run the hooks of their own commit. ci-guard reads it from `main`, so the `own-policy` job tests a change to it only once that is merged.
+
 ## Change these docs
 
 The pages are Markdown files in `docs/`, and GitHub Pages builds them. CI builds them the same way, checks every link, and validates every policy in them with `ci-guard validate`.

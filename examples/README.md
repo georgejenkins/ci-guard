@@ -20,7 +20,8 @@ Complete files to copy. `example-org`, `example.com` and the numbers stand for y
 | [central/integration.yml](central/integration.yml) | Containers, and alerts about changed source files |
 | [central/settings.yml](central/settings.yml) | A blocklist for every job, and the strict default |
 | **Other policies** | |
-| [local/ci-policy.yml](local/ci-policy.yml) | A repository that limits itself further |
+| [local/ci-policy-with-jobs.yml](local/ci-policy-with-jobs.yml) | A repository's own policy without a server, with rules for single jobs |
+| [local/ci-policy.yml](local/ci-policy.yml) | A repository that limits itself further than the platform team does |
 | [standalone/maximum-policy.yml](standalone/maximum-policy.yml) | The most that a repository can allow itself without a server |
 | **Policy server** | |
 | [server/compose.yml](server/compose.yml), [server/Caddyfile](server/Caddyfile) | The server behind a proxy that adds HTTPS |
@@ -30,6 +31,6 @@ Complete files to copy. `example-org`, `example.com` and the numbers stand for y
 
 ```console
 $ ci-guard validate --central central/*.yml
-$ ci-guard validate local/ci-policy.yml
+$ ci-guard validate local/*.yml
 $ ci-guard validate --maximum standalone/maximum-policy.yml
 ```

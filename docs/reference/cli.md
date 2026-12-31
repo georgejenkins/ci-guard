@@ -24,7 +24,7 @@ All commands exit with 0 if they worked, with 1 if a policy is invalid or the se
 ci-guard validate [--central | --maximum] [FILE ...]
 ```
 
-Checks policy files, and prints each problem with its line and column. Without a file it checks `.github/ci-policy.yml`. Warnings don't change the exit code.
+Checks policy files, and prints each problem with its line and column. Without a file it checks `.github/ci-policy.yml`, and warns if an entry under [`jobs`](policy-file.md#jobs) names a job that `.github/workflows` doesn't have. Warnings don't change the exit code.
 
 | Option | The files are |
 | --- | --- |
@@ -44,16 +44,17 @@ It checks each file by itself. `explain` and the server also check that no job c
 ## explain
 
 ```text
-ci-guard explain --policies DIR --repository OWNER/REPO --repository-id ID --workflow-ref REF [--event NAME] [--local FILE]
-ci-guard explain --maximum FILE --repository OWNER/REPO [--local FILE]
+ci-guard explain --repository OWNER/REPO [--job WORKFLOW/ID] [--local FILE] [--maximum FILE]
+ci-guard explain --policies DIR --repository OWNER/REPO --repository-id ID --workflow-ref REF [--job ID] [--event NAME] [--local FILE]
 ```
 
-Prints the policy that a job would get, and where each part comes from.
+Prints the policy that a job would get, and where each part comes from. With neither `--policies` nor `--maximum`, that is what [the repository's own policy](../guides/repository-policy.md) says.
 
 | Option | Value |
 | --- | --- |
-| `--policies` | The folder with the central policies |
+| `--job` | The job, such as `build.yml/test`. With `--workflow-ref`, its ID is enough. Without this option, `explain` shows what a job gets that has no entry of its own. |
 | `--maximum` | The maximum policy, for standalone mode |
+| `--policies` | The folder with the central policies |
 | `--repository`, `--repository-id` | The job's repository, and its numeric ID |
 | `--workflow-ref` | Such as `example-org/api/.github/workflows/build.yml@refs/heads/main` |
 | `--job-workflow-ref` | The reusable workflow, if the job is in one |
@@ -63,7 +64,7 @@ Prints the policy that a job would get, and where each part comes from.
 ## suggest
 
 ```text
-ci-guard suggest --data DIR --repository-id ID --workflow-ref REF [--event LIST] [--since TIME] [--programs]
+ci-guard suggest --data DIR --repository-id ID --workflow-ref REF [--job LIST] [--event LIST] [--since TIME] [--programs]
 ci-guard suggest [--programs] REPORT ...
 ```
 
@@ -73,6 +74,7 @@ Prints a policy that allows what earlier jobs did. It reads the policy server's 
 | --- | --- |
 | `--data` | The policy server's data folder |
 | `--repository-id`, `--workflow-ref` | Which workflow, as under `match`. The ref can end in `*`. |
+| `--job` | Only jobs with these IDs, such as `build,test` |
 | `--event` | Only jobs that these events started, such as `push,schedule` |
 | `--since` | Only what the server got since then: a duration such as `72h`, or a date such as `2026-12-31` |
 | `--programs` | Also list the [programs](policy-file.md#programs) that steps started |
@@ -86,7 +88,7 @@ ci-guard events --data DIR [--repository OWNER/REPO] [--workflow-ref REF] [--run
 Prints what the policy server keeps, as one JSON object per line. `--alerts` prints only alerts.
 
 ```json
-{"time":"2026-12-31T02:27:31Z","repository":"example-org/api","workflow_ref":"example-org/api/.github/workflows/build.yml@refs/heads/main","event_name":"push","run_id":"9001","run_attempt":"1","check_run_id":"1798683840","step_names":["Test"],"id":"b1a4f3293b6b17c4","alert":{"steps":[5],"source":"step","method":"process","program":"/usr/bin/head","args":"-c 1 /proc/3547/mem","name":"runner-memory-access","high":true,"detail":"process 3547","blocked":true,"count":1,"first":"2026-12-31T02:27:19Z"}}
+{"time":"2026-12-31T02:27:31Z","repository":"example-org/api","workflow_ref":"example-org/api/.github/workflows/build.yml@refs/heads/main","job_id":"test","event_name":"push","run_id":"9001","run_attempt":"1","check_run_id":"1798683840","step_names":["Test"],"id":"b1a4f3293b6b17c4","alert":{"steps":[5],"source":"step","method":"process","program":"/usr/bin/head","args":"-c 1 /proc/3547/mem","name":"runner-memory-access","high":true,"detail":"process 3547","blocked":true,"count":1,"first":"2026-12-31T02:27:19Z"}}
 ```
 
 Besides the job, a line has one of these:

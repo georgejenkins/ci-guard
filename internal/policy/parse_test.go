@@ -208,9 +208,6 @@ func TestExamples(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, problems := Parse(data, kind)
-			problems = slices.DeleteFunc(problems, func(p Problem) bool {
-				return kind == Local && strings.HasPrefix(p.Message, "mode is missing")
-			})
 			if filepath.Base(f) == SettingsFile {
 				_, problems = ParseSettings(data)
 			}

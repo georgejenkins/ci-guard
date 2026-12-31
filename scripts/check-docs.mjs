@@ -46,7 +46,7 @@ for (const [file, { html }] of pages) {
   }
 }
 
-const fields = ['version', 'match', 'mode', 'dns', 'https', 'tetragon', 'programs', 'credentials', 'risky_settings', 'expected_alerts', 'tls_visibility', 'privileges', 'build_proxy', 'kill_on', 'blocklist', 'enforce_unlisted_from']
+const fields = ['version', 'match', 'mode', 'dns', 'https', 'tetragon', 'programs', 'credentials', 'risky_settings', 'expected_alerts', 'tls_visibility', 'privileges', 'build_proxy', 'kill_on', 'jobs', 'blocklist', 'enforce_unlisted_from']
 const temp = mkdtempSync(path.join(tmpdir(), 'docs-'))
 const validate = (kind, file) => spawnSync(guard, ['validate', ...kind, file], { encoding: 'utf8' })
 let policies = 0
@@ -59,6 +59,8 @@ for (const file of globSync('docs/**/*.md')) {
     if (language !== 'yaml') continue
     const keys = [...text.matchAll(/^(\w+):/gm)].map(m => m[1])
     if (keys.length === 0 || keys.some(k => !fields.includes(k))) continue
+    // A workflow has jobs too, but their names have no file.
+    if (keys.includes('jobs') && !/^ {2}\S+\.ya?ml\//m.test(text)) continue
     policies++
     if (!keys.includes('version')) text = `version: 1\n${text}`
     const settings = keys.includes('blocklist') || keys.includes('enforce_unlisted_from')

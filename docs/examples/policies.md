@@ -56,7 +56,9 @@ Run it in pull requests: [check-policies.yml](https://github.com/georgejenkins/c
 
 ## See what a job would get
 
-`explain` merges the policies as the server does, and says where each part comes from:
+For a repository without a policy server, `ci-guard explain --repository example-org/api --job ci.yml/test` prints what [its own policy](../guides/repository-policy.md) says for a job.
+
+With central policies, `explain` merges them as the server does, and says where each part comes from:
 
 ```console
 $ ci-guard explain --policies examples/central --local examples/local/ci-policy.yml \

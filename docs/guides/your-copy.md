@@ -1,12 +1,12 @@
 ---
 title: Make your own copy of the action
 parent: Guides
-nav_order: 1
+nav_order: 2
 ---
 
 # Make your own copy of the action
 
-Enforce mode needs your own copy of the action. The copy says which policy server applies, or that repositories bring their own policies. These settings are files in the copy and not action inputs, because then a workflow could choose its own rules.
+The released action applies [the policy that a repository has](repository-policy.md). To set rules for repositories, you need your own copy of the action. It says which policy server applies, or what the most is that a repository can allow itself. These settings are files in the copy and not action inputs, because then a workflow could choose its own rules.
 
 ## Create it
 

@@ -51,7 +51,7 @@ For GitHub's API, do the same with `api.github.com` and paths such as `/repos/ex
 | --- | --- |
 | `ci-guard: this job's policy doesn't allow sudo.` | Do it without root. If that isn't possible, use a [job container](guides/containers.md#run-containers) with what you need. |
 | `… only allows image builds without root … remove docker/setup-buildx-action.` | Remove `docker/setup-buildx-action` and `docker/setup-qemu-action` from the workflow. |
-| `… doesn't allow containers.` | Ask the platform team for `privileges: { docker: restricted }`. |
+| `… doesn't allow containers.` | The job's policy needs `privileges: { docker: restricted }`. |
 | Another message from Docker that starts with `ci-guard:` | It names the option that [isn't allowed](reference/enforce-mode.md#containers). |
 | A certificate error in a `RUN` step | See [Build an image](guides/containers.md#build-an-image). |
 | `permission denied` or `read-only file system` in `/usr` or `/opt` | Write to the home folder. |
@@ -65,9 +65,10 @@ For GitHub's API, do the same with `api.github.com` and paths such as `/repos/ex
 | Message | What to do |
 | --- | --- |
 | `This job is not monitored: …` | The message gives the reason, such as an unsupported runner. The job goes on. |
+| `only Linux runners are supported`, `arm64 runners aren't supported yet` | ci-guard can't enforce the job's policy there. Leave it out of this job. |
 | `the policy server can't be reached` | Check the server and its address in `config.json`. GitHub-hosted runners must be able to reach it. The agent tried for 60 seconds. |
 | `the policy server refused: …` | See [below](#the-policy-server-refuses-a-job). |
-| `the repository's own policy can't be read. The job needs the contents: read permission` | Add `contents: read` under `permissions`. |
+| `whether this repository has a policy of its own can't be read` | Add `contents: read` under `permissions`. If the message says that a limit is used up, the repository's jobs [made too many API requests](concepts/failures.md#outside-the-job) in the last hour. |
 | `.github/ci-policy.yml at commit … ` and a list of problems | Run `ci-guard validate` in the repository and correct the file on its default branch. |
 | `this job started the container …, which its policy doesn't allow` | A service container or the job's own container needs `docker: restricted`, or uses an option that isn't allowed. |
 | `the policy limits a host with a wildcard by method or path` | List each host under `https` by its full name. |
@@ -83,6 +84,8 @@ The first lines of the summary name the policy and the reason.
 | --- | --- |
 | `No central policy matches this job.` | Compare [`match`](reference/policy-file.md#match) with the job. A pull request has another ref than its branch. In the server's log, `policy bound` has the job's `workflow_ref` and event. |
 | `This job can't get an identity token.` | Add `id-token: write` under `permissions`. Pull requests from forks can't have it. |
+| `Nothing is blocked`, although the repository has a policy | The file has to be on the default branch, and the workflow needs ci-guard `v0.4.0` or later. |
+| Another [entry](reference/policy-file.md#jobs) than you expected, or none | The first lines of the summary name it. `ci-guard validate` warns about entries for jobs that don't exist. |
 | `Requested in this repository's own policy, but not applied` | The central policy doesn't allow these. Ask the platform team to add them. |
 
 `ci-guard explain` prints the policy that a job would get.
@@ -96,6 +99,7 @@ The server's log has `"msg":"request refused"` with the reason:
 | `this server doesn't serve the repository's owner` | Add the owner's numeric ID with `--owner-id`. |
 | `the identity token isn't valid` | Usually `server` in `config.json` differs from `--audience`. They must be the same, also in a trailing slash. |
 | `the GitHub App has no access to the repository` | Install the App on the repository. |
+| `there are rules for single jobs of this workflow, but this release of the action doesn't say which job it is in` | Use ci-guard `v0.4.0` or later in the workflow. |
 | `the job isn't running` | A finished job, or a copy of its token, asked for a policy. |
 | `GitHub hasn't confirmed that the job is running` | GitHub's API is slow or down, or the App lacks the Actions (read) permission. |
 | `this release of the action doesn't know the policy's rules…` | Use a newer release of ci-guard in the workflow, or remove `programs`, `user_namespaces` and `rare_kernel_features` from the policy. |

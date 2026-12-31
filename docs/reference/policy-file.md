@@ -11,7 +11,7 @@ A policy is a YAML file that says what a job can reach and do. The same format i
 | Kind | Where | Special rules |
 | --- | --- | --- |
 | Central | The platform team's policy repository, one file for each workflow | Needs `match` |
-| Local | `.github/ci-policy.yml` in a repository | No `match`; can only tighten |
+| Local | [`.github/ci-policy.yml`](../guides/repository-policy.md) in a repository | No `match`, but [`jobs`](#jobs). Can only tighten a central or a maximum policy. |
 | Maximum | `maximum-policy.yml` in your copy of the action, for standalone mode | No `match` |
 
 ```yaml
@@ -39,6 +39,7 @@ A file must be a single YAML document of at most 256 KiB, without aliases. Unkno
 | --- | --- | --- |
 | `version` | `1` | An error |
 | `match` | [Which jobs the policy covers](#match) | An error in a central policy |
+| `jobs` | [What differs for single jobs](#jobs), only in a local file | All jobs get the same |
 | `mode` | `monitor` or `enforce` | `enforce` |
 | `dns` | A list of [hostnames](#hostnames) that jobs can look up and connect to on ports 80 and 443. Their traffic isn't decrypted. | No hosts |
 | `https` | A list of [hosts to decrypt](#https), with the requests that are allowed | No hosts |
@@ -48,18 +49,18 @@ A file must be a single YAML document of at most 256 KiB, without aliases. Unkno
 | `privileges.docker` | `none`, `build`, `restricted` or `full`. See [Build images and run containers](../guides/containers.md). | `build` |
 | `privileges.user_namespaces` | `false` stops steps from [creating user namespaces](#parts-of-the-kernel). Chrome's sandbox and rootless containers need them. | `true` |
 | `privileges.rare_kernel_features` | `false` stops steps from using [parts of the kernel that builds rarely need](#parts-of-the-kernel). | `true` |
-| `build_proxy` | `true` lets `RUN` steps in a Dockerfile reach decrypted hosts. The job log then shows the URLs that they request. A local file can only turn it off. | `false` |
+| `build_proxy` | `true` lets `RUN` steps in a Dockerfile reach decrypted hosts. The job log then shows the URLs that they request. | `false` |
 | `kill_on` | A list of [alerts](alerts.md) that stop the job, in enforce mode | None |
 | `credentials` | [More files with credentials](#credentials) to watch, and programs that can read them without an alert | Only [the built-in list](alerts.md#credential-files) |
 | `risky_settings` | [More variables and programs](#risky_settings) that a step shouldn't leave for later ones | Only [the built-in list](alerts.md#risky-settings) |
 | `expected_alerts` | [Alerts that are normal](#expected_alerts) for the job | None |
 | `tls_visibility` | Reserved. It has no effect yet and is only accepted in a central policy. | `false` |
 
-In a local file, a field that is left out changes nothing. An empty list, such as `dns: []`, allows nothing.
+With a policy server or in standalone mode, a field that is left out of a local file changes nothing. An empty list, such as `dns: []`, allows nothing.
 
 ### `match`
 
-Every field that is present must match the job's identity token.
+Every field that is present must match the job. All but `job` come from its identity token.
 
 | Field | Matches |
 | --- | --- |
@@ -67,9 +68,36 @@ Every field that is present must match the job's identity token.
 | `workflow_ref` | The workflow file and the ref it runs from, such as `example-org/api/.github/workflows/build.yml@refs/heads/main`. A `*` at the end matches any ending. |
 | `job_workflow_ref` | The same for a reusable workflow that the job is in |
 | `event_name` | A list of events, such as `[push, schedule]` |
+| `job` | A list of jobs by their ID, which is the key under `jobs:` in the workflow file, such as `[build, test]`. Use it with `workflow_ref`. |
 
 - For a pull request, the ref is `refs/pull/<number>/merge`. Use `@refs/pull/*`.
-- If a job could match two policies, the server refuses the whole set. The order of files never matters.
+- If a job could match two policies, the server refuses the whole set. The order of files never matters. If one policy for a workflow has `job`, the others for it need `job` too.
+- GitHub's identity token doesn't have the job's ID. The agent tells the server, before the job's first step, and the server never changes its answer. This needs ci-guard `v0.4.0` or later in the job and on the server. If the rules depend on the job, the server refuses older agents.
+
+### `jobs`
+
+What differs for single jobs, in a [repository's own policy](../guides/repository-policy.md#give-jobs-their-own-rules):
+
+```yaml
+version: 1
+mode: enforce
+dns: [registry.npmjs.org]
+privileges: { sudo: false, docker: none }
+jobs:
+  ci.yml/test:
+    privileges: { docker: restricted }
+  ci.yml/*:
+    dns: []
+  release.yml/publish:
+    dns: [upload.example.com]
+```
+
+- A name is the workflow's file in `.github/workflows`, a slash, and the job's ID, which is its key under `jobs:` in that file. A matrix has one ID for all of its jobs.
+- `ci.yml/*` is for the jobs of `ci.yml` without an entry of their own. Other wildcards aren't allowed. A job gets one entry at most.
+- An entry can have all fields except `version`, `match` and `jobs`. It replaces the ones that it names, and lists aren't added to each other. Under `privileges`, `programs` and `risky_settings`, this goes for each field on its own: `ci.yml/test` can't use `sudo` either.
+- For a job in a reusable workflow, the file is the one that calls it, and the ID is the one in the reusable workflow. If `ci.yml` calls a workflow with the job `scan`, the name is `ci.yml/scan`.
+- For workflows from another repository, such as those that an organization requires, only the top of the file applies.
+- With a policy server or in standalone mode, the job's rules are put together first, and are [merged](#how-a-repositorys-policy-is-merged) then.
 
 ### `https`
 
@@ -257,7 +285,7 @@ GitHub's runner needs these, so a policy can't remove them:
 
 ## The strict default
 
-It applies to a job that no central policy matches, to one that can't identify itself, and in standalone mode to a repository without a policy.
+It applies to a job that no central policy matches, to one that can't identify itself to the policy server, and in standalone mode to a repository without a policy.
 
 - It allows only the hosts that every job can reach.
 - `sudo` is off, and Docker can only build.
@@ -286,9 +314,11 @@ enforce_unlisted_from: 2027-06-01
 
 So what your tools have in common needs to be written only once. An entry in a policy is added to these.
 
-The server uses the file beside the policies. The copy in the action is for jobs that can't identify themselves, and for standalone mode.
+The server uses the file beside the policies. The copy in the action is for jobs that can't identify themselves, and for all jobs with a policy if there is no server.
 
 ## How a repository's policy is merged
+
+With a policy server or in standalone mode, a repository can only tighten the central or the maximum policy:
 
 | Field | Result |
 | --- | --- |

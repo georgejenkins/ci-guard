@@ -1,5 +1,6 @@
-# A repository's own policy, stored at .github/ci-policy.yml. It can only
-# tighten the central policy. Fields left out change nothing.
+# A repository's own policy, stored at .github/ci-policy.yml. With a policy
+# server, it can only tighten the central policy, and fields left out change
+# nothing.
 version: 1
 mode: enforce
 dns: [registry.npmjs.org]

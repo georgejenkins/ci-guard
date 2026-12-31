@@ -5,7 +5,7 @@ nav_order: 3
 
 # Monitor your first job
 
-Add one step to a workflow, run it, and read what the job did. Nothing is blocked, and you don't need a server.
+Add one step to a workflow, run it, and read what the job did. Nothing is blocked until your repository has a policy, and you don't need a server.
 
 ## 1. Add the action
 
@@ -53,7 +53,8 @@ It has a table for each kind of finding:
 
 ## Next
 
-- To block what isn't allowed, make [your own copy of the action](guides/your-copy.md) and connect it to a [policy server](guides/policy-server.md), or use it in [standalone mode](guides/standalone.md).
+- To block what isn't allowed, add [a policy to your repository](guides/repository-policy.md). Each job can have its own rules.
+- To set rules for many repositories, use a [policy server](guides/policy-server.md) or a [maximum policy](guides/standalone.md).
 - To learn what an alert means, see [Alerts](reference/alerts.md).
 - To see a policy for the tools that you use, look at the [recipes](recipes/index.md).
 - To see what ci-guard can block, look at the [examples](examples/index.md).

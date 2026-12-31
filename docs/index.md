@@ -22,7 +22,7 @@ A build runs actions, packages and tools that nobody on your team wrote, beside 
 | Hosts that the policy doesn't list | Listed | Blocked |
 | Reading the runner's secrets, changing downloaded actions, programs that hide | An alert | Blocked, with an alert |
 | Programs and parts of the kernel that the policy rules out | An alert | Blocked, with an alert |
-| `sudo` | Unchanged | Doesn't work, unless the platform team allows it |
+| `sudo` | Unchanged | Doesn't work, unless the policy allows it |
 | Docker | Unchanged | Filtered: image builds work, and containers only if the policy allows them |
 | ci-guard itself fails | The job gets a warning | The job fails, and its network closes |
 
@@ -30,9 +30,11 @@ A build runs actions, packages and tools that nobody on your team wrote, beside 
 
 | Setup | Who decides what a job can reach | What you need |
 | --- | --- | --- |
-| **As it comes** | Nobody. It only monitors. | [One line in a workflow](get-started.md) |
+| **A policy in the repository** | Whoever can push to its default branch. Without the file, ci-guard only monitors. | [One line in a workflow](get-started.md) and [a file](guides/repository-policy.md) |
 | **With a policy server** | The platform team. A repository can only tighten its own rules. | [Your own copy of the action](guides/your-copy.md), [a server and a GitHub App](guides/policy-server.md) |
 | **Standalone** | Each repository, up to a maximum that you set | [Your own copy of the action](guides/standalone.md) |
+
+In each of these, [every job can have its own rules](guides/repository-policy.md#give-jobs-their-own-rules).
 
 Only the policy server keeps a history of events, raises alerts when a workflow goes somewhere new or starts a new program, and notices jobs that run without ci-guard.
 
@@ -40,7 +42,7 @@ Only the policy server keeps a history of events, raises alerts when a workflow 
 
 ## Find what you need
 
-- **You write workflows:** [monitor a job](get-started.md), [get a workflow ready for enforce mode](guides/enforce.md), copy [the recipe for your tools](recipes/index.md), or look up [an error message](troubleshooting.md).
+- **You write workflows:** [monitor a job](get-started.md), [write a policy for your repository](guides/repository-policy.md), [get a workflow ready for enforce mode](guides/enforce.md), copy [the recipe for your tools](recipes/index.md), or look up [an error message](troubleshooting.md).
 - **You run CI for others:** [set up the policy server](guides/policy-server.md), then read the [policy file reference](reference/policy-file.md).
 - **You review security:** start with [the attacks it protects against](why.md#attacks-it-protects-against), [what holds and what doesn't](concepts/security-model.md) and [what happens when a part fails](concepts/failures.md).
 

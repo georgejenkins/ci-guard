@@ -20,7 +20,7 @@ nav_order: 1
 
 1. The action's setup runs before the first step, if it is listed first. It unpacks the agent, checks its SHA-256 and starts it as a system service.
 2. The agent downloads Tetragon v1.8.0, checks its SHA-256 and starts it.
-3. The agent gets the policy: from the policy server with the job's identity token, or in standalone mode from GitHub.
+3. The agent gets the policy: from the policy server with the job's identity token, or without a server from the repository's default branch, through GitHub's API. The action tells it the workflow and the job's ID. No step has run yet, so none can claim to be another job.
 4. It starts the gateway with that policy.
 5. In enforce mode, it removes root access from the job, puts a filter in front of Docker, and checks that no known way to become root is left. It gives Tetragon the policy's rules for programs, files and the kernel. The kernel then refuses what they rule out before it happens, so nothing has to react in time. BuildKit starts with the first image build, in its own network that leads only to the gateway.
 6. While the job runs, every 10 seconds the agent makes sure that events still arrive, that the gateway answers, and that the firewall refuses what it should. It reports this to the policy server and sends it what is new.
@@ -56,6 +56,6 @@ The policy server does the same for programs: once five runs of a workflow have 
 
 ## How a job proves which one it is
 
-GitHub signs an identity token for each job that has `id-token: write`. It names the repository, the workflow file and its ref, the event, and the job's ID. The policy server checks the signature and asks GitHub whether that job is running. It then ties the policy to the job, the attempt and the agent's key.
+GitHub signs an identity token for each job that has `id-token: write`. It names the repository, the workflow file and its ref, the event, and a number for this run of the job. It doesn't have the job's ID in the workflow file, so the agent adds that. The policy server checks the signature and asks GitHub whether the job is running. It then ties the policy to the job, the attempt and the agent's key.
 
 Any step can request the same token. A step that asks the server for a policy gets the one that is already in place, and can't sign reports, because only the agent has the key.

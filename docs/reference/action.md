@@ -10,7 +10,7 @@ nav_order: 7
 
 | Input | Value |
 | --- | --- |
-| `github-token` | The job's own token, which is the default. With a policy server or in standalone mode, the agent uses it to read public lists from GitHub, and in standalone mode also the repository's policy. |
+| `github-token` | The job's own token, which is the default. The agent uses it to read the repository's own policy, and public lists from GitHub. |
 
 There are no inputs for the mode, the policy or the server, because a workflow could then loosen its own rules.
 
@@ -21,7 +21,7 @@ These sit in the action's own repository. See [Make your own copy of the action]
 | File | Content |
 | --- | --- |
 | `config.json` | The settings below |
-| `settings.yml` | [Settings for every job](policy-file.md#settings-for-every-job) that can't identify itself, and in standalone mode |
+| `settings.yml` | [Settings for every job](policy-file.md#settings-for-every-job) that can't identify itself, and for every job without a server |
 | `maximum-policy.yml` | The most that a repository can allow itself, in standalone mode |
 
 | Setting in `config.json` | Value | Default |
@@ -35,14 +35,14 @@ These sit in the action's own repository. See [Make your own copy of the action]
 | Permission | Needed for |
 | --- | --- |
 | `id-token: write` | Getting a policy from the server. Without it, the job gets the strict default. |
-| `contents: read` | Standalone mode and GitHub's own firewall |
+| `contents: read` | Reading [the repository's own policy](../guides/repository-policy.md) without a policy server, unless the repository is public. Also for GitHub's own firewall. |
 
 ## Runners
 
 | Runner | |
 | --- | --- |
 | GitHub-hosted `ubuntu-24.04`, `ubuntu-26.04` and `ubuntu-latest`, x64 | Supported, also for jobs with `container:` |
-| Arm, `ubuntu-slim`, Windows, macOS | Not supported. The job gets a warning without monitoring. With a policy server or in standalone mode, it fails. |
+| Arm, `ubuntu-slim`, Windows, macOS | Not supported. The job gets a warning without monitoring. With a policy server, in standalone mode, or if the repository's own policy isn't in monitor mode for every job, it fails. |
 
 In a job with `container:`, the action can't use `sudo` on the VM. It installs the agent through a helper container that has full access to the VM, made from the job's own image and removed afterwards. The job's container has to run as root.
 

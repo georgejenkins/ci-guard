@@ -23,7 +23,7 @@ A complete workflow and policy for the tools that you use. Copy both, and put yo
 
 ## Use a recipe
 
-You need [your own copy of the action](../guides/your-copy.md) and a [policy server](../guides/policy-server.md), or [standalone mode](#without-a-policy-server).
+The recipes are written for a [policy server](../guides/policy-server.md). They also work [without one](#without-a-policy-server).
 
 1. **Add ci-guard to the workflow.** Copy the recipe's workflow, or change yours: put the ci-guard step before all others, and add `id-token: write` to `permissions`.
 2. **Add the policy** to the folder that the policy server reads. Replace `example-org/api`, the name of the workflow file and the branch. `gh api repos/OWNER/REPO --jq .id` prints the number for `repository_id`.
@@ -41,11 +41,11 @@ match:
 
 ## Combine recipes
 
-A policy covers all jobs of a workflow file. If they use several tools, put the hosts of all their recipes in one policy. If two recipes have different values for `docker`, take the one that allows more.
+A policy covers all jobs of a workflow file. To keep them apart, make a file for each and add [`job`](../reference/policy-file.md#match) under `match`. If one job uses several tools, put the hosts of all their recipes in its policy. If two recipes have different values for `docker`, take the one that allows more.
 
 ## Without a policy server
 
-In [standalone mode](../guides/standalone.md), save the policy as `.github/ci-policy.yml` in the repository, without `match`. `maximum-policy.yml` in your copy of the action has to allow the same hosts. The workflow needs `id-token: write` only if it logs in somewhere with it.
+Save the policy as [`.github/ci-policy.yml`](../guides/repository-policy.md) on the repository's default branch, without `match`. If the repository has other workflows, put it under [`jobs`](../guides/repository-policy.md#give-jobs-their-own-rules) instead, for example as `build.yml/*`. The workflow then uses `georgejenkins/ci-guard`, and needs `id-token: write` only if it logs in somewhere with it. In [standalone mode](../guides/standalone.md), `maximum-policy.yml` has to allow the same hosts.
 
 ## How they are tested
 

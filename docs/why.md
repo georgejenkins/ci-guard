@@ -25,7 +25,8 @@ Pinning actions to a commit, lock files and code review decide which code gets i
 | Keep secrets from being read | Refuses access to [the runner's memory and its credential files](examples/files.md#protect-the-runners-secrets), and reports programs that read [other token files](reference/alerts.md#credential-files) |
 | Keep one step from taking over the next | Refuses changes to [downloaded actions](examples/files.md#protect-downloaded-actions), and reports [risky settings](reference/alerts.md#risky-settings) for later steps |
 | Notice that a build has changed | With a policy server, raises an alert when a workflow goes [somewhere new](concepts/how-it-works.md#known-destinations) or starts [a new program](concepts/how-it-works.md#known-programs) |
-| Set rules that a build can't loosen | Takes them from [a policy server](guides/policy-server.md) that the platform team runs. A repository can [only tighten](guides/repository-policy.md) them. |
+| Give each job only what it needs | Takes the rules from [a file in the repository](guides/repository-policy.md), with an entry for each job that differs. A step or a pull request can't change them for its own run. |
+| Set rules that a repository can't loosen | Takes them from [a policy server](guides/policy-server.md) that the platform team runs. A repository can only tighten them. |
 | Find out who was affected by an attack | Keeps [what every job did](guides/events.md) for 60 days on the policy server, so you can search it for a host or a program |
 
 ## Attacks it protects against

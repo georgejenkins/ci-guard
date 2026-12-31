@@ -1,0 +1,25 @@
+# A repository's own policy, stored at .github/ci-policy.yml, for a repository
+# without a policy server. The top is for every job that isn't under jobs.
+version: 1
+mode: enforce
+https:
+  - host: registry.npmjs.org # packages can be installed, but not published
+    methods: [GET, HEAD]
+privileges: { sudo: false, docker: none }
+
+# An entry replaces the fields that it names, for one job of a workflow file.
+jobs:
+  # Its tests need a database container.
+  ci.yml/integration:
+    privileges: { docker: restricted }
+    dns: [registry-1.docker.io, auth.docker.io, production.cloudflare.docker.com]
+  # It has a token that can write to the repository, so it reaches nothing else.
+  release.yml/publish:
+    https:
+      - host: uploads.github.com
+        methods: [POST]
+        paths: ["/repos/example-org/api/releases/*"]
+    kill_on: [runner-memory-access]
+  # Still being tried out.
+  nightly.yml/*:
+    mode: monitor

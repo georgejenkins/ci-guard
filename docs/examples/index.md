@@ -23,6 +23,7 @@ A short example for each feature: the part of the policy, a step of a workflow, 
 | [Allow only some requests to a host](network.md#allow-only-some-requests) | [release.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/central/release.yml) |
 | [Block hosts for every job](network.md#block-hosts-for-every-job) | [settings.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/central/settings.yml) |
 | [Treat branches, tags, pull requests and reusable workflows differently](network.md#give-each-kind-of-run-its-own-policy) | [pull-request.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/central/pull-request.yml) |
+| [Give each job its own rules](network.md#give-each-job-its-own-rules) | [ci-policy-with-jobs.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/local/ci-policy-with-jobs.yml) |
 | [Let a repository limit itself further](network.md#let-a-repository-limit-itself-further) | [ci-policy.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/local/ci-policy.yml) |
 
 ## Limit programs and the kernel
@@ -70,7 +71,7 @@ A short example for each feature: the part of the policy, a step of a workflow, 
 | Example | Complete file |
 | --- | --- |
 | [Run the policy server](../guides/policy-server.md) | [compose.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/server/compose.yml) |
-| [Work without a server](../guides/standalone.md) | [maximum-policy.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/standalone/maximum-policy.yml) |
+| [Set a maximum without a server](../guides/standalone.md) | [maximum-policy.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/standalone/maximum-policy.yml) |
 | [Write a policy from earlier runs](policies.md#write-a-policy-from-earlier-runs) | |
 | [Check policies before they are used](policies.md#check-policies-before-they-are-used) | [check-policies.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/workflows/check-policies.yml) |
 | [See what a job would get](policies.md#see-what-a-job-would-get) | |

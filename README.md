@@ -19,30 +19,32 @@ steps:
   - run: npm ci
 ```
 
-The job summary then lists, for each step, the programs that connected to something, where they connected, the names they looked up, every program that ran, and any alerts. Nothing is blocked. [Monitor your first job](docs/get-started.md) has the details.
+The job summary then lists, for each step, the programs that connected to something, where they connected, the names they looked up, every program that ran, and any alerts. Nothing is blocked yet. [Monitor your first job](docs/get-started.md) has the details.
 
 ## Block what isn't allowed
 
-1. [Make your own copy of the action](docs/guides/your-copy.md).
-2. [Set up the policy server](docs/guides/policy-server.md), or [use it without a server](docs/guides/standalone.md).
-3. [Move a workflow to enforce mode](docs/guides/enforce.md).
-
-A policy says what a job can reach:
+Add `.github/ci-policy.yml` to the repository's default branch. It says what each job can reach and do:
 
 ```yaml
 version: 1
-match:
-  repository_id: "456789"
-  workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
 mode: enforce
-dns: [registry.npmjs.org]
-https:
-  - host: api.github.com
-    methods: [GET]
-    paths: ["/repos/example-org/*"]
+https: # for every job that isn't listed below
+  - { host: registry.npmjs.org, methods: [GET, HEAD] }
+privileges: { sudo: false, docker: none }
+
+jobs:
+  ci.yml/test:
+    privileges: { docker: restricted }
+  release.yml/publish:
+    https:
+      - { host: uploads.github.com, methods: [POST], paths: ["/repos/example-org/api/releases/*"] }
 ```
 
-It can also say which programs steps start, switch off parts of the kernel, limit Docker, and end a job on an alert. [Policy file](docs/reference/policy-file.md) explains every field.
+ci-guard reads the file from the default branch before the first step, so neither a step nor a pull request can change the rules of its own run. [Write a repository's policy](docs/guides/repository-policy.md) explains it, and [Move a workflow to enforce mode](docs/guides/enforce.md) says how to get there.
+
+To set rules for many repositories, which they can only tighten, [make your own copy of the action](docs/guides/your-copy.md) and [set up the policy server](docs/guides/policy-server.md). It also keeps a history of what jobs did. [A maximum policy](docs/guides/standalone.md) needs no server.
+
+A policy can also say which programs steps start, switch off parts of the kernel, limit Docker, and end a job on an alert. [Policy file](docs/reference/policy-file.md) explains every field.
 
 ## Examples
 

@@ -72,9 +72,40 @@ enforce_unlisted_from: 2027-06-01
 
 A job that no policy matches gets [the strict default](../reference/policy-file.md#the-strict-default). It only monitors until the date in `enforce_unlisted_from`.
 
+## Give each job its own rules
+
+In a repository's own `.github/ci-policy.yml`, `jobs` says what differs for a job. Here the tests can use Docker, and the job that publishes reaches one host only:
+
+```yaml
+version: 1
+mode: enforce
+dns: [registry.npmjs.org]
+privileges: { sudo: false, docker: none }
+jobs:
+  ci.yml/integration:
+    privileges: { docker: restricted }
+  release.yml/publish:
+    dns: [upload.example.com]
+```
+
+A package that runs in `publish` then can't even reach the npm registry:
+
+| Step | Program | Destination | Reason |
+| --- | --- | --- | --- |
+| Install | `node` | `registry.npmjs.org` | The policy doesn't list this name. |
+
+[Write a repository's policy](../guides/repository-policy.md) has the details. On a policy server, each job gets a file of its own:
+
+```yaml
+match:
+  repository_id: "456789"
+  workflow_ref: example-org/api/.github/workflows/release.yml@refs/heads/main
+  job: [publish]
+```
+
 ## Give each kind of run its own policy
 
-`match` says which jobs a policy is for. These are the most common cases, with one file for each:
+On a policy server, `match` says which jobs a policy is for. These are the most common cases, with one file for each:
 
 ```yaml
 # Pushes to the main branch.
@@ -104,7 +135,7 @@ If one job could match two files, the server refuses the whole set, so the order
 
 ## Let a repository limit itself further
 
-A repository can add `.github/ci-policy.yml` to its default branch. This one removes a host that the central policy allows, and asks for one that it doesn't:
+With a policy server, a repository can still add `.github/ci-policy.yml` to its default branch. This one removes a host that the central policy allows, and asks for one that it doesn't:
 
 ```yaml
 version: 1
@@ -119,4 +150,4 @@ Requested, not applied
   dns: telemetry.example.com, because the platform team's policy doesn't allow it
 ```
 
-[Tighten a repository's own rules](../guides/repository-policy.md) has the details.
+[Write a repository's policy](../guides/repository-policy.md#with-a-policy-server-or-a-maximum-policy) has the details.

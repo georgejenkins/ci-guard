@@ -29,9 +29,10 @@ jobs:
   # It builds the site with a container.
   ci.yml/docs:
     mode: monitor
-  # These test ci-guard itself.
+  # These test ci-guard itself, and do what would end a job.
   e2e.yml/*:
     mode: monitor
+    kill_on: []
   e2e.yml/own-policy:
     https:
       - { host: example.com, methods: [GET] }

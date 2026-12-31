@@ -1,12 +1,12 @@
 ---
 title: Move a workflow to enforce mode
 parent: Guides
-nav_order: 3
+nav_order: 4
 ---
 
 # Move a workflow to enforce mode
 
-Monitor first, turn what you saw into a policy, prepare the workflow, and then switch. This guide uses a [policy server](policy-server.md). In [standalone mode](standalone.md) the steps are the same, but each repository has its own policy file.
+Monitor first, turn what you saw into a policy, prepare the workflow, and then switch. The steps are the same with [a policy in the repository](repository-policy.md) and with a [policy server](policy-server.md).
 
 If there is a [recipe](../recipes/index.md) for the tools that you use, start from its policy.
 
@@ -15,6 +15,20 @@ If there is a [recipe](../recipes/index.md) for the tools that you use, start fr
 Give the workflow a policy with `mode: monitor`, and let it run a few times. Include unusual runs, such as releases and scheduled jobs, because they often need other hosts.
 
 ## 2. Suggest a policy
+
+Without a policy server, save a report in the last step of each job, and [upload it](../examples/alerts.md#fail-a-job-on-any-alert):
+
+```yaml
+- run: curl -s --unix-socket /run/ci-guard/agent.sock http://agent/report > report.json
+```
+
+Then give the reports of one job to `suggest`:
+
+```console
+$ ci-guard suggest report-1.json report-2.json
+```
+
+A policy server has kept what the jobs did. Add `--job` for the rules of single jobs:
 
 ```console
 $ docker exec ci-guard /ci-guard suggest --data /data --repository-id 456789 \
@@ -35,12 +49,6 @@ It also lists what enforce mode would block even then, such as other ports and a
 
 {: .warning }
 > Check every line. If a step was malicious in one of those runs, its hosts are in the suggestion too.
-
-Without a server, save a report in the last step of the job, and give the file to `suggest`:
-
-```yaml
-- run: curl -s --unix-socket /run/ci-guard/agent.sock http://agent/report > report.json
-```
 
 ## 3. Limit hosts that others can write to
 
@@ -79,7 +87,8 @@ Put it in the policy while it is still in monitor mode. Each program that is mis
 | --- | --- |
 | uses `sudo` to install packages | Install them without root, or use a job container that has them |
 | uses `docker/setup-buildx-action` or `docker/setup-qemu-action` | Remove those actions. `docker build` uses [BuildKit without root](containers.md). |
-| runs containers, `docker compose` or `services:` | Ask for [`docker: restricted`](containers.md) in the central policy |
+| runs containers, `docker compose` or `services:` | Allow [`docker: restricted`](containers.md) for that job |
+| needs more than the others, or holds a token that the others don't need | Move it to a job of its own, with [its own rules](repository-policy.md#give-jobs-their-own-rules) |
 | connects to a port other than 80 or 443 | Change it. Only DNS, HTTP and HTTPS leave the VM. |
 | writes to `/usr` or `/opt` | Write to the home folder. `npm install -g` does so by itself. |
 | raised [`hidden-program`](../reference/alerts.md#hidden-programs) | Find out what it ran. If the job needs it, list the other policies under [`tetragon`](../reference/policy-file.md#tetragon) without `hidden-programs`. |
@@ -90,7 +99,7 @@ If the policy limits [programs or parts of the kernel](../reference/policy-file.
 
 ## 5. Switch
 
-Check the last runs' summaries. The tables **Names outside the policy** and **Connections that enforce mode would block** should be empty, or list only what you want to block. The same goes for alerts with "(enforce mode would block it)". Then set the mode in the central policy:
+Check the last runs' summaries. The tables **Names outside the policy** and **Connections that enforce mode would block** should be empty, or list only what you want to block. The same goes for alerts with "(enforce mode would block it)". Then set the mode in the policy:
 
 ```yaml
 mode: enforce
@@ -100,7 +109,11 @@ The next run uses it. A job that is running keeps the policy that it started wit
 
 If something is blocked that the job needs, the job summary names the program, the host and the reason. Add the host to the policy and run the job again.
 
+With `jobs`, or `match` on a policy server, you can switch one job after the other.
+
 ## 6. Add a policy for pull requests
+
+This is only for a policy server. A repository's own policy covers all runs, whatever started them.
 
 Runs for pull requests have another `workflow_ref`, which ends in `refs/pull/<number>/merge`, so the policy for `main` doesn't match them. They can also change the workflow file. Give them a policy of their own that allows less:
 
@@ -119,4 +132,4 @@ Pull requests from forks can't identify themselves. They always get the strict d
 
 ## 7. Enforce the strict default
 
-Jobs that no policy matches stay in monitor mode until the date in `enforce_unlisted_from`. Set it in `settings.yml` when most workflows have a policy.
+On a policy server and in standalone mode, jobs that no policy matches stay in monitor mode until the date in `enforce_unlisted_from`. Set it in `settings.yml` when most workflows have a policy.

@@ -13,7 +13,7 @@ ci-guard assumes that any step of a build may be malicious: a dependency's insta
 | Protection | As long as |
 | --- | --- |
 | Steps reach only what the policy allows | No step becomes root |
-| A build can't loosen its own policy | The policy repository and your copy of the action are only writable by people you trust |
+| A build can't loosen its own policy | Only people you trust can push to where the policy is: the policy repository and your copy of the action, or the [repository's default branch](../guides/repository-policy.md#who-can-change-the-rules) |
 | Alerts and events on the policy server can't be changed by a job | The server isn't compromised |
 | Someone notices when ci-guard is stopped | You use a policy server with a GitHub App |
 
@@ -45,13 +45,14 @@ For the most valuable secrets, add a layer outside the VM. [GitHub's own firewal
 
 ## Pull requests
 
+- A job's name comes from its workflow file. Rules for single jobs hold for what the steps run, but whoever can change the file can give a job the name of another.
 - A pull request that edits `.github/ci-policy.yml` doesn't change its own run, because the file is read from the base branch or the default branch.
-- A pull request from the same repository can change its workflow file, and remove ci-guard from it. The policy server then raises [`never-checked-in`](../guides/policy-server.md#notice-jobs-that-skip-ci-guard), if the webhook is set up.
-- A pull request from a fork can't identify itself, so it gets the strict default. GitHub gives it no secrets unless the workflow uses `pull_request_target`.
+- A pull request from the same repository can change its workflow file, and remove ci-guard from it. A policy server then raises [`never-checked-in`](../guides/policy-server.md#notice-jobs-that-skip-ci-guard), if the webhook is set up.
+- A pull request from a fork can't identify itself, so on a policy server it gets the strict default. Without a server it gets the repository's own policy. GitHub gives it no secrets unless the workflow uses `pull_request_target`.
 
 ## Identity tokens
 
-A job needs `id-token: write` to identify itself, and then every step of it can request a token for any service. Check that your cloud accounts trust a specific workflow and branch, and not a whole repository or organization.
+With a policy server, a job needs `id-token: write` to identify itself, and then every step of it can request a token for any service. Check that your cloud accounts trust a specific workflow and branch, and not a whole repository or organization.
 
 ## What is stored
 

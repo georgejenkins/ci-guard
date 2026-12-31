@@ -77,7 +77,7 @@ The agent serves these on the socket `/run/ci-guard/agent.sock`. Any process in 
 | --- | --- |
 | `version` | `1` |
 | `mode` | `monitor` or `enforce` |
-| `policy` | `name`, `version` and `mode` of the central policy, and `reason` if the strict default applies or the mode differs from the policy's. `local` is the commit of the repository's own policy, and `not_applied` what it asked for in vain. `advisory` says why a step could switch the rules off, if one can. It is `null` without a policy. |
+| `policy` | `name`, `version` and `mode` of the central policy, and `reason` if the strict default applies or the mode differs from the policy's. Without a policy server, `name` is `.github/ci-policy.yml` and `version` the commit that it is from. With one, `local` is that commit, and `not_applied` what the file asked for in vain. `entry` is the entry under [`jobs`](policy-file.md#jobs) that covers the job. `advisory` says why a step could switch the rules off, if one can. It is `null` without a policy. |
 | `baseline` | How the job compares with earlier runs: `runs`, `needed`, `new`, `program_runs` and `new_programs`. It is `null` without a policy server. |
 | `started`, `finished` | When monitoring started, and when the report was made |
 | `gaps` | What may be missing, as sentences |
