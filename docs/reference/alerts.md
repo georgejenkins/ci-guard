@@ -17,7 +17,7 @@ Alerts show in the job summary, whatever the mode is. With a policy server, they
 | `ebpf-load` | high | A program was loaded into the kernel. | Blocked by `protect-secrets` for steps |
 | `kernel-module-load` | high | A kernel module or another kernel was loaded. | Blocked by `protect-secrets` for steps |
 | `process-memory-access` | | A process attached to another process, as debuggers do. | Not blocked |
-| `process-environment-access` | | A process read the environment variables of another one. They often hold secrets. | Not blocked |
+| `process-environment-access` | | A process read the environment variables of another one. They often hold secrets. `ps` only raises this with an option that shows them, such as `ps auxe`. | Not blocked |
 | `credential-access` | | A process opened a [file with a key or a token](#credential-files) that it doesn't usually need. | Only the runner's own are blocked |
 | `hidden-program` | | A step ran a program [in a way that hides what it is](#hidden-programs). | Blocked by `hidden-programs`, except through the dynamic loader |
 | `program-not-allowed` | | A step started a program [that the policy doesn't allow](#programs-outside-the-policy). | Blocked |

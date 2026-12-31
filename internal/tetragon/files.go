@@ -104,6 +104,23 @@ func watchedStarts(temp string) (list []string) {
 // environmentOf matches the environment variables of a process.
 var environmentOf = regexp.MustCompile(`^/proc/(\d+)/(?:task/\d+/)?environ$`)
 
+// ps opens the environment variables of every process, even if it doesn't show
+// them. These are arguments with which it doesn't. If ps can't read an option
+// such as -x, or two of them contradict each other, it reads all of them in
+// another way, where -e shows the variables. So the first two forms, which allow
+// -e, only have options that go together.
+var plainList = regexp.MustCompile(`^(?:` +
+	`-[AadefFlLw]+(?: |$)(?:` + plainOption + `)*|` +
+	`(?:-[AadeLw]*o ?[\w%:=,.+-]+(?: |$)|-[AadeLw]+(?: |$)|` + plainOption + `)*|` +
+	`(?:-?[AaxufFjlLTwv]*o ?[\w%:=,.+-]+(?: |$)|-?[AaxufFjlLTwv]+(?: |$)|` + plainOption + `)*` +
+	`)$`)
+
+const plainOption = `(?:-?p ?[\d,]+|-ww?|--forest|--no-headers?|--sort[= ][\w,+-]+)(?: |$)`
+
+func listsProcesses(p monitor.Process, args string) bool {
+	return p.Container == "" && (p.Binary == "/usr/bin/ps" || p.Binary == "/bin/ps") && !strings.Contains(args, "environ") && plainList.MatchString(args)
+}
+
 // opened handles an event about a file that a process opens.
 func (h *Handler) opened(t time.Time, chain monitor.Chain, k *tetragon.ProcessKprobe, p *Protection, blocked bool) {
 	args := k.GetArgs()
@@ -115,7 +132,8 @@ func (h *Handler) opened(t time.Time, chain monitor.Chain, k *tetragon.ProcessKp
 		pid, _ := strconv.Atoi(m[1])
 		// Inside a container, a process knows itself under another ID.
 		data := k.GetData()
-		if pid == chain[0].PID || pid == int(intArg(data, 0)) || pid == int(intArg(data, 1)) || slices.Contains(h.Runner, chain[0].PID) {
+		if pid == chain[0].PID || pid == int(intArg(data, 0)) || pid == int(intArg(data, 1)) || slices.Contains(h.Runner, chain[0].PID) ||
+			listsProcesses(chain[0], k.GetProcess().GetArguments()) {
 			return
 		}
 		detail := ""

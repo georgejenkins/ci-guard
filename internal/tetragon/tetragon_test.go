@@ -908,3 +908,40 @@ func TestDNSEvents(t *testing.T) {
 		t.Errorf("%d connections were recorded", n)
 	}
 }
+
+func TestPlainList(t *testing.T) {
+	ps := monitor.Process{Binary: "/usr/bin/ps"}
+	for args, want := range map[string]bool{
+		"": true, "aux": true, "-aux": true, "-ef": true, "-efww": true, "-ef --forest": true, "-e -o pid,args": true, "-eo pid,comm --sort=-pcpu": true,
+		"-axo pid,args": true, "axo pid=,stat= -o etime": true, "-p 12,13 -o etime,command": true, "-A": true,
+		"e": false, "auxe": false, "-axe": false, "-auxe": false, "-ef -x": false, "-ax -e": false, "-eo cmd -ef -T": false, "-e -u nobody": false,
+		"-eo environ": false, "-o pid,environ": false, "aux e": false,
+	} {
+		if got := listsProcesses(ps, args); got != want {
+			t.Errorf("ps %s: got %v", args, got)
+		}
+	}
+	if listsProcesses(monitor.Process{Binary: "/usr/bin/ps", Container: "a"}, "aux") {
+		t.Error("a container's own ps is trusted")
+	}
+}
+
+func TestProcessListsRaiseNoAlert(t *testing.T) {
+	log := runnerlog.New()
+	log.Line("["+time.Now().UTC().Add(-time.Minute).Format("2006-01-02 15:04:05Z")+" INFO StepsRunner] Processing step: DisplayName='Run x'", time.Now())
+	for _, tt := range []struct {
+		program, args string
+		alerts        int
+	}{
+		{"/usr/bin/ps", "-axo pid:11,etime:11,command", 0},
+		{"/usr/bin/ps", "auxe", 1},
+		{"/tmp/ps", "aux", 1},
+	} {
+		m := monitor.New(log, time.Now(), []int{workerPID})
+		h := &Handler{Monitor: m, Runner: []int{workerPID}}
+		h.Handle(event("security_file_open", process(100, tt.program, tt.args), file("/proc/50/environ"), num(1)))
+		if n := len(m.Report(time.Now()).Alerts); n != tt.alerts {
+			t.Errorf("%s %s: got %d alerts, want %d", tt.program, tt.args, n, tt.alerts)
+		}
+	}
+}
