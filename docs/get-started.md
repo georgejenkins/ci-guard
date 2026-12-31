@@ -21,7 +21,7 @@ jobs:
       - run: npm ci
 ```
 
-Replace `<commit SHA>` with the full ID of a commit from the [list of commits](https://github.com/georgejenkins/ci-guard/commits). A branch or tag could change later without you noticing.
+Replace `<commit SHA>` with the commit ID that the [latest release](https://github.com/georgejenkins/ci-guard/releases/latest) shows. A tag could change later without you noticing. Other commits don't work, because only a release's own commit has the built programs.
 
 ## 2. Run the workflow
 

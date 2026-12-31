@@ -36,6 +36,16 @@ $ scripts/build-dist.sh
 
 This writes `dist/`, which is what the action runs: the compiled TypeScript, the agent and the agent's SHA-256. Don't commit it to this repository. The `e2e` workflow builds it once and tests that build in every job.
 
+## Make a release
+
+GitHub runs an action from the files of a commit, so workflows can only use a release. Once `ci` and `e2e` have passed on `main`, start the `release` workflow there with a new version, such as `v1.2.3`. It does this:
+
+1. It builds `dist/`.
+2. It adds that to a commit of its own on top of `main`, and tags the commit with the version. No branch has the commit.
+3. It publishes a release, which shows the commit ID to use.
+
+The `hooks` job in the `e2e` workflow names a released commit. Change it after each release.
+
 ## Change these docs
 
 The pages are Markdown files in `docs/`, and GitHub Pages builds them. CI builds them the same way, checks every link, and validates every policy in them with `ci-guard validate`.
