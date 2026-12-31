@@ -1,5 +1,5 @@
-# Shows what each step connects to and runs. Nothing is blocked, and no server
-# is needed.
+# Shows what each step connects to and runs. Nothing is blocked until the
+# repository has a .github/ci-policy.yml, and no server is needed.
 name: build
 on: push
 permissions:

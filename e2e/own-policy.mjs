@@ -8,7 +8,7 @@ assert.equal(health.state, 'ready')
 const works = (...command) => spawnSync(command[0], command.slice(1), { encoding: 'utf8', timeout: 30_000 }).status === 0
 const reaches = (url, ...more) => works('curl', '-fsS', '-m', '10', '-o', '/dev/null', ...more, url)
 
-const file = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/contents/.github/ci-policy.yml?ref=claude/github-actions-egress-control-65keke`, {
+const file = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/contents/.github/ci-policy.yml`, {
   headers: { Authorization: `Bearer ${process.env.TOKEN}` },
 })
 if (file.status === 404) {

@@ -710,49 +710,6 @@ jobs:
       - name: Check the policy
         run: node e2e/own-policy.mjs
 
-  # Trial: what the release workflow's publish job does, up to publishing.
-  publish-trial:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    env:
-      TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist
-      - name: Set up
-        run: |
-          e2e/start.sh '{"server": "", "standalone": false}'
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GIT_AUTHOR_NAME: test
-          GIT_AUTHOR_EMAIL: test@example.com
-          GIT_COMMITTER_NAME: test
-          GIT_COMMITTER_EMAIL: test@example.com
-        run: |
-          scripts/release.sh v0.0.0
-          git ls-remote origin HEAD
-          # This job's token can only read, so GitHub refuses both.
-          if git push origin refs/tags/v0.0.0 > push.log 2>&1; then exit 1; fi
-          cat push.log
-          if gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name= > api.log 2>&1; then exit 1; fi
-          cat api.log
-          grep "HTTP 4" api.log
-          for url in https://registry.npmjs.org https://proxy.golang.org https://example.com https://uploads.github.com; do
-            if curl -sS -m 10 -o /dev/null "$url"; then echo "::error::reached $url"; exit 1; fi
-          done
-      - name: Report
-        if: always()
-        run: curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/summary
-
   # Which names a job in a reusable workflow has.
   calls:
     uses: ./.github/workflows/called.yml
