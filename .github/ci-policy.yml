@@ -1,0 +1,19 @@
+# What the jobs that build a release can do. ci-guard enforces it on this
+# repository's own builds, and reads it from the default branch.
+version: 1
+mode: enforce
+https:
+  # Go's proxy fetches any module that it is asked for, so list where they come from.
+  - host: proxy.golang.org
+    methods: [GET]
+    paths: ["/github.com/*", "/go.yaml.in/*", "/golang.org/*", "/google.golang.org/*", "/sumdb/*"]
+  - host: storage.googleapis.com # the proxy sends Go to it for the toolchain
+    methods: [GET]
+    paths: ["/proxy-golang-org-prod/*"]
+  - host: sum.golang.org
+    methods: [GET]
+  - host: registry.npmjs.org # packages can be installed, but not published
+    methods: [GET, HEAD]
+tetragon: [proxy-only-egress, protect-secrets, hidden-programs, protect-actions, source-integrity]
+privileges: { sudo: false, docker: none, user_namespaces: false, rare_kernel_features: false }
+kill_on: [runner-memory-access, action-changed]
