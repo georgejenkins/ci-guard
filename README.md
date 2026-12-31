@@ -2,7 +2,7 @@
 
 Egress control and runtime monitoring for GitHub Actions.
 
-**Status: milestone 4.** In monitor mode it reports the names each step in a job looks up, what it connects to, and risky actions. In enforce mode it blocks everything that the job's policy doesn't allow, and raises an alert if a job goes on without it.
+**Status: milestone 5.** In monitor mode it reports the names each step in a job looks up, what it connects to, and risky actions. In enforce mode it blocks everything that the job's policy doesn't allow, and raises an alert if a job goes on without it. A policy server keeps what each job did, and raises an alert when a workflow goes somewhere new.
 
 As it comes, it only monitors. To enforce, make your own copy of the action and connect it to a [policy server](#policy-server), or use it in [standalone mode](#without-a-policy-server).
 
@@ -39,6 +39,8 @@ In monitor mode, a job gets a warning and carries on if monitoring can't start o
 | `credential-access` | A process opened an SSH key, cloud credentials or the runner's own credentials. |
 | `raw-socket` | A process opened a raw or packet socket, which can send traffic that isn't listed here. |
 | `tampering` | Something stopped ci-guard or tried to, or tried to read its memory. |
+| `source-changed` | A file from the repository changed after it was checked out. Only if the policy [asks for it](#changed-source-files). |
+| `new-destination` | A step went somewhere that [earlier runs of its workflow](#new-destinations) didn't. Only with a policy server. |
 
 "(blocked)" after an alert means that the attempt failed.
 
@@ -132,7 +134,7 @@ The error message of a refused request names the option. A job whose service con
 
 ### What Tetragon stops
 
-A policy gets these under `tetragon`. The strict default has both. They act in the kernel, on top of the firewall and the lock-down, and matter most in jobs that may use `sudo`.
+A policy gets these under `tetragon`, besides [`source-integrity`](#changed-source-files). The strict default has both. They act in the kernel, on top of the firewall and the lock-down, and matter most in jobs that may use `sudo`.
 
 | | |
 | --- | --- |
@@ -142,6 +144,20 @@ A policy gets these under `tetragon`. The strict default has both. They act in t
 - `protect-secrets` raises alerts in monitor mode too. Reading SSH keys or cloud credentials only raises an alert in either mode, because builds have good reasons to do it.
 - From a container, loading eBPF programs or kernel modules raises an alert and isn't blocked here. Only `docker: full` lets a container try.
 - A step that is root can get around this, for example by asking systemd to stop ci-guard. That is why the network then closes.
+
+### Changed source files
+
+With `source-integrity` under `tetragon`, a `source-changed` alert says which program changed a file that git had checked out, in monitor and in enforce mode. It never blocks, because formatters and code generators have good reasons to change files.
+
+- It covers every work tree that git fills in the job's workspace after ci-guard started, and submodules. Files that git doesn't track don't count, and neither do changes that git makes in the step that checked them out.
+- Kernel events name the program. They begin a moment after the checkout and cover 10,000 files and folders. Other changes are found by comparing the files with git's index every 30 seconds and at the end. Such an alert has no program.
+- A program that changes many files gets 20 alerts, and then one that says "more files".
+
+### Stopping a job
+
+`kill_on` lists alerts that stop the job, such as `kill_on: [runner-memory-access]`. It is empty by default and only works in enforce mode. ci-guard then closes the network, ends every process that the job started, and fails the job. Steps with `if: always()` still run, but without a network.
+
+The alert comes first, so the program can finish what it was doing. What `protect-secrets` blocks stays blocked either way. A repository's own policy can add alerts, but not remove any.
 
 ### When something stops
 
@@ -168,7 +184,7 @@ Without a policy server, the action still monitors and reports.
 
    ```console
    $ docker build -t ci-guard-server .
-   $ docker run -d -p 127.0.0.1:8080:8080 -v ci-guard:/data -v "$PWD/app.pem:/app.pem:ro" ci-guard-server \
+   $ docker run -d --name ci-guard -p 127.0.0.1:8080:8080 -v ci-guard:/data -v "$PWD/app.pem:/app.pem:ro" ci-guard-server \
        --audience https://ci-guard.example.com \
        --owner-id 12345678 \
        --app-id 123456 --app-key-file /app.pem \
@@ -214,17 +230,48 @@ For `never-checked-in`, GitHub has to tell the server about jobs. Turn on the Ap
 
 With `--cancel-runs`, the server also cancels the run of a job in enforce mode that raised one of the last three. The App then needs Actions (read and write). If the run goes on after 30 seconds, the server forces it to stop.
 
+### What the server keeps
+
+The agent sends the entries of its report to the server every 10 seconds, and the rest at the end of the job. The server keeps them for 60 days in `--data`, up to 8 MB for a job. Beyond that it keeps only alerts. Secrets are removed on the runner, as from [the report](#what-it-leaves-out). Nothing goes anywhere else.
+
+`ci-guard events` prints them as JSON lines, with the job and the names of its steps. The server's image has the command too:
+
+```console
+$ docker exec ci-guard /ci-guard events --data /data --repository example-org/api --since 24h --alerts
+```
+
+To send them to a SIEM, run this on a schedule, or let the SIEM read the files in `/data/events`.
+
+### New destinations
+
+The server remembers where each workflow goes, separately for each branch and for all tags. Once five runs have finished, a destination that none of them used raises a `new-destination` alert, in the job summary and in the server's log.
+
+- Only runs for `push`, `schedule`, `workflow_dispatch` and `release` teach it, because anyone can cause others. A run for a pull request is compared with the branch that it would change.
+- A new destination raises an alert in one run. After a run that can teach, it counts as known. One that wasn't used for 60 days is forgotten.
+- Names that the policy covers with a wildcard count as one destination. Hosts that GitHub's runner needs never count.
+
+### A policy from earlier runs
+
+`ci-guard suggest` prints a policy that allows what the runs of a workflow used, with the programs and steps in comments:
+
+```console
+$ docker exec ci-guard /ci-guard suggest --data /data --repository-id 456789 \
+    --workflow-ref example-org/api/.github/workflows/build.yml@refs/heads/main
+```
+
+Check every line, since a malicious step in one of those runs would add its hosts too. It lists what enforce mode would block, such as other ports and addresses without a name, in comments below the policy. Without a server, give it reports that jobs saved: `curl -s --unix-socket /run/ci-guard/agent.sock http://agent/report > report.json` in a last step.
+
 ### When something is down
 
 Once your copy of the action has a policy server, a job whose policy isn't known fails, because it might be one to enforce.
 
 | What is down | Running jobs | New jobs |
 | --- | --- | --- |
-| Policy server | Keep their policy. The server has no health reports, so it raises no alerts. | The agent tries for 60 seconds. The job then fails with its network closed. |
+| Policy server | Keep their policy. The agent sends its events later. If the server isn't back at the end of the job, the summary says how many are lost. The server has no health reports, so it raises no alerts. | The agent tries for 60 seconds. The job then fails with its network closed. |
 | GitHub's API | Keep their policy | The same, unless the server already bound the job. |
 | The policy repository | Keep their policy | Use the last good policies, which the server keeps in `--data`. |
 
-The server keeps bindings in `--data`, so use a disk that survives a restart. Run one copy of the server, or give all copies the same disk.
+The server keeps bindings and events in `--data`, so use a disk that survives a restart. Run one copy of the server, or give all copies the same disk.
 
 ## Without a policy server
 
@@ -267,7 +314,7 @@ It can only tighten the central one:
 | | |
 | --- | --- |
 | Hosts, methods and paths | Only what both allow |
-| Tetragon policies | Those of both |
+| Tetragon policies, `kill_on` | Those of both |
 | `mode` | `enforce` if either says so |
 | `privileges` | The stricter value |
 
@@ -288,7 +335,7 @@ $ go run ./cmd/ci-guard explain --policies examples/central --repository example
 4. It starts the gateway, a service of its own with a DNS server, a proxy and the only access to the firewall. The kernel's firewall redirects all DNS queries and web connections to it, so programs don't need any settings.
 5. In enforce mode the agent then removes root access, puts a filter in front of Docker, and checks as the job's user that no known way to become root is left. BuildKit starts when the first image build connects. It runs in its own user and network namespaces, and the gateway is its only way out.
 6. The agent matches each event to a step. The runner's diagnostic log gives each step's name and process IDs. A process that detaches from its step keeps it. Containers don't descend from a step, so they are matched to the step that was talking to Docker at the time. Lookups and requests are matched to the program that made them by their source port.
-7. Every 10 seconds the agent makes sure that events still arrive, that the gateway answers and that the firewall refuses what it should. It then tells the gateway and the policy server.
+7. Every 10 seconds the agent makes sure that events still arrive, that the gateway answers and that the firewall refuses what it should. It then tells the gateway and the policy server, and sends the server what is new.
 8. The `post` hook reads the report from the agent's socket, `/run/ci-guard/agent.sock`, and writes the job summary. The socket is read-only: nothing can change the agent through it, but any process on the VM can read the report.
 
 ## Development

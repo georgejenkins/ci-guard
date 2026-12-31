@@ -385,9 +385,11 @@ jobs:
           STATE_started=true STATE_enforced=true node "$RUNNER_TEMP/release/dist/post.js"
           curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
           node e2e/events.mjs stored
-      - name: Server log
+      - name: Logs
         if: always()
-        run: cat "$RUNNER_TEMP/server.log"
+        run: |
+          cat "$RUNNER_TEMP/server.log"
+          journalctl --no-pager -o cat -u ci-guard-agent -u ci-guard-gateway | grep -v '^level=info' | tail -60
 
   # An alert that the policy lists under kill_on ends the job.
   kill:
@@ -409,7 +411,7 @@ jobs:
           WORKFLOW_REF: ${{ github.workflow_ref }}
           OWNER_ID: ${{ github.repository_owner_id }}
           KILL_ON: runner-memory-access
-          AS_ROOT: 'true'
+          OTHER_USER: 'true'
         run: |
           mkdir "$RUNNER_TEMP/policies"
           envsubst < e2e/events/policy.yml | tee "$RUNNER_TEMP/policies/kill.yml"
@@ -433,10 +435,11 @@ jobs:
             exit 1
           fi
           sed 's/^/> /' post.log
-      - name: Agent log
+      - name: Logs
         if: always()
         run: |
           cat "$RUNNER_TEMP/server.log"
+          journalctl --no-pager -o cat -u ci-guard-agent -u ci-guard-gateway | grep -v '^level=info' | tail -60
 
   # Without a policy server and without a policy in the repository, only the
   # hosts that GitHub's runner needs are open.

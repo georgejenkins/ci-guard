@@ -2,7 +2,7 @@
 // one. Usage: node events.mjs PART
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const temp = process.env.RUNNER_TEMP
@@ -41,7 +41,7 @@ const parts = {
     check('a host that earlier runs used', curl(`'https://example.com/?q=plantedSecret1' -H 'Authorization: Bearer plantedSecret2'`) === '200')
     check('one that they did not', curl(`'https://example.org/?q=plantedSecret3' -H 'X-Key: plantedSecret4' -u user:plantedSecret5`) === '200')
     check('a body', curl(`https://example.org/ -d plantedSecret6 --oauth2-bearer plantedSecret7`) === '403')
-    check('one that is blocked', curl('https://example.net/plantedSecret8') === '000')
+    check('one that is blocked', curl('https://example.net/').startsWith('000'))
   },
 
   // The policy server is down for a while. Running jobs don't notice.
@@ -51,7 +51,8 @@ const parts = {
     await sleep(2000)
     check('the network works without the policy server', curl('https://example.com/during') === '404' || curl('https://example.com/') === '200')
     await sleep(15_000)
-    spawn(`${temp}/run-server`, { detached: true, stdio: 'ignore', cwd: temp }).unref()
+    const log = openSync(`${temp}/server.log`, 'a')
+    spawn(`${temp}/run-server`, { detached: true, stdio: ['ignore', log, log], cwd: temp }).unref()
     await sleep(2000)
     check('the server is back', curl('https://localhost:8443/healthz') === '200')
   },
@@ -111,7 +112,7 @@ const parts = {
     check('what earlier steps left behind too', output === '', output)
     const health = JSON.parse(bash('curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/health').output)
     check('the agent says why', health.stopped === 'runner-memory-access' && health.problems.some(p => p.startsWith('ci-guard stopped this job')), JSON.stringify(health))
-    check('the network is closed', curl('https://example.com/') === '000')
+    check('the network is closed', curl('https://example.com/').startsWith('000'))
     check('what the runner needs stays open', curl('https://api.github.com/repos/actions/checkout -H "Authorization: Bearer $TOKEN"') === '200')
     const log = readFileSync(`${temp}/server.log`, 'utf8')
     check('the server knows', log.includes('"alert":"runner-memory-access"'), log)
