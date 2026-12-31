@@ -26,7 +26,7 @@ In [your own copy of the action](your-copy.md):
    version: 1
    mode: monitor
    dns: [registry.npmjs.org, pypi.org, files.pythonhosted.org]
-   tetragon: [proxy-only-egress, protect-secrets, protect-actions]
+   tetragon: [proxy-only-egress, protect-secrets, hidden-programs, protect-actions]
    privileges: { sudo: false, docker: build }
    ```
 

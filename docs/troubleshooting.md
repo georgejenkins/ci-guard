@@ -56,6 +56,7 @@ For GitHub's API, do the same with `api.github.com` and paths such as `/repos/ex
 | A certificate error in a `RUN` step | See [Build an image](guides/containers.md#build-an-image). |
 | `permission denied` or `read-only file system` in `/usr` or `/opt` | Write to the home folder. |
 | `operation not permitted` when connecting | `proxy-only-egress` stopped a connection to a port other than 53, 80 or 443. |
+| `operation not permitted` when starting a program | `hidden-programs` stopped a program that [has no file](reference/alerts.md#hidden-programs). |
 
 ## The setup fails
 

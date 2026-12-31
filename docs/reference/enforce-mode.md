@@ -35,6 +35,13 @@ For a host under `dns`, the proxy sees only the name in the TLS handshake. If th
 
 After ci-guard has removed root access, it checks as the job's user that no known way to become root is left. If it finds one, the job fails.
 
+## Programs
+
+| | |
+| --- | --- |
+| Programs from the VM, the repository, a package manager or a compiler | Run, and are [recorded](job-summary.md#programs) |
+| Programs from memory, or whose file was deleted | Fail to start with "Operation not permitted", if the policy has `hidden-programs` |
+
 ## Certificates
 
 Programs have to trust the job's certificate to reach hosts under `https`, which by default are `github.com` and `api.github.com`. ci-guard adds it to the system's list and sets `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` and `SSL_CERT_FILE`.

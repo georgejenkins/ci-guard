@@ -99,6 +99,15 @@ func TestHandle(t *testing.T) {
 	sockaddr := func(addr string, port uint32) *tetragon.KprobeArgument {
 		return &tetragon.KprobeArgument{Arg: &tetragon.KprobeArgument_SockaddrArg{SockaddrArg: &tetragon.KprobeSockaddr{Addr: addr, Port: port}}}
 	}
+	named := func(binary string) *tetragon.Process {
+		p := process(100, binary, "")
+		p.Docker = inContainer.Docker
+		return p
+	}
+	inside := func(ev *tetragon.GetEventsResponse, pid int32) *tetragon.GetEventsResponse {
+		ev.GetProcessKprobe().Data = []*tetragon.KprobeArgument{num(pid), num(0)}
+		return ev
+	}
 	tests := []struct {
 		name string
 		ev   *tetragon.GetEventsResponse
@@ -125,7 +134,19 @@ func TestHandle(t *testing.T) {
 		{"ebpf", event("security_bpf", inContainer, num(5)), []string{"ebpf-load"}},
 		{"module file", event("security_kernel_read_file", inContainer, file("/tmp/x.ko"), num(2)), []string{"kernel-module-load /tmp/x.ko"}},
 		{"module data", event("security_kernel_load_data", inContainer, num(2)), []string{"kernel-module-load"}},
-		{"credentials", event("security_file_open", inContainer, file("/root/.ssh/id_rsa")), []string{"credential-access /root/.ssh/id_rsa"}},
+		{"credentials", event("security_file_open", inContainer, file("/root/.ssh/id_rsa"), num(1)), []string{"credential-access /root/.ssh/id_rsa"}},
+		{"credentials, only written", event("security_file_open", inContainer, file("/root/.ssh/id_rsa"), num(2)), nil},
+		{"the runner's own credentials", event("security_file_open", inContainer, file("/r/.credentials"), num(2)), []string{"credential-access /r/.credentials"}},
+		{"npm's token, by npm", event("security_file_open", named("/opt/node/bin/node"), file("/home/runner/.npmrc"), num(1)), nil},
+		{"npm's token, by something else", event("security_file_open", named("/usr/bin/curl"), file("/home/runner/.npmrc"), num(1)), []string{"credential-access /home/runner/.npmrc"}},
+		{"the token that checkout keeps, by git", event("security_file_open", named("/usr/lib/git-core/git-remote-https"), file("/w/_temp/git-credentials-1.config"), num(1)), nil},
+		{"the token that checkout keeps", event("security_file_open", named("/usr/bin/cat"), file("/w/_temp/git-credentials-1.config"), num(1)), []string{"credential-access /w/_temp/git-credentials-1.config"}},
+		{"its own environment", event("security_file_open", named("/usr/bin/curl"), file("/proc/100/environ"), num(1)), nil},
+		{"its own environment, in a container", inside(event("security_file_open", inContainer, file("/proc/7/environ"), num(1)), 7), nil},
+		{"another process's environment", inside(event("security_file_open", inContainer, file("/proc/8/environ"), num(1)), 7), []string{"process-environment-access"}},
+		{"a thread's environment", event("security_file_open", named("/usr/bin/curl"), file("/proc/99/task/98/environ"), num(1)), []string{"process-environment-access"}},
+		{"the runner looks at all of them", event("security_file_open", process(workerPID, "/r/bin/Runner.Worker", ""), file("/proc/99/environ"), num(1)), nil},
+		{"a file with that name", event("security_file_open", curl, file("/src/environ"), num(1)), nil},
 		{"the agent itself", event("tcp_connect", process(agentPID, "/a", ""), sock("198.51.100.1", 443)), nil},
 	}
 	for _, tt := range tests {
@@ -181,6 +202,8 @@ type spec struct {
 		Options []struct{ Name, Value string }
 		Kprobes []struct {
 			Call      string
+			Args      []any
+			Data      []any
 			Selectors []struct {
 				MatchPIDs []struct{ Values []int }
 				MatchArgs []struct {
@@ -256,6 +279,12 @@ func TestPolicies(t *testing.T) {
 		}
 	}
 
+	for _, k := range doc.Spec.Kprobes {
+		if k.Call == "security_file_open" && (len(k.Selectors) > 5 || len(k.Args)+len(k.Data) > 5) {
+			t.Errorf("Tetragon can't take so much for one hook: %+v", k)
+		}
+	}
+
 	p.Secrets, p.Egress = true, true
 	p.Addresses = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
 	list, err = p.policies()
@@ -287,6 +316,17 @@ func TestPolicies(t *testing.T) {
 	if want := []string{"127.0.0.0/8", "::ffff:127.0.0.0/104", "::1/128"}; !slices.Equal(egress.MatchArgs[2].Values, want) || !slices.Equal(egress.MatchPIDs[0].Values, []int{agentPID}) {
 		t.Errorf("got %+v", egress)
 	}
+
+	p.Secrets, p.Hidden = false, true
+	list, err = p.policies()
+	if err != nil || len(list) != 3 || list[1].name != hiddenPolicy || list[1].mode != tetragon.TracingPolicyMode_TP_MODE_ENFORCE {
+		t.Fatalf("got %+v, %v", list, err)
+	}
+	hidden := parse(t, list[1]).Spec.Kprobes[0].Selectors
+	if len(hidden) != 2 || hidden[0].MatchActions[0].Action != "Override" || len(hidden[1].MatchActions) != 0 {
+		t.Errorf("got %+v", hidden)
+	}
+	p.Secrets, p.Hidden = true, false
 
 	p.Files = &Files{Inodes: []uint64{7, 1 << 40}, Devices: []uint32{Device(8<<8 | 1)}}
 	for _, block := range []bool{false, true} {
@@ -373,6 +413,50 @@ func TestProgramEvents(t *testing.T) {
 	}
 	if want := []string{"root-gained /usr/bin/cat", "root-gained /usr/bin/ls"}; !slices.Equal(alerts, want) {
 		t.Errorf("got %q", alerts)
+	}
+}
+
+func TestHiddenProgramEvents(t *testing.T) {
+	log := runnerlog.New()
+	log.Line("["+time.Now().UTC().Add(-time.Minute).Format("2006-01-02 15:04:05Z")+" INFO StepsRunner] Processing step: DisplayName='Run x'", time.Now())
+	for _, hidden := range []bool{false, true} {
+		m := monitor.New(log, time.Now(), []int{workerPID})
+		h := &Handler{Monitor: m}
+		start := func(policy string, action tetragon.KprobeAction, links int32) {
+			file := &tetragon.KprobeArgument{Arg: &tetragon.KprobeArgument_LinuxBinprmArg{LinuxBinprmArg: &tetragon.KprobeLinuxBinprm{}}}
+			ev := event("security_bprm_check", process(100, "/usr/bin/curl", "-u me:hunter2"), file, num(1001), num(1001), num(links))
+			ev.GetProcessKprobe().PolicyName, ev.GetProcessKprobe().Action = policy, action
+			h.Handle(ev)
+		}
+		h.Protect(&Protection{Hidden: hidden})
+		start(attributionPolicy, tetragon.KprobeAction_KPROBE_ACTION_POST, 0)
+		if hidden { // both tell of the same program
+			start(hiddenPolicy, tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE, 0)
+		}
+		r := m.Report(time.Now())
+		if len(r.Alerts) != 1 || r.Alerts[0].Name != "hidden-program" || r.Alerts[0].Blocked != hidden || r.Alerts[0].Count != 1 || r.Alerts[0].Args != "-u ***" {
+			t.Errorf("got %+v", r.Alerts)
+		}
+	}
+	// This one is said by name, because it has the job's secrets.
+	m := monitor.New(log, time.Now(), []int{workerPID})
+	h := &Handler{Monitor: m, Runner: []int{workerPID}}
+	h.Handle(event("security_file_open", process(100, "/usr/bin/curl", ""), file("/proc/50/environ"), num(1)))
+	if r := m.Report(time.Now()); len(r.Alerts) != 1 || r.Alerts[0].Name != "process-environment-access" || r.Alerts[0].Detail != "of the GitHub runner" {
+		t.Errorf("got %+v", r.Alerts)
+	}
+}
+
+func TestSettingEvents(t *testing.T) {
+	var got []string
+	h := &Handler{Monitor: monitor.New(runnerlog.New(), time.Now(), nil)}
+	h.Protect(&Protection{SettingOpened: func(_ time.Time, chain monitor.Chain, name string) { got = append(got, chain[0].Binary+" "+name) }})
+	for _, name := range []string{"/w/_temp/_runner_file_commands/set_env_1", "/github/file_commands/add_path_2"} {
+		h.Handle(event("security_file_open", process(7, "/usr/bin/tee", ""), file(name), num(2)))
+		h.Handle(event("security_file_open", process(7, "/usr/bin/cat", ""), file(name), num(1)))
+	}
+	if want := []string{"/usr/bin/tee set_env_1", "/usr/bin/tee add_path_2"}; !slices.Equal(got, want) || len(h.Monitor.Report(time.Now()).Alerts) != 0 {
+		t.Errorf("got %q", got)
 	}
 }
 

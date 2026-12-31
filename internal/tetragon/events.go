@@ -88,9 +88,23 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 		return
 	}
 	chain := newChain(k)
+	protection := h.protection.Load()
+	if protection == nil {
+		protection = new(Protection)
+	}
+	stopped := k.GetAction() == tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE
 	if k.GetFunctionName() == "security_bprm_check" {
-		root := intArg(args, 1) == 0 || intArg(args, 2) == 0
-		h.Monitor.Exec(t, chain, arg(args, 0).GetLinuxBinprmArg().GetPath(), root)
+		hidden := intArg(args, 3) == 0
+		if hidden && protection.Hidden && k.GetPolicyName() != hiddenPolicy {
+			return // the policy that can block it tells of it too
+		}
+		if hidden {
+			chain[0].Args = redact.Args(chain[0].Binary, k.GetProcess().GetArguments())
+		}
+		h.Monitor.Exec(t, chain, monitor.Start{
+			File: arg(args, 0).GetLinuxBinprmArg().GetPath(), Root: intArg(args, 1) == 0 || intArg(args, 2) == 0,
+			Hidden: hidden, Blocked: hidden && stopped,
+		})
 		return
 	}
 	// Redact before anything is kept.
@@ -125,11 +139,6 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 		}
 		return
 	}
-	protection := h.protection.Load()
-	if protection == nil {
-		protection = new(Protection)
-	}
-	stopped := k.GetAction() == tetragon.KprobeAction_KPROBE_ACTION_OVERRIDE
 	if k.GetPolicyName() == runnerPolicy {
 		if f := protection.Files; f != nil {
 			paths := []string{arg(args, 0).GetPathArg().GetPath()}
@@ -175,7 +184,7 @@ func (h *Handler) kprobe(t time.Time, k *tetragon.ProcessKprobe) {
 	case "security_kernel_load_data":
 		alert(policy.AlertKernelModule, "")
 	case "security_file_open":
-		alert(policy.AlertCredentials, redact.Text(arg(args, 0).GetFileArg().GetPath()))
+		h.opened(t, chain, k, protection, blocked)
 	case "security_socket_connect":
 		h.Monitor.DockerClient(t, chain)
 	}

@@ -53,7 +53,7 @@ A program that a step loads into a process that already runs, such as a script t
 
 ## Privacy
 
-Environment variables, request headers, bodies and query strings are never collected. Secrets in program arguments are removed on the runner, before anything is kept or sent.
+Environment variables, request headers, bodies and query strings are never collected. ci-guard reads what steps write to `GITHUB_ENV` to find [risky settings](alerts.md#risky-settings), and keeps only the names of those. Secrets in program arguments are removed on the runner, before anything is kept or sent.
 
 {: .warning }
 > Some secrets can't be recognized: a short one passed as a plain argument, such as `./deploy.sh hunter2`, about half of the random keys with 16 characters, and 1 in 450 of those with 20. With 32 characters it is fewer than 1 in 10,000. Pass secrets in variables or files.

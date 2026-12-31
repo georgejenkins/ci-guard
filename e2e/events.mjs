@@ -111,8 +111,12 @@ const parts = {
     check('the new programs', news.some(a => a.detail === '/tmp/tmp.*/made' && a.chain.join(' › ') === 'bash › node › bash › made') && isNew('/bin/busybox') && !isNew('/usr/bin/curl') && !isNew('/usr/bin/bash'), JSON.stringify(news))
     check('the server knows them too', log.includes('"alert":"new-program"') && log.includes('"detail":"/tmp/tmp.*/made"'))
 
+    const usual = ['new-destination', 'new-program', 'source-changed']
+    const other = report.alerts.filter(a => !usual.includes(a.name))
+    check('no other alerts', other.length === 0, JSON.stringify(other))
+
     const changes = report.alerts.filter(a => a.name === 'source-changed')
-    console.log(changes.map(a => `${a.detail} by ${a.program} in ${a.steps.map(s => report.steps[s - 1]?.name)}${a.container ? ' (container)' : ''}`).join('\n'))
+    console.log(changes.map(a => `${a.detail} by ${a.program} in ${a.steps.map(i => report.steps.find(s => s.index === i)?.name)}${a.container ? ' (container)' : ''}`).join('\n'))
     check('a file that changed right after the checkout', changes.some(a => a.detail === 'app/CHANGELOG.md'), JSON.stringify(changes))
     const by = (detail, program, container = false) => changes.some(a => a.detail === detail && program.test(a.program) && Boolean(a.container) === container)
     check('a file that a step appended to', by('app/README.md', /\/bash$/), JSON.stringify(changes))

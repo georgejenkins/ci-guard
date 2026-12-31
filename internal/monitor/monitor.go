@@ -211,6 +211,12 @@ func (m *Monitor) SourceChanged(t time.Time, detail string) {
 	m.alert(t, nil, policy.AlertSourceChanged, detail, false)
 }
 
+// RiskySetting records that a step left something for later ones, if it isn't
+// known which of its programs did that.
+func (m *Monitor) RiskySetting(t time.Time, detail string) {
+	m.alert(t, nil, policy.AlertRiskySetting, detail, false)
+}
+
 // Alert records an alert. blocked means that the attempt failed.
 func (m *Monitor) Alert(t time.Time, chain Chain, name, detail string, blocked bool) {
 	if len(chain) > 0 {
@@ -241,9 +247,15 @@ func (m *Monitor) addAlert(t time.Time, chain Chain, name, detail string, blocke
 	if len(chain) > 0 {
 		key.execID = chain[0].ExecID
 	}
-	if name == policy.AlertRootGained {
-		// Each command of a root shell comes from a new process.
-		key.execID = m.anchor(chain)
+	if len(chain) > 0 {
+		// A shell starts a new process for each command, and a loop can start
+		// thousands.
+		switch name {
+		case policy.AlertRootGained:
+			key.execID = m.anchor(chain)
+		case policy.AlertHiddenProgram, policy.AlertProcessEnvironment, policy.AlertRiskySetting:
+			key.execID = m.anchor(chain) + " " + chain[0].Binary
+		}
 	}
 	if a := m.alerts[key]; a != nil {
 		a.Count++

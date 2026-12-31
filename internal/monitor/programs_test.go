@@ -53,23 +53,23 @@ func TestPrograms(t *testing.T) {
 		p.PID, p.ExecID, p.Start, p.Args = pid, fmt.Sprint(pid, "-fork"), sec(start), "-c plantedSecret"
 		return p
 	}
-	m.Exec(sec(10), Chain{fork(100, worker, 10), worker}, "/usr/bin/bash", false)
+	m.Exec(sec(10), Chain{fork(100, worker, 10), worker}, Start{File: "/usr/bin/bash"})
 	for i := range 3 {
-		m.Exec(sec(11), Chain{fork(110+i, bash(1), 11), bash(1), worker}, fmt.Sprintf("/tmp/go-build%d/b001/exe/main", i), false)
+		m.Exec(sec(11), Chain{fork(110+i, bash(1), 11), bash(1), worker}, Start{File: fmt.Sprintf("/tmp/go-build%d/b001/exe/main", i)})
 	}
 	make := proc(210, "/usr/bin/make", 20)
-	m.Exec(sec(21), Chain{fork(220, make, 21), make, bash(2), worker}, "/usr/bin/cc", false)
-	m.Exec(sec(21), Chain{fork(221, make, 21), make, bash(2), worker}, "/usr/bin/cc", false)
+	m.Exec(sec(21), Chain{fork(220, make, 21), make, bash(2), worker}, Start{File: "/usr/bin/cc"})
+	m.Exec(sec(21), Chain{fork(221, make, 21), make, bash(2), worker}, Start{File: "/usr/bin/cc"})
 	// The same in another step, in a container and in an image build.
-	m.Exec(sec(31), Chain{fork(310, bash(3), 31), bash(3), worker}, "/usr/bin/cc", false)
+	m.Exec(sec(31), Chain{fork(310, bash(3), 31), bash(3), worker}, Start{File: "/usr/bin/cc"})
 	m.AddContainer(Container{ID: appID, Name: "app", Image: "alpine:3", Created: sec(32), Started: sec(32)})
 	sh := in(appID[:30], proc(320, "/bin/sh", 32))
-	m.Exec(sec(33), Chain{fork(321, sh, 33), sh, shim, systemd}, "/bin/busybox", true)
+	m.Exec(sec(33), Chain{fork(321, sh, 33), sh, shim, systemd}, Start{File: "/bin/busybox", Root: true})
 	runc := proc(63, "/usr/bin/runc", 34)
-	m.Exec(sec(34), Chain{runc, containerd, systemd}, "/bin/sh", false)
+	m.Exec(sec(34), Chain{runc, containerd, systemd}, Start{File: "/bin/sh"})
 	// Others aren't the job's.
-	m.Exec(sec(22), Chain{proc(70, "/usr/sbin/cron", 1), systemd}, "/usr/bin/run-parts", false)
-	m.Exec(sec(22), Chain{proc(71, "/x", 1), systemd}, "", false)
+	m.Exec(sec(22), Chain{proc(70, "/usr/sbin/cron", 1), systemd}, Start{File: "/usr/bin/run-parts"})
+	m.Exec(sec(22), Chain{proc(71, "/x", 1), systemd}, Start{File: ""})
 
 	r := m.Report(sec(40))
 	var got []string
@@ -118,7 +118,7 @@ func TestPrograms(t *testing.T) {
 	}
 
 	for i := range maxPrograms {
-		m.Exec(sec(35), Chain{fork(400, bash(3), 35), bash(3), worker}, fmt.Sprint("/opt/x/p", i), false)
+		m.Exec(sec(35), Chain{fork(400, bash(3), 35), bash(3), worker}, Start{File: fmt.Sprint("/opt/x/p", i)})
 	}
 	r = m.Report(sec(40))
 	if len(r.Programs) > maxPrograms || !slices.ContainsFunc(r.Gaps, func(g string) bool { return strings.Contains(g, "different programs") }) {
@@ -138,20 +138,20 @@ func TestContainersFirstProgram(t *testing.T) {
 	}
 	m.AddContainer(Container{ID: webID, Name: "web", Image: "nginx", Created: sec(1), Started: sec(1)})
 	m.AddContainer(Container{ID: appID, Name: "app", Image: "alpine:3", Created: sec(22), Started: sec(22.1)})
-	m.Exec(sec(22), runc(500, 22), "/usr/bin/runc", true)
-	m.Exec(sec(22.2), runc(500, 22), "/bin/busybox", true)
+	m.Exec(sec(22), runc(500, 22), Start{File: "/usr/bin/runc", Root: true})
+	m.Exec(sec(22.2), runc(500, 22), Start{File: "/bin/busybox", Root: true})
 	m.Enter(sec(22.2), 500, appID[:31])
 	// docker exec, with the events in the other order.
 	m.Enter(sec(31), 501, webID[:31])
-	m.Exec(sec(31), runc(501, 31), "/usr/sbin/nginx", true)
+	m.Exec(sec(31), runc(501, 31), Start{File: "/usr/sbin/nginx", Root: true})
 	// The same process ID later, in an image build, which has no container.
-	m.Exec(sec(35), Chain{proc(500, "/usr/bin/buildkit-runc", 35), proc(80, "/usr/bin/buildkitd", 3), systemd}, "/bin/sh", false)
+	m.Exec(sec(35), Chain{proc(500, "/usr/bin/buildkit-runc", 35), proc(80, "/usr/bin/buildkitd", 3), systemd}, Start{File: "/bin/sh"})
 	// What the daemon runs for itself.
-	m.Exec(sec(35), Chain{dockerd, systemd}, "/usr/sbin/iptables", true)
-	m.Exec(sec(35), Chain{containerd, systemd}, "/usr/bin/containerd-shim-runc-v2", true)
-	m.Exec(sec(35), Chain{proc(510, "/usr/bin/dockerd", 35), dockerd, systemd}, "/usr/bin/runc", true)
+	m.Exec(sec(35), Chain{dockerd, systemd}, Start{File: "/usr/sbin/iptables", Root: true})
+	m.Exec(sec(35), Chain{containerd, systemd}, Start{File: "/usr/bin/containerd-shim-runc-v2", Root: true})
+	m.Exec(sec(35), Chain{proc(510, "/usr/bin/dockerd", 35), dockerd, systemd}, Start{File: "/usr/bin/runc", Root: true})
 	// A step's own program with such a name.
-	m.Exec(sec(36), Chain{proc(310, "/usr/bin/bash", 36), proc(300, "/usr/bin/bash", 30), worker}, "/tmp/runc", false)
+	m.Exec(sec(36), Chain{proc(310, "/usr/bin/bash", 36), proc(300, "/usr/bin/bash", 30), worker}, Start{File: "/tmp/runc"})
 
 	var got []string
 	for _, p := range m.Report(sec(40)).Programs {
@@ -171,11 +171,11 @@ func TestInstallerIsLeftOut(t *testing.T) {
 	m := newJob(t)
 	bash, installer := proc(200, "/usr/bin/bash", 20), proc(210, "/tmp/ci-guard-agent", 20)
 	run := func(at float64, program string) {
-		m.Exec(sec(at), Chain{proc(211, "/tmp/ci-guard-agent", at), installer, bash, worker}, program, true)
+		m.Exec(sec(at), Chain{proc(211, "/tmp/ci-guard-agent", at), installer, bash, worker}, Start{File: program, Root: true})
 	}
 	m.Installing(210)
 	run(21, "/usr/bin/systemctl")
-	m.Exec(sec(21), Chain{bash, worker}, "/usr/bin/sleep", false)
+	m.Exec(sec(21), Chain{bash, worker}, Start{File: "/usr/bin/sleep"})
 	m.Installed(sec(22))
 	run(21.5, "/usr/bin/systemctl") // comes late
 	run(23, "/usr/bin/evil")        // another process with the same ID
@@ -193,7 +193,7 @@ func TestNewPrograms(t *testing.T) {
 	npm, sh := proc(210, "/opt/hostedtoolcache/node/22.1.0/x64/bin/npm", 20), proc(220, "/bin/sh", 20)
 	chain := Chain{proc(230, "/bin/sh", 21), sh, npm, proc(200, "/usr/bin/bash", 20), worker}
 	for _, name := range []string{"/usr/bin/curl", "/tmp/miner", "/usr/bin/cat"} {
-		m.Exec(sec(21), chain, name, false)
+		m.Exec(sec(21), chain, Start{File: name})
 	}
 	m.SetBaseline(&Baseline{Runs: 5, Needed: 5, ProgramRuns: 5, NewPrograms: []string{"/usr/bin/curl", "/tmp/miner", "/usr/bin/gone"}})
 	r := m.Report(sec(30))
@@ -216,26 +216,70 @@ func TestRootGained(t *testing.T) {
 	exploit := Chain{proc(210, "/home/runner/exploit", 21), bash, worker}
 	var raised []ReportAlert
 	m.OnAlert(func(a ReportAlert) { raised = append(raised, a) })
-	m.Exec(sec(21), exploit, "/usr/bin/id", true) // allowed so far
+	m.Exec(sec(21), exploit, Start{File: "/usr/bin/id", Root: true}) // allowed so far
 	m.WatchRoot(sec(22))
-	m.Exec(sec(21), exploit, "/usr/bin/id", true) // an event that comes late
-	m.Exec(sec(23), exploit, "/usr/bin/id", false)
-	m.Exec(sec(23), Chain{proc(1, "/usr/lib/systemd/systemd", 0)}, "/usr/bin/id", true)
-	m.Exec(sec(23), Chain{in(appID[:30], proc(320, "/bin/sh", 22)), shim, systemd}, "/bin/id", true)
+	m.Exec(sec(21), exploit, Start{File: "/usr/bin/id", Root: true}) // an event that comes late
+	m.Exec(sec(23), exploit, Start{File: "/usr/bin/id"})
+	m.Exec(sec(23), Chain{proc(1, "/usr/lib/systemd/systemd", 0)}, Start{File: "/usr/bin/id", Root: true})
+	m.Exec(sec(23), Chain{in(appID[:30], proc(320, "/bin/sh", 22)), shim, systemd}, Start{File: "/bin/id", Root: true})
 	if len(raised) != 0 {
 		t.Fatalf("got %+v", raised)
 	}
-	m.Exec(sec(24), exploit, "/usr/bin/sh", true)
+	m.Exec(sec(24), exploit, Start{File: "/usr/bin/sh", Root: true})
 	if len(raised) != 1 || raised[0].Name != policy.AlertRootGained || !raised[0].High || raised[0].Detail != "/usr/bin/sh" ||
 		!slices.Equal(raised[0].Steps, []int{2}) || !slices.Equal(raised[0].Chain, []string{"bash", "exploit"}) {
 		t.Errorf("got %+v", raised)
 	}
 	// Another process of the same step does the same.
-	m.Exec(sec(25), Chain{proc(211, "/home/runner/exploit", 25), bash, worker}, "/usr/bin/sh", true)
+	m.Exec(sec(25), Chain{proc(211, "/home/runner/exploit", 25), bash, worker}, Start{File: "/usr/bin/sh", Root: true})
 	if r := m.Report(sec(30)); len(raised) != 1 || len(r.Alerts) != 1 || r.Alerts[0].Count != 2 {
 		t.Errorf("got %+v", r.Alerts)
 	}
 	if md := m.Report(sec(30)).Markdown(); !strings.Contains(md, "Test | "+code("bash › exploit")+" | "+code("/usr/bin/sh")) {
+		t.Errorf("got\n%s", md)
+	}
+}
+
+func TestHiddenPrograms(t *testing.T) {
+	m := newJob(t)
+	bash := proc(200, "/usr/bin/bash", 20)
+	python := func(pid int) Chain { return Chain{proc(pid, "/usr/bin/python3.12", 21), bash, worker} }
+	const ld = "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+	m.Exec(sec(21), python(210), Start{Hidden: true})
+	m.Exec(sec(21), python(211), Start{Hidden: true})
+	m.Exec(sec(21), python(212), Start{Hidden: true, Blocked: true})
+	m.Exec(sec(21), python(213), Start{File: "/tmp/miner (deleted)", Hidden: true, Blocked: true})
+	m.Exec(sec(22), Chain{proc(214, "/usr/bin/bash", 22), bash, worker}, Start{File: ld})
+	m.Exec(sec(22), Chain{proc(215, "/usr/bin/ldd", 22), bash, worker}, Start{File: ld})
+	m.Exec(sec(22), Chain{proc(216, "/usr/bin/runc", 22), dockerd, systemd}, Start{Hidden: true}) // runc runs a copy of itself
+	m.Exec(sec(22), python(217), Start{File: "/usr/bin/ld"})
+	r := m.Report(sec(30))
+	var alerts, programs []string
+	for _, a := range r.Alerts {
+		alerts = append(alerts, fmt.Sprint(a.Name, " ", a.Program, ": ", a.Detail, " ", a.Blocked, a.High, a.Count))
+	}
+	slices.Sort(alerts)
+	if want := []string{
+		"hidden-program /usr/bin/bash: the dynamic loader ran it false false 1",
+		"hidden-program /usr/bin/python3.12: it ran from memory false false 2",
+		"hidden-program /usr/bin/python3.12: it ran from memory true false 1",
+		"hidden-program /usr/bin/python3.12: its file was deleted: /tmp/miner true false 1",
+	}; !slices.Equal(alerts, want) {
+		t.Errorf("got %q", alerts)
+	}
+	for _, p := range r.Programs {
+		programs = append(programs, fmt.Sprint(p.Program, " ", p.Count))
+	}
+	slices.Sort(programs)
+	if want := []string{"(in memory) 2", "/usr/bin/ld 1", ld + " 1", ld + " 1"}; !slices.Equal(programs, want) {
+		t.Errorf("got %q", programs)
+	}
+	for _, p := range r.StartedPrograms(sec(30)) {
+		if p == inMemory {
+			t.Error("a program in memory is in the baseline")
+		}
+	}
+	if md := r.Markdown(); !strings.Contains(md, "hides what it is") || !strings.Contains(md, code("its file was deleted: /tmp/miner")) {
 		t.Errorf("got\n%s", md)
 	}
 }
@@ -266,6 +310,6 @@ func BenchmarkExec(b *testing.B) {
 	m := newJob(new(testing.T))
 	chain := Chain{proc(210, "/usr/bin/bash", 20), proc(200, "/usr/bin/bash", 20), worker, systemd}
 	for b.Loop() {
-		m.Exec(time.Now(), chain, "/home/runner/work/api/api/node_modules/.bin/esbuild", false)
+		m.Exec(time.Now(), chain, Start{File: "/home/runner/work/api/api/node_modules/.bin/esbuild"})
 	}
 }

@@ -17,7 +17,10 @@ Alerts show in the job summary, whatever the mode is. With a policy server, they
 | `ebpf-load` | high | A program was loaded into the kernel. | Blocked by `protect-secrets` for steps |
 | `kernel-module-load` | high | A kernel module or another kernel was loaded. | Blocked by `protect-secrets` for steps |
 | `process-memory-access` | | A process attached to another process, as debuggers do. | Not blocked |
-| `credential-access` | | A process opened an SSH key, cloud credentials or the runner's own credentials. | Only the runner's own are blocked |
+| `process-environment-access` | | A process read the environment variables of another one. They often hold secrets. | Not blocked |
+| `credential-access` | | A process opened a [file with a key or a token](#credential-files) that it doesn't usually need. | Only the runner's own are blocked |
+| `hidden-program` | | A step ran a program [in a way that hides what it is](#hidden-programs). | Blocked by `hidden-programs`, except through the dynamic loader |
+| `risky-setting` | | A step left something for later steps that [changes what they run or trust](#risky-settings). | Not blocked |
 | `raw-socket` | | A process opened a raw or packet socket. | Not blocked, but the firewall refuses what it sends |
 | `root-gained` | high | A step's process that is root started a program, although the policy doesn't allow `sudo`. It has found a way around the lock-down. Only in enforce mode. | Not blocked, but the network stays limited |
 | `action-changed` | | A step changed an action that the runner had downloaded, or one of the runner's programs. Later steps use both. | Blocked by `protect-actions` |
@@ -27,14 +30,44 @@ Alerts show in the job summary, whatever the mode is. With a policy server, they
 
 "(blocked)" after an alert means that the attempt failed. The alert also shows which programs led to it, such as `npm › sh › curl`. All of these names can be used under `kill_on`.
 
-`credential-access` covers:
+In a container, what `protect-secrets` and `hidden-programs` cover is reported and mostly not blocked, because containers don't descend from the runner. The [Docker filter](enforce-mode.md#containers) keeps a container from most of what `protect-secrets` covers.
 
-- `~/.ssh/id_rsa`, `id_ecdsa` and `id_ed25519`
-- `~/.aws/credentials`
-- The token files of the Azure CLI and of `gcloud`
-- `~/.kube/config`
+### Credential files
 
-In a container, what `protect-secrets` covers is reported and mostly not blocked, because containers don't descend from the runner. The [Docker filter](enforce-mode.md#containers) keeps a container from most of them.
+| File | Programs that raise no alert |
+| --- | --- |
+| The runner's own credentials | None |
+| `~/.ssh/id_rsa`, `id_ecdsa` and `id_ed25519` | None |
+| `~/.aws/credentials`, `~/.kube/config`, the token files of the Azure CLI and of `gcloud` | None |
+| The token that `actions/checkout` keeps in the runner's temporary folder | git and Node.js |
+| `.npmrc` | Node.js and its package managers, git, Docker and other image tools |
+| `~/.docker/config.json` | Docker and other image tools, Node.js, Java |
+| `~/.netrc` | git, curl, wget, Go, Bazel, Python and its package managers |
+| `~/.pypirc` | Python and its package managers |
+| `~/.git-credentials`, `~/.config/gh/hosts.yml` | git, and `gh` |
+| `~/.m2/settings.xml`, `~/.cargo/credentials.toml`, `~/.gem/credentials` | Java and Maven, Cargo, Ruby and Bundler |
+
+Only reading counts, so a step can write such a file. ci-guard goes by the program's name. A malicious program can call itself `node`, and a script that Node.js runs is Node.js. So this finds careless thieves, not careful ones.
+
+### Hidden programs
+
+Malware often runs from memory, or deletes its own file, so that nobody can look at it later. Compilers and package managers don't. The alert says which of these it was:
+
+- **It ran from memory.** The program never had a file.
+- **Its file was deleted** before it started.
+- **The dynamic loader ran it.** With `ld-linux-x86-64.so.2 PROGRAM`, only the loader shows as the program. Some tools have a good reason for that, so it isn't blocked.
+
+### Risky settings
+
+A step can set variables and add folders to `PATH` for later steps, with `GITHUB_ENV` and `GITHUB_PATH`. The alert says what it was, but never a variable's value:
+
+- **Variables that load code:** `LD_PRELOAD`, `LD_AUDIT`, `GCONV_PATH`, `BASH_ENV`, `SHELLOPTS`, shell functions, `PYTHONHOME`, and `LD_LIBRARY_PATH` with folders outside `/opt` and `/usr`. `PERL5OPT`, `RUBYOPT` and Java's options count only if they load something.
+- **Variables that change git:** `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `GIT_EXEC_PATH`, `GIT_CONFIG_GLOBAL` and others like them.
+- **Variables that change what is trusted:** proxies, certificate lists other than the system's, and switches that turn checks off, such as `NODE_TLS_REJECT_UNAUTHORIZED=0`.
+- **`ACTIONS_ALLOW_UNSECURE_COMMANDS`**, which lets a step's output set variables.
+- **Programs in `PATH`:** a folder that a step added has a program such as `git`, `bash`, `curl` or `tar`, or gets one later. The same goes for folders of `PATH` in the home folder, such as `~/.local/bin`.
+
+Some actions have a good reason to do this. One that sets up a deploy key often sets `GIT_SSH_COMMAND`, for example.
 
 ## From the policy server
 

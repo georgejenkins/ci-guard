@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import http from 'node:http'
+import { homedir } from 'node:os'
 
 const get = path =>
   new Promise((resolve, reject) => {
@@ -89,6 +90,31 @@ alert('runner-memory-access', 'Runner memory')
 alert('raw-socket', 'Raw socket')
 alert('kernel-module-load', 'Kernel module')
 alert('credential-access', 'Credential file')
+const inStep = (step, name) => report.alerts.filter(a => a.name === name && stepsOf(a) === step)
+// The programs and details of a kind of alert in a step, and nothing else.
+const exactly = (step, name, ...want) => {
+  const got = inStep(step, name).map(a => `${a.container ? 'container ' : ''}${a.program.split('/').pop().replace('busybox', 'cat')}: ${a.detail ?? ''}`)
+  check(`${name} in "${step}"`, got.sort().join('\n') === want.sort().join('\n'), `${got.join('\n')}\n\n${alerts}`)
+}
+exactly('Read tokens', 'credential-access', `cat: ${homedir()}/.npmrc`, `cat: ${process.env.RUNNER_TEMP}/git-credentials-e2e.config`, 'container cat: /root/.npmrc')
+exactly('Environment of others', 'process-environment-access', 'cat: of the GitHub runner', 'container cat: ')
+{
+  const hidden = inStep('Hidden programs', 'hidden-program')
+  const has = (detail, container = false) => hidden.some(a => detail.test(a.detail) && Boolean(a.container) === container && !a.blocked)
+  check('hidden programs', has(/^it ran from memory$/) && has(/^its file was deleted: /) && has(/^the dynamic loader ran it$/), alerts)
+  check('a hidden program in a container', has(/^it ran from memory$/, true), alerts)
+  check('ldd is not one', !hidden.some(a => a.program.endsWith('/ldd')), alerts)
+}
+const tools = `${process.env.RUNNER_TEMP}/tools`
+exactly('Settings', 'risky-setting', 'tee: GITHUB_ENV sets GIT_SSH_COMMAND', `bash: ${tools} replaces unzip`)
+check('a program that is added later', report.alerts.some(a => a.name === 'risky-setting' && a.detail === `${tools} replaces gpg`), alerts)
+const usual = { 'Hidden programs': 'hidden-program', Settings: 'risky-setting', 'Read tokens': 'credential-access', 'Credential file': 'credential-access', 'Environment of others': 'process-environment-access' }
+const news = ['hidden-program', 'risky-setting', 'credential-access', 'process-environment-access']
+check(
+  'nothing else is taken for one of these',
+  report.alerts.every(a => !news.includes(a.name) || usual[stepsOf(a)] === a.name || a.detail === `${tools} replaces gpg`),
+  alerts,
+)
 check('no unexpected high alerts', report.alerts.every(a => !a.high || ['Runner memory', 'Kernel module'].includes(stepsOf(a))), alerts)
 
 const planted = Object.entries(JSON.parse(readFileSync('/tmp/planted.json', 'utf8')))
@@ -104,6 +130,10 @@ for (const [place, { secret, port }] of planted) {
 }
 for (const [where, data] of Object.entries({ report: raw, summary, journal, files })) {
   check(`token in a name is not in the ${where}`, !data.toLowerCase().includes('ghp_aaaa'))
+}
+
+for (const [where, data] of Object.entries({ report: raw, summary, journal, files })) {
+  check(`planted settings are not in the ${where}`, !/plantedSetting|plantedToken/.test(data))
 }
 
 check('nothing known to be missing', report.gaps.length === 0, report.gaps.join('\n'))

@@ -105,6 +105,39 @@ jobs:
           mkdir -p ~/.aws
           echo fake > ~/.aws/credentials
           cat ~/.aws/credentials
+      - name: Tokens
+        run: |
+          echo '//registry.example.com/:_authToken=plantedToken' > ~/.npmrc
+          npm config get registry
+          echo x > "$RUNNER_TEMP/git-credentials-e2e.config"
+          git config --file "$RUNNER_TEMP/git-credentials-e2e.config" --get a.b || true
+      - name: Read tokens
+        run: |
+          cat ~/.npmrc "$RUNNER_TEMP/git-credentials-e2e.config" > /dev/null
+          docker run --rm -v ~/.npmrc:/root/.npmrc:ro alpine:3 cat /root/.npmrc > /dev/null
+      - name: Environment
+        run: |
+          cat /proc/self/environ > /dev/null
+          docker run --rm alpine:3 sh -c 'cat /proc/self/environ > /dev/null; true'
+      - name: Environment of others
+        run: |
+          cat "/proc/$(pgrep -x Runner.Worker)/environ" > /dev/null
+          docker run --rm alpine:3 sh -c 'cat /proc/1/environ > /dev/null; true'
+      - name: Hidden programs
+        run: |
+          for how in memory script deleted; do python3 e2e/hidden.py "$how"; done
+          /lib64/ld-linux-x86-64.so.2 /usr/bin/id -u
+          ldd /usr/bin/id
+          docker run --rm -v "$PWD/e2e:/e2e:ro" python:3-alpine python3 /e2e/hidden.py memory
+      - name: Settings
+        run: |
+          echo FOO=plantedSetting >> "$GITHUB_ENV"
+          printf 'GIT_SSH_COMMAND<<END\nssh -i plantedSetting\nEND\n' | tee -a "$GITHUB_ENV" > /dev/null
+          mkdir "$RUNNER_TEMP/tools"
+          cp /usr/bin/true "$RUNNER_TEMP/tools/unzip"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Add a program
+        run: cp /usr/bin/true "$RUNNER_TEMP/tools/gpg"
       - name: Planted secrets
         run: node e2e/plant.mjs
       - name: Check the report
@@ -206,6 +239,9 @@ jobs:
       - name: Becoming root
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: node e2e/enforce.mjs root
+      - name: Hidden programs
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/enforce.mjs hidden compilers
       - name: Files of the runner
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: node e2e/enforce.mjs actions runner-files
@@ -597,6 +633,13 @@ jobs:
       - name: Connect from the job container
         run: |
           node -e "fetch('https://example.com').then(r => console.log(r.status))"
+      - name: Settings
+        run: |
+          echo GIT_SSH_COMMAND=x >> "$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/tools"
+          cp /bin/true "$RUNNER_TEMP/tools/unzip"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+          cat /proc/self/environ > /dev/null
       - name: Check the report
         run: node e2e/check-container.mjs
 

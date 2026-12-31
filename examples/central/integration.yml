@@ -6,7 +6,7 @@ match:
 mode: enforce
 # Pulling an image needs its registry, and the hosts that serve its layers.
 dns: [registry.npmjs.org, ghcr.io, pkg-containers.githubusercontent.com]
-tetragon: [proxy-only-egress, protect-secrets, protect-actions, source-integrity]
+tetragon: [proxy-only-egress, protect-secrets, hidden-programs, protect-actions, source-integrity]
 privileges: { sudo: false, docker: restricted }
 # Stop the job if a step tries to read the secrets in the runner's memory.
 kill_on: [runner-memory-access]

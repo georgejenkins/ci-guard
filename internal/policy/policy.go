@@ -82,11 +82,13 @@ type Privileges struct {
 }
 
 // TetragonPolicies are the names allowed under tetragon.
-var TetragonPolicies = []string{EgressPolicy, SecretsPolicy, ActionsPolicy, SourcePolicy}
+var TetragonPolicies = []string{EgressPolicy, SecretsPolicy, HiddenPolicy, ActionsPolicy, SourcePolicy}
 
 const (
 	EgressPolicy  = "proxy-only-egress"
 	SecretsPolicy = "protect-secrets"
+	// HiddenPolicy stops programs that run from memory or a deleted file.
+	HiddenPolicy = "hidden-programs"
 	// ActionsPolicy also covers the runner's own programs and its log.
 	ActionsPolicy = "protect-actions"
 	// SourcePolicy only raises alerts, whatever the mode is.
@@ -97,12 +99,15 @@ const (
 var Alerts = []string{
 	AlertRunnerMemory,
 	AlertProcessMemory,
+	AlertProcessEnvironment,
 	AlertEBPF,
 	AlertKernelModule,
 	AlertCredentials,
 	AlertRawSocket,
 	AlertTampering,
 	AlertRootGained,
+	AlertHiddenProgram,
+	AlertRiskySetting,
 	AlertActionChanged,
 	AlertSourceChanged,
 	AlertNewDestination,
@@ -112,14 +117,23 @@ var Alerts = []string{
 const (
 	AlertRunnerMemory  = "runner-memory-access"
 	AlertProcessMemory = "process-memory-access"
-	AlertEBPF          = "ebpf-load"
-	AlertKernelModule  = "kernel-module-load"
-	AlertCredentials   = "credential-access"
-	AlertRawSocket     = "raw-socket"
-	AlertTampering     = "tampering"
+	// AlertProcessEnvironment means that a process read the environment
+	// variables of another one, which can hold secrets.
+	AlertProcessEnvironment = "process-environment-access"
+	AlertEBPF               = "ebpf-load"
+	AlertKernelModule       = "kernel-module-load"
+	AlertCredentials        = "credential-access"
+	AlertRawSocket          = "raw-socket"
+	AlertTampering          = "tampering"
 	// AlertRootGained means that a step ran a program as root, although its
 	// policy doesn't allow that.
 	AlertRootGained = "root-gained"
+	// AlertHiddenProgram means that a program ran from memory, from a deleted
+	// file or through the dynamic loader, which hides what it is.
+	AlertHiddenProgram = "hidden-program"
+	// AlertRiskySetting means that a step left a variable or a folder for later
+	// steps that makes ordinary programs run something else.
+	AlertRiskySetting = "risky-setting"
 	// AlertActionChanged means that a step changed an action that the runner
 	// had downloaded, or one of the runner's programs. Later steps use both.
 	AlertActionChanged = "action-changed"

@@ -21,19 +21,22 @@ const maxRows = 200
 const maxListed = 60
 
 var alertText = map[string]string{
-	policy.AlertRunnerMemory:  "Accessed the memory of the GitHub runner, which holds the job's secrets",
-	policy.AlertProcessMemory: "Accessed another process's memory",
-	policy.AlertEBPF:          "Loaded an eBPF program into the kernel",
-	policy.AlertKernelModule:  "Loaded a kernel module",
-	policy.AlertCredentials:   "Opened a credential file",
-	policy.AlertRawSocket:     "Opened a raw network socket",
-	policy.AlertTampering:     "Interfered with ci-guard",
+	policy.AlertRunnerMemory:       "Accessed the memory of the GitHub runner, which holds the job's secrets",
+	policy.AlertProcessMemory:      "Accessed another process's memory",
+	policy.AlertProcessEnvironment: "Read another process's environment variables",
+	policy.AlertEBPF:               "Loaded an eBPF program into the kernel",
+	policy.AlertKernelModule:       "Loaded a kernel module",
+	policy.AlertCredentials:        "Opened a credential file",
+	policy.AlertRawSocket:          "Opened a raw network socket",
+	policy.AlertTampering:          "Interfered with ci-guard",
 
 	policy.AlertActionChanged:  "Changed an action or a runner program that later steps use",
 	policy.AlertSourceChanged:  "Changed a source file after it was checked out",
 	policy.AlertNewDestination: "Used a destination that earlier runs didn't",
 	policy.AlertNewProgram:     "Started a program that earlier runs didn't",
 	policy.AlertRootGained:     "Ran a program as root, although the policy doesn't allow that",
+	policy.AlertHiddenProgram:  "Ran a program in a way that hides what it is",
+	policy.AlertRiskySetting:   "Left a setting that changes what later steps run or trust",
 }
 
 // Markdown writes the job summary. Everything that comes from the job is
@@ -176,11 +179,13 @@ func (a *alertRow) led() string {
 }
 
 // grouped makes one row of the files that a program changed in a step, or tried
-// to change, and of the new programs that it started.
+// to change, and one of the new programs that it started. It does the same for
+// settings and hidden programs.
 func grouped(list []ReportAlert) (out []alertRow) {
 	index := make(map[string]int)
 	for _, a := range list {
-		if a.Name == policy.AlertSourceChanged || a.Name == policy.AlertActionChanged || a.Name == policy.AlertNewProgram {
+		switch a.Name {
+		case policy.AlertSourceChanged, policy.AlertActionChanged, policy.AlertNewProgram, policy.AlertRiskySetting, policy.AlertHiddenProgram:
 			k := strings.Join([]string{a.Name, strconv.FormatBool(a.Blocked), stepsKey(a.Steps), a.Container, a.Program, string(a.Source)}, "\x00")
 			if i, ok := index[k]; ok {
 				if !slices.Contains(out[i].details, a.Detail) {

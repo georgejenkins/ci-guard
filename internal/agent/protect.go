@@ -42,13 +42,17 @@ func (a *agent) protect(ctx context.Context, c *gateway.Config, workspace string
 		}
 	}
 	a.guard = p.Guard
+	if a.settings != nil {
+		p.Temp, p.SettingOpened = a.settings.temp, a.settings.opened
+	}
 	if tetragon.IsRunner(a.runner.parent) {
 		p.Runner = append(p.Runner, a.runner.parent)
 	}
 	if a.isEnforced() {
 		p.Secrets = slices.Contains(c.Policy.Tetragon, policy.SecretsPolicy)
 		p.Egress = slices.Contains(c.Policy.Tetragon, policy.EgressPolicy)
-		if p.Secrets && len(p.Runner) == 1 {
+		p.Hidden = slices.Contains(c.Policy.Tetragon, policy.HiddenPolicy)
+		if (p.Secrets || p.Hidden) && len(p.Runner) == 1 {
 			return fmt.Errorf("the runner was started by an unknown program %q, so Tetragon can't tell which processes are the job's", a.runner.parent)
 		}
 		var err error

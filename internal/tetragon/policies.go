@@ -3,6 +3,7 @@
 package tetragon
 
 import (
+	"cmp"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,7 @@ const (
 	dnsPolicy         = "ci-guard-dns"
 	attributionPolicy = "ci-guard-attribution"
 	secretsPolicy     = "ci-guard-protect-secrets"
+	hiddenPolicy      = "ci-guard-hidden-programs"
 	egressPolicy      = "ci-guard-proxy-only-egress"
 	checkoutPolicy    = "ci-guard-source-checkout"
 	filesPolicy       = "ci-guard-source-files" // with a number
@@ -69,6 +71,13 @@ type Protection struct {
 	// Secrets blocks access to the runner's secrets. Without it, there are only
 	// alerts.
 	Secrets bool
+	// Hidden blocks programs that have no file.
+	Hidden bool
+	// Temp is the runner's temporary folder, or empty.
+	Temp string
+	// SettingOpened is called when a process opens a file for writing that the
+	// runner reads after the step, such as GITHUB_ENV. It gets the file's name.
+	SettingOpened func(t time.Time, chain monitor.Chain, name string)
 	// Egress blocks connections that the gateway doesn't handle, except to
 	// Addresses.
 	Egress    bool
@@ -102,7 +111,7 @@ func (f *Files) policy(runner []int) (tracingPolicy, error) {
 	}
 	return read(runnerPolicy, "runner-files", mode, map[string]string{
 		"OPTIONS": options, "ACTION": "{" + action + "}",
-		"RUNNER_PIDS": numbers(runner, "%d"), "INODES": numbers(f.Inodes, `"%d"`), "DEVICES": numbers(f.Devices, `"%d"`),
+		"RUNNER_PIDS": items(runner, "%d"), "INODES": items(f.Inodes, `"%d"`), "DEVICES": items(f.Devices, `"%d"`),
 	})
 }
 
@@ -110,7 +119,7 @@ func (p *Protection) policies() ([]tracingPolicy, error) {
 	if len(p.Runner) == 0 || len(p.RunnerPIDs) == 0 || len(p.Guard) == 0 {
 		return nil, errors.New("the processes to protect are unknown")
 	}
-	for _, path := range append(slices.Clone(p.Runner), p.RunnerRoot) {
+	for _, path := range append(slices.Clone(p.Runner), p.RunnerRoot, cmp.Or(p.Temp, "/")) {
 		// It goes into a quoted YAML string.
 		if path == "" || strings.ContainsAny(path, "\"\\\n{}") {
 			return nil, fmt.Errorf("unexpected characters in the runner's path %q", path)
@@ -118,13 +127,19 @@ func (p *Protection) policies() ([]tracingPolicy, error) {
 	}
 	values := map[string]string{
 		"RUNNER": `"` + strings.Join(p.Runner, `", "`) + `"`, "RUNNER_ROOT": p.RunnerRoot,
-		"RUNNER_PIDS": numbers(p.RunnerPIDs, "%d"), "RUNNER_IDS": numbers(p.RunnerPIDs, `"%d"`), "GUARD_IDS": numbers(p.Guard, `"%d"`),
+		"RUNNER_PIDS": items(p.RunnerPIDs, "%d"), "RUNNER_IDS": items(p.RunnerPIDs, `"%d"`), "GUARD_IDS": items(p.Guard, `"%d"`),
+		"TOKENS": items(watchedEnds(), `"%s"`), "SETTINGS": items(watchedStarts(p.Temp), `"%s"`),
 	}
 	secrets, err := read(secretsPolicy, "protect-secrets", tetragon.TracingPolicyMode_TP_MODE_ENFORCE, values)
 	if err == nil && !p.Secrets {
 		secrets, err = secrets.withoutBlocking()
 	}
 	list := []tracingPolicy{secrets}
+	if err == nil && p.Hidden {
+		var hidden tracingPolicy
+		hidden, err = read(hiddenPolicy, "hidden-programs", tetragon.TracingPolicyMode_TP_MODE_ENFORCE, values)
+		list = append(list, hidden)
+	}
 	if err == nil && p.Files != nil {
 		var files tracingPolicy
 		files, err = p.Files.policy(p.RunnerPIDs)
@@ -226,7 +241,8 @@ func watchFiles(number int, files, folders []string) (list []tracingPolicy, err 
 	return list, nil
 }
 
-func numbers[T any](list []T, format string) string {
+// items writes a YAML list, without the brackets.
+func items[T any](list []T, format string) string {
 	var out []string
 	for _, n := range list {
 		out = append(out, fmt.Sprintf(format, n))

@@ -158,8 +158,8 @@ func TestUpload(t *testing.T) {
 	}
 
 	// Programs go to the server in the same way.
-	m.Exec(long, monitor.Chain{bash, worker}, "/usr/bin/curl", false)
-	m.Exec(long.Add(time.Second), monitor.Chain{bash, worker}, "/tmp/evil", false)
+	m.Exec(long, monitor.Chain{bash, worker}, monitor.Start{File: "/usr/bin/curl"})
+	m.Exec(long.Add(time.Second), monitor.Chain{bash, worker}, monitor.Start{File: "/tmp/evil"})
 	s.freshPrograms = []string{"/tmp/evil"}
 	send(true)
 	send(true)
@@ -328,7 +328,7 @@ func TestStopJob(t *testing.T) {
 	pids, _ := exec.Command("pgrep", "-f", "^sleep 303").Output()
 	var orphan int
 	fmt.Sscan(string(pids), &orphan)
-	m.Exec(time.Now(), monitor.Chain{{ExecID: "o", PID: orphan, Start: time.Now()}, {ExecID: "w", PID: worker.Process.Pid}}, "/usr/bin/x", false)
+	m.Exec(time.Now(), monitor.Chain{{ExecID: "o", PID: orphan, Start: time.Now()}, {ExecID: "w", PID: worker.Process.Pid}}, monitor.Start{File: "/usr/bin/x"})
 	a := &agent{log: io.Discard, monitor: m, runner: &runner{pids: []int{worker.Process.Pid}, worker: worker.Process.Pid, uid: uid}, guard: []int{os.Getpid()}, killOn: []string{policy.AlertRunnerMemory}}
 	m.OnAlert(a.raised)
 	chain := monitor.Chain{{ExecID: "x", PID: 7, Binary: "/usr/bin/evil"}, {ExecID: "w", PID: worker.Process.Pid}}

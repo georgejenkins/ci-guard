@@ -11,8 +11,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -91,6 +93,8 @@ type agent struct {
 	killOn  []string  // the alerts that stop the job
 	uploads *uploader // nil if there is no policy server
 	sources *sources  // nil if source files aren't watched
+	// settings is nil if what steps leave for later ones isn't checked.
+	settings *settings
 
 	mu     sync.Mutex
 	health Health
@@ -171,6 +175,10 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 	if h := a.getHealth(); h.Policy != nil {
 		a.monitor.SetPolicy(*h.Policy, a.policy)
 	}
+	if err := a.startSettings(setup); err != nil {
+		a.problem("Settings that steps leave for later ones are not checked.")
+		fmt.Fprintln(a.log, err)
+	}
 	if err := a.protect(startCtx, config, setup.Workspace); err != nil {
 		return err
 	}
@@ -192,6 +200,9 @@ func (a *agent) start(ctx context.Context, setup *Setup) error {
 		a.killOn = a.policy.KillOn
 	}
 	a.monitor.OnAlert(a.raised)
+	if a.settings != nil {
+		go a.settings.run(ctx)
+	}
 	go a.afterInstall(ctx, setup.Installer, a.isEnforced() && !a.policy.Sudo)
 	if a.binder != nil {
 		a.uploads = newUploader(a.monitor, a.binder.events, a.isNew)
@@ -218,6 +229,37 @@ func (a *agent) watchSources(ctx, startCtx context.Context, workspace string) er
 	a.sources = s
 	go s.watch(ctx)
 	return nil
+}
+
+// startSettings begins to follow what steps leave for later ones.
+func (a *agent) startSettings(setup *Setup) error {
+	if !filepath.IsAbs(setup.Workspace) {
+		return errors.New("the action didn't say where the job's workspace is")
+	}
+	u, err := user.LookupId(strconv.Itoa(int(a.runner.uid)))
+	if err != nil {
+		return err
+	}
+	a.settings, err = newSettings(a.monitor, a.runner.pids, setup.Workspace, u.HomeDir, containerOf(setup.Installer) != "", a.problem)
+	return err
+}
+
+// finishSettings raises the last alerts about them. Tetragon's events have to
+// be there already.
+func (a *agent) finishSettings(ctx context.Context) {
+	if a.settings == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.settings.finish()
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done(): // a step could have made a file system that hangs
+		a.monitor.Gap("Some settings that steps left for later ones were not checked.")
+	}
 }
 
 // startMonitor begins to record what the job's processes do.
@@ -493,6 +535,7 @@ func (a *agent) report(ctx context.Context) *monitor.Report {
 	if a.sources != nil {
 		a.sources.compare(true)
 	}
+	a.finishSettings(ctx)
 	for _, p := range a.getHealth().Problems {
 		a.monitor.Gap(p)
 	}

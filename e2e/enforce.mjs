@@ -154,6 +154,26 @@ const parts = {
     'containerd': fails('ctr version'),
     "the runner's memory": fails('head -c 1 "/proc/$(pgrep -x Runner.Worker)/mem"'),
   },
+  // Programs without a file.
+  hidden: {
+    'a program in memory': refused('python3 e2e/hidden.py memory'),
+    'a script in memory': refused('python3 e2e/hidden.py script'),
+    'a deleted program': refused('python3 e2e/hidden.py deleted'),
+  },
+  // Compilers run what they have just made.
+  compilers: {
+    Go: prints(/^ok$/m, `cd "$(mktemp -d)" && printf 'package main\nfunc main() { println("ok") }\n' > main.go && go run main.go`, 120),
+    'C with a shared library': prints(
+      /^ok$/m,
+      `cd "$(mktemp -d)" && echo 'int three() { return 3; }' > l.c && printf '#include <stdio.h>\nint three();int main() { puts(three() == 3 ? "ok" : "no"); }\n' > m.c &&
+      gcc -shared -fPIC -o libl.so l.c && gcc -o m m.c -L. -ll && LD_LIBRARY_PATH=. ./m && ldd m > /dev/null`,
+      60,
+    ),
+    Rust: prints(/^ok$/m, `cd "$(mktemp -d)" && echo 'fn main() { println!("ok") }' > m.rs && rustc m.rs && ./m`, 60),
+    Java: prints(/^ok$/m, `cd "$(mktemp -d)" && echo 'class M { public static void main(String[] a) { System.out.println("ok"); } }' > M.java && java M.java`, 60),
+    'a Python environment': prints(/^ok$/m, `cd "$(mktemp -d)" && python3 -m venv --without-pip v && v/bin/python -c 'print("ok")'`, 60),
+    Chrome: prints(/<body>ok/, `google-chrome --headless --no-sandbox --disable-gpu --user-data-dir="$(mktemp -d)" --dump-dom 'data:text/html,ok'`, 60),
+  },
   // Files that later steps depend on. A step in a job container is root there.
   actions: {
     'appending to an action': refused(`${action} echo x >> "$A/dist/index.js"`),
@@ -327,6 +347,16 @@ const parts = {
       const missing = ['tampering', 'action-changed', 'runner-memory-access', 'ebpf-load', 'kernel-module-load'].filter(n => !blocked.has(n))
       if (process.env.SUDO === 'true' && missing.length > 0) return `missing: ${missing.join(', ')}`
       if (process.env.SUDO !== 'true' && alerts.some(a => a.name === 'tampering' && a.steps.length === 0)) return 'an alert that no step caused'
+    },
+    'hidden programs are in it': async () => {
+      const { alerts, steps } = report()
+      const of = steps.find(s => s.name === 'Hidden programs')?.index
+      const names = ['hidden-program', 'process-environment-access', 'risky-setting', 'credential-access']
+      const list = alerts.filter(a => names.includes(a.name))
+      console.log(list.map(a => `${a.name} ${a.detail} by ${a.program} in ${a.steps.map(i => steps.find(s => s.index === i)?.name)}${a.blocked ? ' (blocked)' : ''} ×${a.count}`).join('\n'))
+      const hidden = list.filter(a => a.name === 'hidden-program' && a.steps.includes(of))
+      if (of !== undefined && (hidden.length !== 2 || hidden.some(a => !a.blocked))) return `${hidden.length} alerts for hidden programs`
+      if (list.length > hidden.length) return 'an ordinary step is in it'
     },
     'attempts to change actions are in it': async () => {
       const list = report().alerts.filter(a => a.name === 'action-changed')

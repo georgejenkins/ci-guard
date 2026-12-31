@@ -26,7 +26,7 @@ https:
   - host: api.github.com
     methods: [GET]
     paths: ["/repos/example-org/*"]
-tetragon: [proxy-only-egress, protect-secrets, protect-actions]
+tetragon: [proxy-only-egress, protect-secrets, hidden-programs, protect-actions]
 privileges: { sudo: false, docker: build }
 kill_on: [runner-memory-access]
 ```
@@ -42,7 +42,7 @@ A file must be a single YAML document of at most 256 KiB, without aliases. Unkno
 | `mode` | `monitor` or `enforce` | `enforce` |
 | `dns` | A list of [hostnames](#hostnames) that jobs can look up and connect to on ports 80 and 443. Their traffic isn't decrypted. | No hosts |
 | `https` | A list of [hosts to decrypt](#https), with the requests that are allowed | No hosts |
-| `tetragon` | A list of [`proxy-only-egress`, `protect-secrets`, `protect-actions` and `source-integrity`](#tetragon) | The first three |
+| `tetragon` | A list of [`proxy-only-egress`, `protect-secrets`, `hidden-programs`, `protect-actions` and `source-integrity`](#tetragon) | All except `source-integrity` |
 | `privileges.sudo` | `true` lets steps use `sudo`. They can then switch the rules off. | `false` |
 | `privileges.docker` | `none`, `build`, `restricted` or `full`. See [Build images and run containers](../guides/containers.md). | `build` |
 | `build_proxy` | `true` lets `RUN` steps in a Dockerfile reach decrypted hosts. The job log then shows the URLs that they request. A local file can only turn it off. | `false` |
@@ -83,10 +83,11 @@ These act in the kernel, on top of the firewall and the removal of `sudo`.
 | --- | --- |
 | `proxy-only-egress` | In enforce mode, a TCP connection to anything but ports 53, 80 and 443 fails before a packet is sent. Services on the VM still work, and so do private addresses if the policy allows containers. |
 | `protect-secrets` | In enforce mode, steps can't open the memory of the runner or of ci-guard, read the runner's own credential files, load eBPF programs, kernel modules or another kernel, or send signals to ci-guard. |
+| `hidden-programs` | In enforce mode, steps can't start a program [from memory or from a deleted file](alerts.md#hidden-programs). |
 | `protect-actions` | In enforce mode, only the runner can change the actions that it downloaded before the first step, its own programs and its log. Every step could otherwise change what a later step runs. |
 | `source-integrity` | Raises [`source-changed`](alerts.md#changed-source-files) when a file changes after its checkout. It never blocks. |
 
-The alerts for what `protect-secrets` and `protect-actions` cover are raised whether or not the policy lists them.
+The alerts for what `protect-secrets`, `hidden-programs` and `protect-actions` cover are raised whether or not the policy lists them.
 
 `protect-actions` lets steps add files next to an action's own, and use `chmod +x` on them. An action that rewrites its own files while it runs fails in enforce mode. If you can't replace such an action, leave `protect-actions` out of the policy.
 
@@ -124,7 +125,7 @@ It applies to a job that no central policy matches, to one that can't identify i
 
 - It allows only the hosts that every job can reach.
 - `sudo` is off, and Docker can only build.
-- `proxy-only-egress`, `protect-secrets` and `protect-actions` are on.
+- `proxy-only-egress`, `protect-secrets`, `hidden-programs` and `protect-actions` are on.
 
 It stays in monitor mode until the date in `enforce_unlisted_from`.
 

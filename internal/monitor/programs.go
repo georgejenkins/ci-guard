@@ -27,24 +27,54 @@ type Program struct {
 
 type programKey struct{ anchor, path, starter string }
 
+// Start is a program that a process is about to run.
+type Start struct {
+	File    string // its real path, or empty if it never had one
+	Root    bool   // the process is root on the VM
+	Hidden  bool   // its file was deleted, or never had a name
+	Blocked bool   // it was stopped
+}
+
+// inMemory is the name of a program that never had a file.
+const inMemory = "(in memory)"
+
 // Exec records that a process is about to run a program. chain describes the
-// process as it was before, and file is the program's real path. A script has
-// two of these: one for itself and one for its interpreter. root means that the
-// process is root on the VM.
-func (m *Monitor) Exec(t time.Time, chain Chain, file string, root bool) {
+// process as it was before. A script has two of these: one for itself and one
+// for its interpreter.
+func (m *Monitor) Exec(t time.Time, chain Chain, s Start) {
 	if len(chain) == 0 {
 		return
 	}
+	if s.Hidden && s.File == "" && !isDaemon(chain[0]) { // runc runs itself like this
+		s.File = inMemory
+	}
 	m.mu.Lock()
 	chain = m.follow(t, chain)
-	m.addProgram(t, chain, file)
-	gained := root && !m.rootSince.IsZero() && t.After(m.rootSince) && chain[0].Container == "" &&
+	if !s.Blocked {
+		m.addProgram(t, chain, s.File)
+	}
+	gained := s.Root && !s.Blocked && !m.rootSince.IsZero() && t.After(m.rootSince) && chain[0].Container == "" &&
 		slices.ContainsFunc(chain, m.isRunner)
+	name := m.names.get(s.File)
 	m.mu.Unlock()
 	if gained {
-		m.alert(t, chain, policy.AlertRootGained, programName(file), false)
+		m.alert(t, chain, policy.AlertRootGained, name, false)
+	}
+	switch {
+	case s.File == "":
+	case s.File == inMemory:
+		m.alert(t, chain, policy.AlertHiddenProgram, "it ran from memory", s.Blocked)
+	case s.Hidden:
+		m.alert(t, chain, policy.AlertHiddenProgram, "its file was deleted: "+strings.TrimSuffix(name, " (deleted)"), s.Blocked)
+	case loader.MatchString(s.File) && chain[0].Binary != "/usr/bin/ldd":
+		m.alert(t, chain, policy.AlertHiddenProgram, "the dynamic loader ran it", s.Blocked)
 	}
 }
+
+// loader matches the program that the kernel starts for others. A step that
+// starts it by hand can have it run any file, and only the loader shows. ldd does
+// this too, to list a program's libraries.
+var loader = regexp.MustCompile(`/ld-(?:linux|musl|\d)[^/]*\.so(?:\.\d+)*$`)
 
 // WatchRoot raises an alert for each program that a step runs as root after a
 // time. It is for jobs whose policy doesn't allow that.
@@ -223,7 +253,8 @@ func (r *Report) StartedPrograms(until time.Time) (out []string) {
 	seen := make(map[string]bool)
 	for i := range r.Programs {
 		p := &r.Programs[i]
-		if name := p.inBaseline(); p.First.Before(until) && !seen[name] {
+		// Each run could have another program in memory, and there is an alert.
+		if name := p.inBaseline(); p.First.Before(until) && !seen[name] && p.Program != inMemory {
 			seen[name] = true
 			out = append(out, name)
 		}

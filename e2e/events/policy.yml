@@ -9,6 +9,6 @@ https:
   - host: example.org
     methods: [GET]
     paths: ["/"]
-tetragon: [proxy-only-egress, protect-secrets, protect-actions, source-integrity]
+tetragon: [proxy-only-egress, protect-secrets, hidden-programs, protect-actions, source-integrity]
 privileges: {docker: restricted, sudo: false}
 kill_on: [$KILL_ON]
