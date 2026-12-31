@@ -37,6 +37,7 @@ jobs:
       - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_TELEMETRY: "false" # it goes to another host
           GH_REPO: ${{ github.repository }}
 ```
 {% endraw %}
