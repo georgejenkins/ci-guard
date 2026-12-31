@@ -1,5 +1,6 @@
-# What the jobs that build a release can do. ci-guard enforces it on this
-# repository's own builds, and reads it from the default branch.
+# What a job that builds a release needs. It applies only with a copy of the
+# action in standalone mode. The released action, which has no such settings,
+# just monitors.
 version: 1
 mode: enforce
 https:

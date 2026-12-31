@@ -44,7 +44,7 @@ GitHub runs an action from the files of a commit, so workflows can only use a re
 2. It adds that to a commit of its own on top of `main`, and tags the commit with the version. No branch has the commit.
 3. It publishes a release, which shows the commit ID to use.
 
-The `hooks` job in the `e2e` workflow names a released commit. Change it after each release.
+ci-guard watches its own builds: each job of the `ci` and `release` workflows starts with a released version. The `hooks` job in the `e2e` workflow uses one too. Change the commit in all three after each release.
 
 ## Change these docs
 

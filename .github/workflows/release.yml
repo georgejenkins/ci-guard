@@ -1,6 +1,6 @@
 # Makes a release of the action. GitHub runs an action from the files of a
 # commit, so the release's own commit also has dist/. A tag leads to it, and no
-# branch has it.
+# branch has it. An earlier release watches both jobs.
 name: release
 on:
   workflow_dispatch:
@@ -22,6 +22,7 @@ jobs:
       contents: read
       actions: read
     steps:
+      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
       - name: Check the branch and its tests
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,6 +62,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: georgejenkins/ci-guard@7927b4b7e1b82e0c4252054d85e0db9ea4ff4957 # v0.3.0
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
