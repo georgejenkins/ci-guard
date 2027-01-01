@@ -102,7 +102,7 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 	created := false
 	rules, _ := strconv.Atoi(r.Header.Get(api.RulesHeader))
 	tooOld := func(b *Binding) bool {
-		if b.Policy.Mode != policy.ModeEnforce || !b.Policy.Restricts() || rules >= api.Rules {
+		if b.Policy.Mode != policy.ModeEnforce || !b.Policy.Restricts() || rules >= api.RulesRestrict {
 			return false
 		}
 		s.fail(w, id, http.StatusUpgradeRequired, "this release of the action doesn't know the policy's rules for programs or parts of the kernel. Use a newer one", nil)
@@ -145,7 +145,12 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 	default:
 		log.Warn("a second key asked for a job's policy; the first one keeps it")
 	}
-	writeJSON(w, http.StatusOK, b.BindResponse)
+	res := b.BindResponse
+	if rules < api.RulesVisibility {
+		// An older agent only monitors less, but it can't read every value.
+		res.Policy.TLSVisibility = policy.VisibilityOff
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // refusal says why a job gets no policy.

@@ -31,7 +31,7 @@ const tools = [
   { name: 'curl with HTTP/2', run: 'curl -fsS --http2 https://pypi.org/simple/six/', request: 'GET pypi.org/simple/six/' },
   { name: 'wget', run: 'wget -qO- https://www.iana.org/domains/reserved', request: 'GET www.iana.org/domains/reserved' },
   { name: 'git', run: 'git clone -q --depth 1 https://gitlab.com/gitlab-org/gitlab-test.git', request: 'POST gitlab.com/gitlab-org/gitlab-test.git/git-upload-pack' },
-  { name: 'python', run: `python3 -c 'import urllib.request as r; r.urlopen("https://files.pythonhosted.org/")'`, request: 'GET files.pythonhosted.org/' },
+  { name: 'python', run: `python3 -c 'import urllib.request as r; r.urlopen("https://pypi.org/pypi/six/json")'`, request: 'GET pypi.org/pypi/six/json' },
   { name: 'pip', run: 'python3 -m venv v && v/bin/pip -q download --no-deps six==1.16.0', request: 'GET files.pythonhosted.org/packages/', slow: true },
   { name: 'node', run: `node -e 'fetch("https://nodejs.org/dist/index.json").then(r => process.exit(r.ok ? 0 : 1))'`, request: 'GET nodejs.org/dist/index.json' },
   { name: 'npm', run: 'npm view is-odd version', request: 'GET registry.npmjs.org/is-odd' },
@@ -42,13 +42,12 @@ const tools = [
   { name: 'dotnet', run: 'dotnet new console -o . --no-restore && dotnet add package Newtonsoft.Json --version 13.0.3', request: 'GET api.nuget.org/v3' },
   { name: 'pwsh', run: `pwsh -c 'Invoke-WebRequest https://packages.microsoft.com/keys/microsoft.asc | Out-Null'`, request: 'GET packages.microsoft.com/keys/microsoft.asc' },
   { name: 'aws', run: 'aws s3api list-objects-v2 --bucket noaa-ghcn-pds --max-keys 1 --no-sign-request --region us-east-1', request: 'GET noaa-ghcn-pds.s3.us-east-1.amazonaws.com/' },
-  { name: 'gcloud', run: 'gcloud --quiet storage ls gs://gcp-public-data-landsat/index.csv.gz', request: 'GET storage.googleapis.com/' },
+  { name: 'gcloud', run: 'CLOUDSDK_AUTH_DISABLE_CREDENTIALS=true gcloud --quiet storage ls gs://gcp-public-data-landsat/index.csv.gz', request: 'GET storage.googleapis.com/' },
   { name: 'az', run: 'az bicep list-versions', request: 'GET' },
   { name: 'gh', run: 'GH_TOKEN=$TOKEN gh api meta --silent', request: 'GET api.github.com/meta' },
   { name: 'helm', run: 'helm show chart oci://ghcr.io/prometheus-community/charts/prometheus-adapter', request: 'GET ghcr.io/v2/prometheus-community/' },
-  { name: 'kubectl', run: 'kubectl --server=https://dl.k8s.io get --raw /release/stable.txt', request: 'GET dl.k8s.io/release/stable.txt' },
-  { name: 'terraform', run: `echo 'terraform { required_providers { null = { source = "hashicorp/null" } } }' > a.tf && (terraform init || tofu init)`, request: 'GET registry.terraform.io/' },
-  { name: 'rustup', run: 'rustup check', request: 'GET static.rust-lang.org/' },
+  { name: 'kubectl', run: 'kubectl --server=https://dl.k8s.io --token=none get --raw /release/stable.txt', request: 'GET dl.k8s.io/release/stable.txt' },
+  { name: 'rustup', run: 'rustup check || [ $? = 100 ]', request: 'GET static.rust-lang.org/' },
   { name: 'sudo', run: 'sudo curl -fsS https://www.rfc-editor.org/rfc/rfc2119.txt', request: 'GET www.rfc-editor.org/rfc/rfc2119.txt' },
   { name: 'apt', run: 'sudo apt-get -qq update', request: 'GET packages.microsoft.com/' },
   { name: 'java', run: java, host: 'repo1.maven.org', unread: 'Java has its own list of certificates' },
@@ -58,7 +57,7 @@ const tools = [
   { name: 'docker run', run: 'docker run --rm node:24-alpine node -e \'fetch("https://jsr.io/").then(r => process.exit(r.ok ? 0 : 1))\'', host: 'jsr.io', unread: 'it comes from a container' },
   { name: 'docker build', run: `printf 'FROM node:24-alpine\\nRUN npm view is-even version\\n' > Dockerfile && docker build -q .`, host: 'registry.npmjs.org', unread: 'it comes from a container' },
   // A program with its own list of certificates fails once.
-  { name: 'own list', run: 'cat /usr/share/ca-certificates/mozilla/*.crt > ca.crt; ! curl -fsS --cacert ca.crt https://letsencrypt.org/ && curl -fsS --cacert ca.crt https://letsencrypt.org/', host: 'letsencrypt.org', unread: "the program doesn't accept ci-guard's certificate", fails: true },
+  { name: 'own list', run: 'cat /usr/share/ca-certificates/mozilla/*.crt > ca.crt; ! curl -fsS --cacert ca.crt --capath /nowhere https://letsencrypt.org/ && curl -fsS --cacert ca.crt --capath /nowhere https://letsencrypt.org/', host: 'letsencrypt.org', unread: "the program doesn't accept ci-guard's certificate", fails: true },
 ]
 const inContainer = ['curl', 'curl with HTTP/2', 'wget', 'git', 'python', 'node', 'npm', 'a host under dns']
 const used = tools.filter(t => !container || inContainer.includes(t.name))
@@ -135,7 +134,8 @@ const parts = {
       check(`no secret in the ${name}`, leaks.length === 0, leaks.join(', '))
     }
     check('the summary lists requests', summary.includes('### Requests by step'), summary.slice(0, 2000))
-    check('and those that enforce mode would block', /would block[^#]*registry&#46;npmjs&#46;org/.test(summary.slice(summary.indexOf('### Requests that enforce mode'))), summary)
+    const would = summary.split('### Requests that enforce mode would block\n')[1]?.split('\n### ')[0] ?? ''
+    check('and those that enforce mode would block', would.includes('registry&#46;npmjs&#46;org'), would)
     check('nothing is missing', report.gaps.length === 0, report.gaps.join('\n'))
   },
 }

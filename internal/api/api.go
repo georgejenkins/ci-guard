@@ -15,8 +15,13 @@ const (
 	// release doesn't send it. An agent ignores what it doesn't know, so the
 	// server has to tell.
 	RulesHeader = "Ci-Guard-Rules"
-	// Rules is 2 for agents that know what policy.Effective.Restricts is about.
-	Rules = 2
+	// Rules is what this release knows. The numbers are those of the releases
+	// that learned something new.
+	Rules = RulesVisibility
+	// RulesRestrict is for what policy.Effective.Restricts is about.
+	RulesRestrict = 2
+	// RulesVisibility is for each value of tls_visibility.
+	RulesVisibility = 3
 	// JobHeader has the ID of the job in its workflow file. Older agents don't
 	// send it. It isn't part of the request's body, because older servers refuse
 	// what they don't know there.

@@ -46,7 +46,8 @@ const parts = {
     runs('git', 'git --version > /dev/null && git clone -q . /tmp/allowed/clone && echo ok')
     runs('npm', 'npm --version > /dev/null && echo ok')
     runs('the program for the next step', 'gcc -o /tmp/allowed/features e2e/programs/features.c && echo ok')
-    runs('Go', 'mkdir /tmp/allowed/go && cd /tmp/allowed/go && export GOTMPDIR=$PWD && printf \'package main\\nfunc main() { println("ok") }\\n\' > main.go && go run main.go')
+    // A new comment keeps Go from running a program that is in its cache already.
+    runs('Go', 'mkdir /tmp/allowed/go && cd /tmp/allowed/go && export GOTMPDIR=$PWD && printf \'package main\\nfunc main() { println("ok") }\\n// %s\\n\' "$(date +%N)" > main.go && go run main.go')
 
     stopped('a program outside the list', '/tmp/other/evil')
     stopped('a link to it in an allowed folder', '/tmp/allowed/link')

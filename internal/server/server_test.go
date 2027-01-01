@@ -688,6 +688,12 @@ func TestOldAgents(t *testing.T) {
 		code, _, bad := f.bind(t, f.is.token(nil), key)
 		return code, bad.Error
 	}
+	for rules, want := range map[string]policy.TLSVisibility{"": policy.VisibilityOff, "2": policy.VisibilityOff, "3": policy.VisibilityAll} {
+		bind(rules, func(p *policy.Effective) { p.Mode, p.TLSVisibility = policy.ModeMonitor, policy.VisibilityAll })
+		if code, got, _ := f.bind(t, f.is.token(nil), key); code != 200 || got.Policy.TLSVisibility != want {
+			t.Errorf("%q: got %d, %v", rules, code, got.Policy.TLSVisibility)
+		}
+	}
 	limit := func(p *policy.Effective) { p.NoUserNamespaces = true }
 	if code, got := bind("", limit); code != http.StatusUpgradeRequired || !strings.Contains(got, "Use a newer one") {
 		t.Errorf("got %d %q", code, got)
