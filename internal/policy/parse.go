@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/net/publicsuffix"
 )
 
 // MaxFileSize is the largest policy file accepted.
@@ -285,12 +286,28 @@ func (p *parser) match(n *yaml.Node) *Match {
 }
 
 // sharedDomains are places where anyone can create a hostname, so a wildcard
-// allows sending data to an attacker.
+// allows sending data to an attacker. The public suffix list has many more, but
+// not these, or not the domains above them.
 var sharedDomains = []string{
 	"amazonaws.com", "azureedge.net", "azurewebsites.net", "cloudapp.azure.com", "cloudflarestorage.com",
 	"cloudfront.net", "core.windows.net", "fastly.net", "firebaseio.com", "github.io", "githubusercontent.com",
-	"googleapis.com", "herokuapp.com", "netlify.app", "ngrok.io", "ngrok-free.app", "pages.dev", "r2.dev",
+	"googleapis.com", "herokuapp.com", "netlify.app", "ngrok.io", "ngrok-free.app", "on.aws", "pages.dev", "r2.dev",
 	"run.app", "s3.amazonaws.com", "trycloudflare.com", "vercel.app", "web.app", "workers.dev",
+}
+
+// sharedDomain returns the domain below which anyone can create one of the names
+// that *.base covers, or nothing if none is known.
+func sharedDomain(base string) string {
+	for _, d := range sharedDomains {
+		if base == d || strings.HasSuffix(base, "."+d) || strings.HasSuffix(d, "."+base) {
+			return d
+		}
+	}
+	// The list answers with the last label for a domain that it doesn't have.
+	if suffix, _ := publicsuffix.PublicSuffix(base); suffix == base {
+		return base
+	}
+	return ""
 }
 
 func (p *parser) host(n *yaml.Node, s string) bool {
@@ -299,11 +316,8 @@ func (p *parser) host(n *yaml.Node, s string) bool {
 		return false
 	}
 	if base, ok := strings.CutPrefix(s, "*."); ok {
-		for _, d := range sharedDomains {
-			if base == d || strings.HasSuffix(base, "."+d) || strings.HasSuffix(d, "."+base) {
-				p.warnf(n, "%s: anyone can create names under %s, so a build could send data to an attacker", s, d)
-				break
-			}
+		if d := sharedDomain(base); d != "" {
+			p.warnf(n, "%s: anyone can create names under %s, so a build could send data to an attacker", s, d)
 		}
 	}
 	return true

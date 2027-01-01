@@ -282,7 +282,7 @@ A program can have any name, and a step can put one at most paths. So these list
 
 - Write a full name in lower case, without a scheme, port or path. IP addresses aren't allowed.
 - A wildcard can only be the first label. `*.example.com` covers `a.example.com` and `a.b.example.com`, but not `example.com`.
-- `ci-guard validate` warns about wildcards for domains where anyone can create a name, such as `*.amazonaws.com`.
+- `ci-guard validate` warns about wildcards for domains where anyone can create a name, such as `*.amazonaws.com`, `*.fly.dev` or `*.co.uk`. It knows those in the [public suffix list](https://publicsuffix.org/) and some more.
 
 ## Paths
 
