@@ -236,13 +236,16 @@ func checkPolicies(list []*tetragon.TracingPolicyStatus, want map[string]tetrago
 	return err
 }
 
-// lostMetrics count events that never reached the agent.
+// lostMetrics count events that never reached the agent. The last one is for when
+// the agent reads them too slowly. It also counts some that the agent didn't ask
+// for, because Tetragon only sorts those out later.
 var lostMetrics = []string{
 	"tetragon_bpf_missed_events_total",
 	"tetragon_observer_ringbuf_events_lost_total",
 	"tetragon_observer_ringbuf_queue_events_lost_total",
 	"tetragon_missed_prog_probes_total",
 	"tetragon_missed_link_probes_total",
+	"tetragon_notify_overflowed_events_total",
 }
 
 // Lost returns how many events Tetragon has lost.
