@@ -283,6 +283,21 @@ GitHub's runner needs these, so a policy can't remove them:
 {: .warning }
 > `POST /graphql` on `api.github.com` reaches every repository that the token can. No path rule limits it.
 
+## The VM's clock (`chronyd`)
+
+Ubuntu keeps its clock right with a service named `chronyd`, which asks time servers on UDP port 123. Enforce mode closes that port for every program, and no policy can open it. So on some GitHub-hosted runners, the job summary has rows like these under **Blocked**:
+
+| Step | Program | Destination | Reason |
+| --- | --- | --- | --- |
+| VM service | `chronyd` | `185.125.190.56:123` UDP | Only DNS and ports 80 and 443 are open. |
+| VM service | `chronyd` | `169.254.169.123:123` UDP (internal) | The VM's own network is closed. |
+
+- **They are harmless.** They don't come from your job, raise no alert and don't fail it. The clock runs on, but isn't corrected during the job.
+- **There is nothing to add to the policy.** A time server under `dns` can be looked up, but port 123 stays closed.
+- **They don't show in every run.** They were seen on runners in Amazon's cloud, and not on those in Azure. GitHub chooses where a job runs.
+
+If a row with port 123 names a step instead of **VM service**, your job sent it. Check it like any other blocked connection.
+
 ## The strict default
 
 It applies to a job that no central policy matches, to one that can't identify itself to the policy server, and in standalone mode to a repository without a policy.

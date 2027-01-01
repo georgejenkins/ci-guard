@@ -21,6 +21,8 @@ The table **Blocked** in the job summary names the step, the program, the host a
 | It isn't HTTPS | Something other than TLS was sent to port 443. |
 | It doesn't name a host | The program connected without a server name. Update it, or use the host's name instead of its address. |
 
+Rows with **VM service** and `chronyd` come from [the VM's clock](reference/policy-file.md#the-vms-clock-chronyd) and not from your job. You can ignore them.
+
 These show under **Allowed, but failed**:
 
 | Reason | What to do |
