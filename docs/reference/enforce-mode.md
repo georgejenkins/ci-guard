@@ -58,11 +58,22 @@ Programs have to trust the job's certificate to reach hosts under `https`, which
 
 | Works | Fails |
 | --- | --- |
-| Node.js, Python, curl, git, Docker | Programs with their own certificate list, such as Java's |
+| Node.js, Python, curl, git, Docker, and the runner's own versions of Java | Programs with their own certificate list, such as [a Java that the job downloads](#java) |
 | Containers whose programs use the variables above | `RUN` steps in a Dockerfile, unless the policy sets `build_proxy: true` |
 | | Programs that accept only one certificate for a host |
 
 In enforce mode, the certificate is valid only for the hosts that the policy limits, and other hosts are never decrypted.
+
+### Java
+
+The runner's own versions are from Temurin and use the system's list. `actions/setup-java` takes them if you ask for `temurin` and one of those versions. A Java that the job downloads has its own list. Point it to the system's with this variable, for the job or for a step:
+
+```yaml
+env:
+  JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/certs/adoptium/cacerts
+```
+
+Java then prints the option each time it starts, which can confuse scripts that read the output of `java -version`. If a build sets a list of its own, allow its hosts under `dns`.
 
 ## Containers
 

@@ -3,7 +3,7 @@
 // Usage: node reads.mjs PART
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 const temp = process.env.RUNNER_TEMP
 const container = process.env.JOB_CONTAINER === 'true'
@@ -17,10 +17,8 @@ function check(name, ok, detail = '') {
 
 // With Java 8, a program can't be started from its source.
 const java = (home, url, options = '') => `"${home}/bin/javac" -d . "$GITHUB_WORKSPACE/e2e/reads/Get.java" && ${options} "${home}/bin/java" -cp . Get ${url}`
-const versions = Object.entries(process.env).flatMap(([name, home]) => {
-  const version = /^JAVA_HOME_(\d+)_X64$/.exec(name)?.[1]
-  return version && home.startsWith('/usr/lib/jvm/') ? [{ version, home }] : []
-})
+// The variables with their folders change once another Java is downloaded.
+const versions = globSync('/usr/lib/jvm/temurin-*-jdk-amd64').map(home => ({ version: /temurin-(\d+)/.exec(home)[1], home }))
 
 // Each has what a program does, and what the report should then say. With
 // request, that is a method, a host and the start of a path. With unread, it is
@@ -62,10 +60,12 @@ const tools = [
   { name: 'docker pull', run: 'docker pull -q quay.io/prometheus/busybox:latest', host: 'quay.io', unread: 'it comes from another service on the VM, such as Docker' },
   { name: 'docker run', run: 'docker run --rm node:24-alpine node -e \'fetch("https://jsr.io/").then(r => process.exit(r.ok ? 0 : 1))\'', host: 'jsr.io', unread: 'it comes from a container' },
   { name: 'docker build', run: `printf 'FROM node:24-alpine\\nRUN npm view is-even version\\n' > Dockerfile && docker build -q .`, host: 'registry.npmjs.org', unread: 'it comes from a container' },
-  // This runs after actions/setup-java has downloaded a Java with its own list.
-  { name: 'a downloaded Java', downloaded: true, run: java('$JAVA_HOME', 'https://services.gradle.org/versions/current'), host: 'services.gradle.org', unread: 'this Java program has its own list of certificates' },
+  // These run after actions/setup-java, which took one of the system's versions or
+  // downloaded one that has its own list.
+  { name: 'a selected Java', part: 'selected', program: '/temurin-21-', run: java('$JAVA_HOME', 'https://repo1.maven.org/maven2/org/hamcrest/hamcrest/maven-metadata.xml'), request: 'GET repo1.maven.org/maven2/org/hamcrest/hamcrest/maven-metadata.xml' },
+  { name: 'a downloaded Java', part: 'downloaded', run: java('$JAVA_HOME', 'https://services.gradle.org/versions/current'), host: 'services.gradle.org', unread: 'this Java program has its own list of certificates' },
   {
-    name: "a downloaded Java with the system's list", downloaded: true, program: '/Java_Corretto_jdk/', request: 'GET plugins.gradle.org/m2/',
+    name: "a downloaded Java with the system's list", part: 'downloaded', program: '/Java_Corretto_jdk/', request: 'GET plugins.gradle.org/m2/',
     run: java('$JAVA_HOME', 'https://plugins.gradle.org/m2/', 'JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/ssl/certs/adoptium/cacerts'),
   },
   // A program with its own list of certificates fails once.
@@ -86,9 +86,9 @@ function bash(command, cwd) {
 }
 
 // Everything works, one after the other, because some programs look alike.
-async function run(downloaded) {
+async function run(part) {
   for (const [i, t] of used.entries()) {
-    if (Boolean(t.downloaded) !== downloaded) continue
+    if ((t.part ?? 'tools') !== part) continue
     const dir = `${temp}/reads/${i}`
     mkdirSync(dir, { recursive: true })
     const start = Date.now()
@@ -98,8 +98,9 @@ async function run(downloaded) {
 }
 
 const parts = {
-  tools: () => run(false),
-  downloaded: () => run(true),
+  tools: () => run('tools'),
+  selected: () => run('selected'),
+  downloaded: () => run('downloaded'),
 
   // Secrets in every part of a request that isn't recorded.
   secrets() {

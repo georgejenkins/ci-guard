@@ -8,6 +8,8 @@ nav_order: 4
 
 The runner has Temurin 8, 11, 17, 21 and 25. For another version, add `api.adoptium.net`. The download itself comes from GitHub.
 
+To limit a registry by method or path, list it under [`https`](../reference/policy-file.md#https) instead of `dns`. That works with the versions above, and for others [with a variable](../reference/enforce-mode.md#java).
+
 ## Maven
 
 `.github/workflows/build.yml`:

@@ -70,7 +70,7 @@ The query string, the headers and the body aren't recorded. **Requests that enfo
 | --- | --- | --- | --- |
 | Use some tools | `node` | `registry.npmjs.org` `GET /is-odd` | The policy doesn't allow this method and path. |
 
-[Some connections stay encrypted](../reference/policy-file.md#tls_visibility), such as those of Java and of containers.
+[Some connections stay encrypted](../reference/policy-file.md#tls_visibility), such as those of containers.
 
 ## Allow only some requests
 

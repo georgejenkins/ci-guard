@@ -123,7 +123,7 @@ It changes nothing in enforce mode, and blocks nothing in monitor mode. Query st
 
 These connections work as usual, but stay encrypted. The summary lists them with the reason:
 
-- **Java**, because it has its own list of certificates.
+- **A Java that the job downloads**, because it has its own list of certificates. The runner's own versions are read. You can [point another one to the system's list](enforce-mode.md#java), and then it is read too.
 - **Containers that a step starts, image builds and Docker itself.** Steps in a job with `container:` are covered.
 - **Servers with a certificate that the VM doesn't trust**, such as a company's internal one, and servers that ask for the program's own certificate.
 - **Programs that rejected ci-guard's certificate before.** Nobody can know this in advance, so a program's first such connection fails. ci-guard then leaves the later ones alone. If that breaks a step, put the host under `dns`.
