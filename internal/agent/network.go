@@ -58,6 +58,10 @@ func startGateway(ctx context.Context, c *gateway.Config, enforce bool) error {
 		"--property=DynamicUser=yes", "--property=AmbientCapabilities=CAP_NET_ADMIN", "--property=CapabilityBoundingSet=CAP_NET_ADMIN",
 		"--property=NoNewPrivileges=yes", "--property=ProtectHome=yes", "--property=PrivateDevices=yes", "--property=RestrictNamespaces=yes",
 		"--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK", "--property=MemoryDenyWriteExecute=yes",
+		// With CAP_NET_ADMIN it could otherwise change the network's settings in
+		// /proc/sys. Calls that no service needs fail, such as those that mount.
+		"--property=ProtectKernelTunables=yes", "--property=SystemCallArchitectures=native",
+		"--property=SystemCallFilter=@system-service", "--property=SystemCallErrorNumber=EPERM",
 		"--property=RuntimeDirectory=" + gatewayUnit, "--property=RuntimeDirectoryMode=0700", "--property=StateDirectory=" + gatewayUnit, "--property=StateDirectoryMode=0700",
 		"--property=LoadCredential=" + credential + ":" + gatewayConfig,
 		"--property=LimitNOFILE=65536", "--property=OOMScoreAdjust=-900", "--property=TimeoutStartSec=60",
