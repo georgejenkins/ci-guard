@@ -13,8 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/georgejenkins/ci-guard/internal/netfilter"
 	"github.com/georgejenkins/ci-guard/internal/policy"
 )
@@ -30,20 +28,11 @@ type reader struct {
 	trusts func(client, server netip.AddrPort) bool
 	roots  *x509.CertPool // the VM's own if nil
 
-	programs *programs
-
 	mu sync.Mutex
 	// servers says why the requests to a host can't be read.
 	servers map[string]string
-}
-
-// programs remembers which programs accept the certificates.
-type programs struct {
-	mu      sync.Mutex
 	clients map[string]*client
 }
-
-func newPrograms() *programs { return &programs{clients: make(map[string]*client)} }
 
 // client is what is known about programs that begin connections alike. They
 // have the same TLS library, and mostly also the same list of certificates.
@@ -88,7 +77,7 @@ const (
 func newReader(c *Config, s *signer, trusts func(client, server netip.AddrPort) bool) *reader {
 	return &reader{
 		config: c, policy: c.Policy, signer: s, owner: netfilter.Owner, trusts: trusts,
-		servers: make(map[string]string), programs: newPrograms(),
+		servers: make(map[string]string), clients: make(map[string]*client),
 	}
 }
 
@@ -137,26 +126,39 @@ func (x *proxy) read(c *clientConn, r Request, hello *tls.ClientHelloInfo, isTLS
 	if p := up.ConnectionState().NegotiatedProtocol; p != "" {
 		config.NextProtos = []string{p}
 	}
+	if c.ended() {
+		// It had no use for the connection, and never saw the certificate.
+		x.log(r)
+		return true, ""
+	}
 	conn := tls.Server(c, config)
 	ctx, cancel := context.WithTimeout(context.Background(), helloTimeout)
 	err = conn.HandshakeContext(ctx)
 	cancel()
 	if err != nil {
-		c.Close() // the next line can wait
-		r.Reason = d.programs.refused(kind, r.Host, err)
+		d.reject(kind, r.Host, true)
+		r.Reason = rejected
 		x.log(r)
 		return true, ""
 	}
 	begin := time.Now()
 	x.relay(conn, up, r, func(data bool) string {
 		if data {
-			d.programs.accept(kind, r.Host)
+			d.accept(kind, r.Host)
 			return ""
 		}
-		if time.Since(begin) > rejectTimeout {
+		if time.Since(begin) > rejectTimeout || d.accepts(kind, r.Host) {
 			return ""
 		}
-		return d.programs.hungUp(kind, r.Host)
+		// The program's next connection has to work, so this can't wait.
+		d.reject(kind, r.Host, false)
+		for end := time.Now().Add(spareTimeout); time.Now().Before(end); time.Sleep(spareTimeout / 50) {
+			if d.accepts(kind, r.Host) {
+				d.takeBack(kind, r.Host)
+				return ""
+			}
+		}
+		return left
 	})
 	return true, ""
 }
@@ -180,61 +182,22 @@ func (d *reader) refuses(r Request, hello *tls.ClientHelloInfo, kind string) str
 		return unreadJava
 	}
 	d.mu.Lock()
-	why := d.servers[r.Host]
-	d.mu.Unlock()
-	if why == "" && d.programs.rejects(kind, r.Host) {
-		why = unreadClient
-	}
-	return why
-}
-
-// refused returns why a handshake with a program failed. A program that doesn't
-// accept the certificate says so. One that only hangs up may have had no use for
-// the connection.
-func (d *programs) refused(kind, host string, err error) string {
-	for _, end := range []error{io.EOF, io.ErrUnexpectedEOF, unix.ECONNRESET, unix.EPIPE} {
-		if errors.Is(err, end) {
-			return d.hungUp(kind, host)
-		}
-	}
-	d.reject(kind, host, true)
-	return rejected
-}
-
-// hungUp waits for a program that closed a connection to use another one, and
-// returns what went wrong if it doesn't.
-func (d *programs) hungUp(kind, host string) string {
-	if d.accepts(kind, host) {
-		return ""
-	}
-	// The program's next connection has to work, so this can't wait.
-	d.reject(kind, host, false)
-	for end := time.Now().Add(spareTimeout); time.Now().Before(end); time.Sleep(spareTimeout / 50) {
-		if d.accepts(kind, host) {
-			d.takeBack(kind, host)
-			return ""
-		}
-	}
-	return left
-}
-
-// rejects reports whether connections of this kind to a host have to be left
-// alone.
-func (d *programs) rejects(kind, host string) bool {
-	d.mu.Lock()
 	defer d.mu.Unlock()
+	if why := d.servers[r.Host]; why != "" {
+		return why
+	}
 	// One connection fails before this is known. A program that never accepted
 	// the certificate doesn't get to fail for a second host.
 	if k := d.clients[kind]; k != nil {
-		if _, ok := k.rejected[host]; ok || (len(k.accepted) == 0 && len(k.rejected) > 0) {
-			return true
+		if _, ok := k.rejected[r.Host]; ok || (len(k.accepted) == 0 && len(k.rejected) > 0) {
+			return unreadClient
 		}
 	}
-	return false
+	return ""
 }
 
 // accepts reports whether a program of this kind made a request to a host.
-func (d *programs) accepts(kind, host string) bool {
+func (d *reader) accepts(kind, host string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	k := d.clients[kind]
@@ -242,7 +205,7 @@ func (d *programs) accepts(kind, host string) bool {
 }
 
 // accept records that a program of this kind made a request to a host.
-func (d *programs) accept(kind, host string) {
+func (d *reader) accept(kind, host string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if k := d.client(kind); k != nil && len(k.accepted) < maxServers {
@@ -252,7 +215,7 @@ func (d *programs) accept(kind, host string) {
 
 // reject records that a program of this kind doesn't accept the certificate for
 // a host. sure is false if it only closed the connection.
-func (d *programs) reject(kind, host string, sure bool) {
+func (d *reader) reject(kind, host string, sure bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if k := d.client(kind); k != nil && len(k.rejected) < maxServers {
@@ -261,7 +224,7 @@ func (d *programs) reject(kind, host string, sure bool) {
 }
 
 // takeBack forgets a rejection that wasn't sure.
-func (d *programs) takeBack(kind, host string) {
+func (d *reader) takeBack(kind, host string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if k := d.clients[kind]; k != nil && !k.rejected[host] {
@@ -271,7 +234,7 @@ func (d *programs) takeBack(kind, host string) {
 
 // client returns what is known about a kind of program, or nil if there are too
 // many. d.mu must be held.
-func (d *programs) client(kind string) *client {
+func (d *reader) client(kind string) *client {
 	k := d.clients[kind]
 	if k == nil && len(d.clients) < maxClients {
 		k = &client{accepted: make(map[string]bool), rejected: make(map[string]bool)}

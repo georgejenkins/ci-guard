@@ -361,83 +361,101 @@ func TestSpareConnections(t *testing.T) {
 	}
 }
 
-// hangsUp is a connection that ends once the other side has answered.
-type hangsUp struct{ net.Conn }
+// hangsUp is a connection that ends without a TLS error: before the other side
+// has answered if it is early, or else once it has.
+type hangsUp struct {
+	net.Conn
+	early bool
+}
 
 func (c hangsUp) Read(b []byte) (int, error) {
-	c.Conn.Read(b[:1])
+	if !c.early {
+		c.Conn.Read(b[:1])
+	}
 	c.Conn.Close()
 	return 0, net.ErrClosed
 }
 
-// Others, such as helm, close a spare connection before its handshake is done.
-func TestSpareHandshakes(t *testing.T) {
+// A program can end a connection during the handshake. One that hasn't seen the
+// certificate, such as helm when it is done, can't have rejected it. One that has,
+// such as Node.js, must not fail again, even if others like it use the host.
+func TestHangsUp(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		mode policy.Mode
-		host string
-		used bool // the program uses another connection
-		read bool // later connections are decrypted
-		want []string
+		name  string
+		early bool
+		want  []string
 	}{
-		{"monitor, spare", policy.ModeMonitor, "unlisted.example", true, true, []string{"GET unlisted.example/a", "unlisted.example"}},
-		{"monitor, rejected", policy.ModeMonitor, "unlisted.example", false, false, []string{"unlisted.example: " + left, "unlisted.example: " + unreadClient}},
-		{"enforce, spare", policy.ModeEnforce, "api.example", true, true, []string{"api.example", "blocked GET api.example/a: the policy doesn't allow this method and path"}},
-		{"enforce, rejected", policy.ModeEnforce, "api.example", false, true, []string{"api.example: " + left}},
+		{"before the certificate", true, []string{"GET unlisted.example/a", "GET unlisted.example/b", "unlisted.example"}},
+		{"after the certificate", false, []string{"GET unlisted.example/a", "unlisted.example: " + rejected, "unlisted.example: " + unreadClient}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorld(t)
 			if w == nil {
 				return
 			}
-			p := readPolicy(policy.VisibilityAll)
-			p.Mode = c.mode
-			r := startGateway(t, &Config{Policy: p, Cgroup: ownGroup(t)})
+			r := startGateway(t, &Config{Policy: readPolicy(policy.VisibilityAll), Cgroup: ownGroup(t)})
 			defer r.stop()
-			config := w.client(r, false, nil).Transport.(*http.Transport).TLSClientConfig.Clone()
-			config.ServerName = c.host
-			dial := func() *tls.Conn {
+			client := w.client(r, false, nil)
+			request := func(path string) {
 				t.Helper()
-				conn, err := tls.Dial("tcp", c.host+":443", config)
-				if err != nil {
-					t.Fatal(err)
+				if _, _, err := get(t, client, "GET", "https://unlisted.example"+path, nil); err != nil {
+					t.Error(err)
 				}
-				return conn
+				client.CloseIdleConnections()
 			}
-			var first *tls.Conn
-			if c.used {
-				first = dial()
-			}
-			raw, err := net.Dial("tcp", c.host+":443")
+			request("/a")
+			raw, err := net.Dial("tcp", "unlisted.example:443")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tls.Client(hangsUp{raw}, config).Handshake() == nil {
+			config := client.Transport.(*http.Transport).TLSClientConfig.Clone()
+			config.ServerName = "unlisted.example"
+			if tls.Client(hangsUp{raw, c.early}, config).Handshake() == nil {
 				t.Fatal("the handshake didn't end early")
 			}
-			time.Sleep(50 * time.Millisecond) // the gateway sees that first
-			if c.used {
-				fmt.Fprintf(first, "GET /a HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", c.host)
-				if _, err := io.ReadAll(first); err != nil {
-					t.Error(err)
-				}
-				first.Close()
-				time.Sleep(200 * time.Millisecond)
-			}
-			later := dial()
-			if read := later.ConnectionState().PeerCertificates[0].Issuer.CommonName == "ci-guard, for this job only"; read != c.read {
-				t.Errorf("a later connection was decrypted: %v, want %v", read, c.read)
-			}
-			if !c.used {
-				time.Sleep(spareTimeout + 100*time.Millisecond)
-			}
+			time.Sleep(100 * time.Millisecond)
+			request("/b")
 			got := r.requests(t)
-			later.Close()
 			slices.Sort(got)
 			if !slices.Equal(got, c.want) {
 				t.Errorf("recorded %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+func TestEnded(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	for name, tt := range map[string]struct {
+		do   func(*net.TCPConn) error
+		want bool
+	}{
+		"open":   {func(*net.TCPConn) error { return nil }, false},
+		"data":   {func(c *net.TCPConn) error { _, err := c.Write([]byte("x")); return err }, false},
+		"closed": {func(c *net.TCPConn) error { return c.Close() }, true},
+		"reset":  {func(c *net.TCPConn) error { c.SetLinger(0); return c.Close() }, true},
+	} {
+		program, err := net.Dial("tcp", l.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.do(program.(*net.TCPConn)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+		if got := (&clientConn{TCPConn: c.(*net.TCPConn)}).ended(); got != tt.want {
+			t.Errorf("%s: got %v", name, got)
+		}
+		program.Close()
+		c.Close()
 	}
 }
 
@@ -448,17 +466,16 @@ func TestRejections(t *testing.T) {
 	refuses := func(host string) bool {
 		return d.refuses(Request{Host: host}, &tls.ClientHelloInfo{SupportedVersions: []uint16{tls.VersionTLS13}}, "x") == unreadClient
 	}
-	p := d.programs
-	p.accept("x", "other.example")
-	p.reject("x", "spare.example", false)
-	p.reject("x", "sure.example", true)
-	p.reject("x", "sure.example", false)
+	d.accept("x", "other.example")
+	d.reject("x", "spare.example", false)
+	d.reject("x", "sure.example", true)
+	d.reject("x", "sure.example", false)
 	if !refuses("spare.example") || !refuses("sure.example") || refuses("other.example") {
 		t.Error("a rejection has no effect")
 	}
-	p.takeBack("x", "spare.example")
-	p.takeBack("x", "sure.example")
-	p.takeBack("unknown", "a.example")
+	d.takeBack("x", "spare.example")
+	d.takeBack("x", "sure.example")
+	d.takeBack("unknown", "a.example")
 	if refuses("spare.example") || !refuses("sure.example") {
 		t.Error("only a rejection that isn't sure can be taken back")
 	}

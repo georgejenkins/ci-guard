@@ -59,9 +59,7 @@ type proxy struct {
 	enforce bool
 	signer  *signer
 	reader  *reader // nil if nothing is read in monitor mode
-	// programs is what is known in enforce mode. The reader has its own.
-	programs *programs
-	log      func(Request)
+	log     func(Request)
 
 	tracker   *netfilter.Tracker
 	listeners []net.Listener
@@ -81,7 +79,7 @@ type proxy struct {
 func newProxy(c *Config, record func(Request), ask func(client, server netip.AddrPort) bool) (*proxy, error) {
 	p := c.Policy
 	x := &proxy{
-		policy: p, enforce: p.Mode == policy.ModeEnforce, log: record, programs: newPrograms(),
+		policy: p, enforce: p.Mode == policy.ModeEnforce, log: record,
 		accepted: make(chan net.Conn), slots: make(chan struct{}, maxConnections), done: make(chan struct{}),
 	}
 	x.dialer, x.direct = netfilter.Dialer(resolver.SystemServers().Replace), &net.Dialer{Timeout: 30 * time.Second, Control: netfilter.SetMark}
@@ -182,7 +180,21 @@ type connInfo struct {
 	client, server netip.AddrPort
 	scheme         string
 	host           string // the server name in TLS
-	kind           string // of program, if the connection is decrypted
+}
+
+// ended reports whether the program has closed the connection already, and sent
+// nothing that wasn't read.
+func (c *clientConn) ended() bool {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return false
+	}
+	ended := false
+	err = raw.Control(func(fd uintptr) {
+		n, _, err := unix.Recvfrom(int(fd), make([]byte, 1), unix.MSG_PEEK|unix.MSG_DONTWAIT)
+		ended = n == 0 && err == nil || err == unix.ECONNRESET
+	})
+	return ended && err == nil
 }
 
 func (c *clientConn) Read(b []byte) (int, error) {
@@ -377,10 +389,15 @@ func (x *proxy) tls(c *clientConn, r Request) {
 		x.log(r)
 		netfilter.Relay(c, up)
 	case policy.Limited:
-		c.info.scheme, c.info.host, c.info.kind = "https", r.Host, kindOf(hello)
+		c.info.scheme, c.info.host = "https", r.Host
 		cert, err := x.signer.certificate(r.Host)
 		if err != nil {
 			block("ci-guard can't make a certificate: " + err.Error())
+			return
+		}
+		if c.ended() {
+			// It had no use for the connection, and never saw the certificate.
+			x.log(r)
 			return
 		}
 		conn := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{*cert}, NextProtos: []string{"h2", "http/1.1"}})
@@ -388,8 +405,7 @@ func (x *proxy) tls(c *clientConn, r Request) {
 		err = conn.HandshakeContext(ctx)
 		cancel()
 		if err != nil {
-			c.Close() // the next line can wait
-			r.Reason = x.programs.refused(c.info.kind, r.Host, err)
+			r.Reason = rejected
 			x.log(r)
 			return
 		}
@@ -467,9 +483,6 @@ func (x *proxy) request(w http.ResponseWriter, req *http.Request) {
 	r := Request{Time: time.Now(), Opened: info.opened, Client: info.client, Server: info.server, Host: hostOnly(req.Host), Method: req.Method}
 	path, pathErr := policy.CleanPath(req.URL.EscapedPath())
 	r.Path = cleanPath(req.URL)
-	if info.kind != "" {
-		x.programs.accept(info.kind, info.host)
-	}
 	code, port := http.StatusForbidden, map[string]string{"http": "80", "https": "443"}[info.scheme]
 	access := x.policy.Access(r.Host)
 	switch _, p, err := net.SplitHostPort(req.Host); {
