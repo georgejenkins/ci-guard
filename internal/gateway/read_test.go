@@ -361,6 +361,86 @@ func TestSpareConnections(t *testing.T) {
 	}
 }
 
+// hangsUp is a connection that ends once the other side has answered.
+type hangsUp struct{ net.Conn }
+
+func (c hangsUp) Read(b []byte) (int, error) {
+	c.Conn.Read(b[:1])
+	c.Conn.Close()
+	return 0, net.ErrClosed
+}
+
+// Others, such as helm, close a spare connection before its handshake is done.
+func TestSpareHandshakes(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		mode policy.Mode
+		host string
+		used bool // the program uses another connection
+		read bool // later connections are decrypted
+		want []string
+	}{
+		{"monitor, spare", policy.ModeMonitor, "unlisted.example", true, true, []string{"GET unlisted.example/a", "unlisted.example"}},
+		{"monitor, rejected", policy.ModeMonitor, "unlisted.example", false, false, []string{"unlisted.example: " + left, "unlisted.example: " + unreadClient}},
+		{"enforce, spare", policy.ModeEnforce, "api.example", true, true, []string{"api.example", "blocked GET api.example/a: the policy doesn't allow this method and path"}},
+		{"enforce, rejected", policy.ModeEnforce, "api.example", false, true, []string{"api.example: " + left}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t)
+			if w == nil {
+				return
+			}
+			p := readPolicy(policy.VisibilityAll)
+			p.Mode = c.mode
+			r := startGateway(t, &Config{Policy: p, Cgroup: ownGroup(t)})
+			defer r.stop()
+			config := w.client(r, false, nil).Transport.(*http.Transport).TLSClientConfig.Clone()
+			config.ServerName = c.host
+			dial := func() *tls.Conn {
+				t.Helper()
+				conn, err := tls.Dial("tcp", c.host+":443", config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return conn
+			}
+			var first *tls.Conn
+			if c.used {
+				first = dial()
+			}
+			raw, err := net.Dial("tcp", c.host+":443")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tls.Client(hangsUp{raw}, config).Handshake() == nil {
+				t.Fatal("the handshake didn't end early")
+			}
+			time.Sleep(50 * time.Millisecond) // the gateway sees that first
+			if c.used {
+				fmt.Fprintf(first, "GET /a HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", c.host)
+				if _, err := io.ReadAll(first); err != nil {
+					t.Error(err)
+				}
+				first.Close()
+				time.Sleep(200 * time.Millisecond)
+			}
+			later := dial()
+			if read := later.ConnectionState().PeerCertificates[0].Issuer.CommonName == "ci-guard, for this job only"; read != c.read {
+				t.Errorf("a later connection was decrypted: %v, want %v", read, c.read)
+			}
+			if !c.used {
+				time.Sleep(spareTimeout + 100*time.Millisecond)
+			}
+			got := r.requests(t)
+			later.Close()
+			slices.Sort(got)
+			if !slices.Equal(got, c.want) {
+				t.Errorf("recorded %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // What a program surely rejected stays as it is.
 func TestRejections(t *testing.T) {
 	d := newReader(&Config{Policy: readPolicy(policy.VisibilityAll), Cgroup: 7}, nil, nil)
@@ -368,16 +448,17 @@ func TestRejections(t *testing.T) {
 	refuses := func(host string) bool {
 		return d.refuses(Request{Host: host}, &tls.ClientHelloInfo{SupportedVersions: []uint16{tls.VersionTLS13}}, "x") == unreadClient
 	}
-	d.accept("x", "other.example")
-	d.reject("x", "spare.example", false)
-	d.reject("x", "sure.example", true)
-	d.reject("x", "sure.example", false)
+	p := d.programs
+	p.accept("x", "other.example")
+	p.reject("x", "spare.example", false)
+	p.reject("x", "sure.example", true)
+	p.reject("x", "sure.example", false)
 	if !refuses("spare.example") || !refuses("sure.example") || refuses("other.example") {
 		t.Error("a rejection has no effect")
 	}
-	d.takeBack("x", "spare.example")
-	d.takeBack("x", "sure.example")
-	d.takeBack("unknown", "a.example")
+	p.takeBack("x", "spare.example")
+	p.takeBack("x", "sure.example")
+	p.takeBack("unknown", "a.example")
 	if refuses("spare.example") || !refuses("sure.example") {
 		t.Error("only a rejection that isn't sure can be taken back")
 	}

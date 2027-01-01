@@ -59,7 +59,9 @@ type proxy struct {
 	enforce bool
 	signer  *signer
 	reader  *reader // nil if nothing is read in monitor mode
-	log     func(Request)
+	// programs is what is known in enforce mode. The reader has its own.
+	programs *programs
+	log      func(Request)
 
 	tracker   *netfilter.Tracker
 	listeners []net.Listener
@@ -79,7 +81,7 @@ type proxy struct {
 func newProxy(c *Config, record func(Request), ask func(client, server netip.AddrPort) bool) (*proxy, error) {
 	p := c.Policy
 	x := &proxy{
-		policy: p, enforce: p.Mode == policy.ModeEnforce, log: record,
+		policy: p, enforce: p.Mode == policy.ModeEnforce, log: record, programs: newPrograms(),
 		accepted: make(chan net.Conn), slots: make(chan struct{}, maxConnections), done: make(chan struct{}),
 	}
 	x.dialer, x.direct = netfilter.Dialer(resolver.SystemServers().Replace), &net.Dialer{Timeout: 30 * time.Second, Control: netfilter.SetMark}
@@ -180,6 +182,7 @@ type connInfo struct {
 	client, server netip.AddrPort
 	scheme         string
 	host           string // the server name in TLS
+	kind           string // of program, if the connection is decrypted
 }
 
 func (c *clientConn) Read(b []byte) (int, error) {
@@ -374,7 +377,7 @@ func (x *proxy) tls(c *clientConn, r Request) {
 		x.log(r)
 		netfilter.Relay(c, up)
 	case policy.Limited:
-		c.info.scheme, c.info.host = "https", r.Host
+		c.info.scheme, c.info.host, c.info.kind = "https", r.Host, kindOf(hello)
 		cert, err := x.signer.certificate(r.Host)
 		if err != nil {
 			block("ci-guard can't make a certificate: " + err.Error())
@@ -385,7 +388,8 @@ func (x *proxy) tls(c *clientConn, r Request) {
 		err = conn.HandshakeContext(ctx)
 		cancel()
 		if err != nil {
-			r.Reason = rejected
+			c.Close() // the next line can wait
+			r.Reason = x.programs.refused(c.info.kind, r.Host, err)
 			x.log(r)
 			return
 		}
@@ -463,6 +467,9 @@ func (x *proxy) request(w http.ResponseWriter, req *http.Request) {
 	r := Request{Time: time.Now(), Opened: info.opened, Client: info.client, Server: info.server, Host: hostOnly(req.Host), Method: req.Method}
 	path, pathErr := policy.CleanPath(req.URL.EscapedPath())
 	r.Path = cleanPath(req.URL)
+	if info.kind != "" {
+		x.programs.accept(info.kind, info.host)
+	}
 	code, port := http.StatusForbidden, map[string]string{"http": "80", "https": "443"}[info.scheme]
 	access := x.policy.Access(r.Host)
 	switch _, p, err := net.SplitHostPort(req.Host); {
