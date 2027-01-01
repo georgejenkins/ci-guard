@@ -1,6 +1,8 @@
 // Runs the steps in docs/examples from inside a job, and checks that the job
 // summary then has the rows that the pages show for them.
 // Usage: node examples.mjs run | check | list
+// With READS=true, these are the examples that need tls_visibility, and the
+// others without it.
 import { spawnSync } from 'node:child_process'
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
@@ -14,8 +16,9 @@ function rowsOf(table) {
 }
 
 // An example is a step with nothing but a name and a script, and the table after
-// it. What stands between them doesn't matter, unless it is another step.
-const examples = []
+// it, with any others about the same step. What stands between them doesn't
+// matter, unless it is another step.
+const all = []
 for (const file of globSync('docs/examples/*.md').sort()) {
   let step
   for (const [, yaml, table] of readFileSync(file, 'utf8').matchAll(/^```yaml\n(.*?)^```$|^((?:\|[^\n]*\n)+)/gms)) {
@@ -25,11 +28,15 @@ for (const file of globSync('docs/examples/*.md').sort()) {
     } else if (step) {
       const rows = rowsOf(table)
       if (rows.some(r => r.Step !== step.name)) throw new Error(`${file}: a table has another step than "${step.name}"`)
-      examples.push({ ...step, rows })
+      all.push({ ...step, rows })
       step = undefined
+    } else if (all.at(-1)?.file === file) {
+      const rows = rowsOf(table)
+      if (rows.every(r => r.Step === all.at(-1).name)) all.at(-1).rows.push(...rows)
     }
   }
 }
+const examples = all.filter(e => e.rows.some(r => 'Request' in r) === (process.env.READS === 'true'))
 
 function run() {
   mkdirSync(`${temp}/examples`)
@@ -46,7 +53,7 @@ function check() {
   console.log(summary)
   const part = title => rowsOf(summary.split(/^### /m).find(p => p.startsWith(`${title}\n`))?.replace(/^.*?\n\n(?=\|)/s, '').split('\n\n')[0] ?? '|\n')
   const expected = /<summary>Alerts that the policy expects.*?\n\n(.*?)\n\n/s.exec(summary)?.[1] ?? '|\n'
-  const real = [...part('Alerts'), ...part('Blocked'), ...rowsOf(expected)].map(row => {
+  const real = [...part('Alerts'), ...part('Blocked'), ...part('Requests by step'), ...part('Requests that enforce mode would block'), ...rowsOf(expected)].map(row => {
     for (const k in row) {
       row[k] = row[k]
         .replace(/<br><sub>.*?<\/sub>/g, '') // arguments, which the pages leave out

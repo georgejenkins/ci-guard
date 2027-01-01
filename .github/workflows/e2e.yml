@@ -616,6 +616,9 @@ jobs:
       - name: Secrets
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: node e2e/reads.mjs secrets
+      - name: Examples
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: READS=true node e2e/examples.mjs run
       - name: Tools
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: node e2e/reads.mjs tools
@@ -629,6 +632,7 @@ jobs:
           find "$RUNNER_TEMP/data" "$RUNNER_TEMP/server.log" -type f -exec cat {} + > "$RUNNER_TEMP/data.txt"
           test -s "$RUNNER_TEMP/data.txt"
           node e2e/reads.mjs report
+          READS=true node e2e/examples.mjs check > "$RUNNER_TEMP/examples.txt" || { grep -E '^(ok|FAIL|::error)' "$RUNNER_TEMP/examples.txt"; exit 1; }
       - name: Agent log
         if: always()
         run: journalctl --no-pager -o cat -u 'ci-guard*' | grep -v '^level=info' | tail -60
