@@ -62,10 +62,13 @@ type ReportPolicy struct {
 // same step.
 type ReportLookup struct {
 	ReportOrigin
-	Name   string    `json:"name"`
-	Types  []string  `json:"types"`
-	Result string    `json:"result"`
-	Found  bool      `json:"found"` // it has an address
+	Name   string   `json:"name"`
+	Types  []string `json:"types"`
+	Result string   `json:"result"`
+	Found  bool     `json:"found"` // it has an address
+	// Inside is true if the program was told that the name is the VM itself.
+	// Connections to it are left out.
+	Inside bool      `json:"inside"`
 	Count  int       `json:"count"`
 	First  time.Time `json:"first"`
 	// Allowed is null if the job has no policy, or if the name was looked up
