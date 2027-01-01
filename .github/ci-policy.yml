@@ -23,6 +23,28 @@ jobs:
   # It has a token that can write to this repository, and needs nothing else.
   release.yml/publish:
     https: []
+  # It signs where the release was built, and can't write to the repository.
+  release.yml/attest:
+    https:
+      - host: fulcio.sigstore.dev
+        methods: [POST]
+        paths: [/api/v2/signingCert]
+      - host: rekor.sigstore.dev
+        methods: [GET, POST]
+        paths: [/api/v1/log/entries, "/api/v1/log/entries/*"]
+  # The same as above without npm, and with Go's list of vulnerabilities.
+  vulnerabilities.yml/scan:
+    https:
+      - host: proxy.golang.org
+        methods: [GET]
+        paths: ["/github.com/*", "/go.yaml.in/*", "/golang.org/*", "/google.golang.org/*", "/sumdb/*"]
+      - host: storage.googleapis.com
+        methods: [GET]
+        paths: ["/proxy-golang-org-prod/*"]
+      - host: sum.golang.org
+        methods: [GET]
+      - host: vuln.go.dev
+        methods: [GET]
   # It builds the policy server's image, which fetches Go modules, and runs it.
   ci.yml/go:
     dns:
