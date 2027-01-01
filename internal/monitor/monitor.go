@@ -70,8 +70,8 @@ type dockerClient struct {
 const (
 	maxConnections = 50000
 	maxAlerts      = 5000
-	// reservedAlerts of each kind are kept however many others there are, so that
-	// a step can't hide one behind a flood of others.
+	// At least reservedAlerts of each kind are kept, also beyond maxAlerts, so that
+	// a step can't hide one behind a flood of others. The rest is only counted.
 	reservedAlerts = 100
 	maxClients     = 20000
 	maxContainers  = 5000
@@ -119,7 +119,8 @@ type Monitor struct {
 	mu          sync.Mutex
 	connections map[connectionKey]*Connection
 	alerts      map[alertKey]*Alert
-	kinds       map[alertKind]int // how many alerts of each there are
+	kinds       map[alertKind]int // how many alerts of each are kept
+	unkept      map[alertKind]int // and how often others that matter were raised
 	containers  map[string]*Container
 	clients     map[string]*dockerClient // by exec ID
 	lineages    map[int]lineage          // by process ID
@@ -155,6 +156,7 @@ func New(log *runnerlog.Log, start time.Time, runner []int) *Monitor {
 		connections: make(map[connectionKey]*Connection),
 		alerts:      make(map[alertKey]*Alert),
 		kinds:       make(map[alertKind]int),
+		unkept:      make(map[alertKind]int),
 		containers:  make(map[string]*Container),
 		clients:     make(map[string]*dockerClient),
 		lineages:    make(map[int]lineage),
@@ -279,7 +281,9 @@ func (m *Monitor) addAlert(t time.Time, chain Chain, name, detail string, blocke
 	a := &Alert{Time: t, Count: 1, Name: name, Detail: detail, Blocked: blocked, Chain: m.repair(chain)}
 	kind := alertKind{name, m.expected(a) != ""}
 	if len(m.alerts) >= maxAlerts && m.kinds[kind] >= reservedAlerts {
-		m.dropped++
+		if relevant(a, m.alertOrigin(a)) {
+			m.unkept[kind]++
+		}
 		return a
 	}
 	m.kinds[kind]++

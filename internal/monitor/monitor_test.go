@@ -328,20 +328,32 @@ func TestAlertsAreNotCrowdedOut(t *testing.T) {
 	for i := range 2 * reservedAlerts {
 		alert(policy.AlertCredentials, fmt.Sprint(i))
 	}
+	// The policy server hears how many there were, also of those without a place.
 	counts := m.AlertCounts()
-	for name, want := range map[string]struct{ raised, kept int }{
-		policy.AlertRiskySetting: {1, 1},
-		policy.AlertRunnerMemory: {1, 1},
-		// The agent hears of those without a place too.
-		policy.AlertCredentials: {2 * reservedAlerts, reservedAlerts},
+	for name, want := range map[string]int{
+		policy.AlertRiskySetting: 1,
+		policy.AlertRunnerMemory: 1,
+		policy.AlertCredentials:  2 * reservedAlerts,
 	} {
-		if raised[name] != want.raised || counts[name] != want.kept {
-			t.Errorf("%s: raised %d and kept %d, want %d and %d", name, raised[name], counts[name], want.raised, want.kept)
+		if raised[name] != want || counts[name] != want {
+			t.Errorf("%s: raised %d and counted %d, want %d", name, raised[name], counts[name], want)
 		}
 	}
 	r := m.Report(sec(60))
-	if !slices.ContainsFunc(r.Alerts, func(a ReportAlert) bool { return a.Name == policy.AlertRunnerMemory }) || len(r.Gaps) != 1 {
-		t.Errorf("the report has the gaps %q and %d alerts", r.Gaps, len(r.Alerts))
+	kept := make(map[string]int)
+	for _, a := range r.Alerts {
+		kept[a.Name]++
+	}
+	if want := map[string]int{policy.AlertRiskySetting: 1, policy.AlertRunnerMemory: 1, policy.AlertCredentials: reservedAlerts}; !maps.Equal(kept, want) || len(r.ExpectedAlerts) != maxAlerts {
+		t.Errorf("the report has %v, and %d that were expected", kept, len(r.ExpectedAlerts))
+	}
+	const some = "The job raised more alerts than the agent keeps, so the details of some are missing."
+	if want := []string{some, "Not kept: 100 more credential-access alerts.", "Not kept: 100 more risky-setting alerts that the policy expects."}; !slices.Equal(r.Gaps, want) {
+		t.Errorf("gaps: %q", r.Gaps)
+	}
+	// Each new text would be another event for the policy server.
+	if p := m.Partial(sec(60)); !slices.Equal(p.Gaps, []string{some}) {
+		t.Errorf("gaps while the job runs: %q", p.Gaps)
 	}
 }
 
