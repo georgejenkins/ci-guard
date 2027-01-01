@@ -14,6 +14,16 @@ If there is a [recipe](../recipes/index.md) for the tools that you use, start fr
 
 Give the workflow a policy with `mode: monitor`, and let it run a few times. Include unusual runs, such as releases and scheduled jobs, because they often need other hosts.
 
+To see what jobs send to each host, and not only its name, add `tls_visibility: all`:
+
+```yaml
+version: 1
+mode: monitor
+tls_visibility: all
+```
+
+The summary then has the method and path of each request, and `suggest` writes rules for them. A program with its own list of certificates can fail the first time, so [read what it does](../reference/policy-file.md#tls_visibility) before you use it in a release.
+
 ## 2. Suggest a policy
 
 Without a policy server, save a report in the last step of each job, and [upload it](../examples/alerts.md#fail-a-job-on-any-alert):
@@ -44,6 +54,8 @@ dns:
   - registry.npmjs.org # node; in Install
   - example.com # curl; in Build
 ```
+
+With `tls_visibility`, hosts whose requests could all be read are under `https`, with the methods and paths that were used. Loosen the paths that change from run to run, such as those with a version.
 
 It also lists what enforce mode would block even then, such as other ports and addresses without a name.
 

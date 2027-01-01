@@ -58,7 +58,9 @@ const tools = [
   { name: 'docker build', run: `printf 'FROM node:24-alpine\\nRUN npm view is-even version\\n' > Dockerfile && docker build -q .`, host: 'registry.npmjs.org', unread: 'it comes from a container' },
   // A program with its own list of certificates fails once.
   { name: 'own list', run: 'cat /usr/share/ca-certificates/mozilla/*.crt > ca.crt; ! curl -fsS --cacert ca.crt --capath /nowhere https://letsencrypt.org/ && curl -fsS --cacert ca.crt --capath /nowhere https://letsencrypt.org/', host: 'letsencrypt.org', unread: "the program doesn't accept ci-guard's certificate", fails: true },
+  { name: 'own list in Node.js', run: 'env -u NODE_EXTRA_CA_CERTS node "$GITHUB_WORKSPACE/e2e/reads/own-list.mjs"', host: 'www.eff.org', unread: "the program doesn't accept ci-guard's certificate", fails: true },
 ]
+const rejecting = tools.filter(t => t.fails).map(t => t.host)
 const inContainer = ['curl', 'curl with HTTP/2', 'wget', 'git', 'python', 'node', 'npm', 'a host under dns']
 const used = tools.filter(t => !container || inContainer.includes(t.name))
 
@@ -119,8 +121,8 @@ const parts = {
       check(`the report has ${t.name}`, found, t.request ?? `${t.host} ${t.unread}`)
       if (!t.request && !t.fails) check(`nothing of ${t.name} was read`, t.name === 'docker build' || !list.some(q => q.host === t.host && q.method), t.host)
     }
-    check('no request failed but the one that should', !list.some(q => q.reason && q.host !== 'letsencrypt.org'), JSON.stringify(list.filter(q => q.reason)))
-    check('a program that rejects the certificate is shown', container || list.some(q => q.host === 'letsencrypt.org' && /didn't accept/.test(q.reason)))
+    check('no request failed but the one that should', !list.some(q => q.reason && !rejecting.includes(q.host)), JSON.stringify(list.filter(q => q.reason)))
+    check('a program that rejects the certificate is shown', container || rejecting.every(h => list.some(q => q.host === h && /ci-guard's certificate/.test(q.reason))))
 
     const planted = JSON.parse(readFileSync(`${temp}/planted.json`, 'utf8'))
     for (const place of ['header', 'auth', 'cookie', 'body', 'query']) {

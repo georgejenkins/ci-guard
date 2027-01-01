@@ -18,8 +18,10 @@ At the end of a job, ci-guard adds **ci-guard: network activity** to the job's s
 | Alerts that the policy expects | Those under [`expected_alerts`](policy-file.md#expected_alerts), with the reason. The number at the top doesn't include them. |
 | Blocked | What was refused, and the reason |
 | Allowed, but failed | Requests that the policy allows but that didn't work, for example because the host doesn't exist |
-| Connections that enforce mode would block | Only in monitor mode with a policy |
+| Connections, or requests, that enforce mode would block | Only in monitor mode with a policy. Requests need [`tls_visibility`](policy-file.md#tls_visibility). |
 | Connections by step | TCP, UDP and ICMP over IPv4 and IPv6, from steps, containers, image pulls and image builds |
+| Requests by step | The method, host and path of each request, in monitor mode with [`tls_visibility`](policy-file.md#tls_visibility). Those that can send data come first. |
+| Connections that stayed encrypted | Those whose requests couldn't be read, with the reason |
 | Programs by step | [Every program](#programs) that a step or a container started, and how often. Those that aren't part of the system come first. |
 | Names outside the policy | Only in monitor mode with a policy |
 | Names looked up without a connection | A lookup can carry data by itself, so check any that look unusual |
@@ -84,7 +86,7 @@ The agent serves these on the socket `/run/ci-guard/agent.sock`. Any process in 
 | `steps` | `index`, `name` and `start` of each step |
 | `connections` | `protocol`, `address`, `port`, `hosts`, `internal`, `blocked`, `count`, `first` |
 | `lookups` | `name`, `types`, `result`, `found`, `allowed`, `blocked`, `count`, `first` |
-| `requests` | `host`, `address`, `port`, `method`, `path`, `blocked`, `reason`, `count`, `first` |
+| `requests` | `host`, `address`, `port`, `method`, `path`, `blocked`, `reason`, `unread`, `count`, `first`. `method` and `path` are only there if the request was read, and `unread` says why it wasn't although the policy asks for it. |
 | `programs` | `started_by`, `count`, `first` |
 | `alerts` | `name`, `chain`, `high`, `detail`, `blocked`, `count`, `first` |
 | `expected_alerts` | The same, and `expected` with the policy's reason. `alerts` doesn't have these. |

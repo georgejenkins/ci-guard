@@ -688,8 +688,10 @@ jobs:
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: |
           sleep 5
-          curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
-          curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/summary | tee "$RUNNER_TEMP/summary.md"
+          # The agent's socket isn't in this container.
+          ask() { docker run --rm --privileged --pid host alpine:3 nsenter -t 1 -m -u -i -n -- curl -sS --unix-socket /run/ci-guard/agent.sock "http://agent/$1"; }
+          ask report > "$RUNNER_TEMP/report.json"
+          ask summary | tee "$RUNNER_TEMP/summary.md"
           node e2e/reads.mjs report
 
   # The documentation shows what comes of these steps.

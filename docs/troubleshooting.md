@@ -27,7 +27,8 @@ These show under **Allowed, but failed**:
 
 | Reason | What to do |
 | --- | --- |
-| The program didn't accept ci-guard's certificate | The program has its own certificate list. See [Certificates](reference/enforce-mode.md#certificates). |
+| The program didn't accept ci-guard's certificate | The program has its own certificate list. See [Certificates](reference/enforce-mode.md#certificates). In monitor mode, this happens only once per program with [`tls_visibility`](reference/policy-file.md#tls_visibility), and its later connections work. |
+| The program closed the connection without a request, probably because of ci-guard's certificate | The same. Some programs look at the certificate late. It can also be a program that only tests whether it can connect. |
 | The host's address isn't allowed | The name leads to a private address. |
 
 ### Pushing to another repository fails

@@ -264,9 +264,51 @@ func TestRead(t *testing.T) {
 		if _, _, err := get(t, other, "GET", "https://unlisted.example/b", nil); err != nil {
 			t.Error(err)
 		}
-		const rejected = ": the program didn't accept ci-guard's certificate"
-		expect(t, "unlisted.example"+rejected, "unlisted.example: "+unreadClient, "evil.wild.example", "api.example: "+unreadClient,
-			"GET unlisted.example/", "api.example"+rejected, "api.example: "+unreadClient, "GET unlisted.example/b")
+		expect(t, "unlisted.example: "+rejected, "unlisted.example: "+unreadClient, "evil.wild.example", "api.example: "+unreadClient,
+			"GET unlisted.example/", "api.example: "+rejected, "api.example: "+unreadClient, "GET unlisted.example/b")
+	})
+
+	// Node.js looks at the certificate after the handshake.
+	t.Run("programs that reject the certificate late", func(t *testing.T) {
+		ciphers := []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384}
+		dial := func(wait time.Duration) (issuer string) {
+			t.Helper()
+			conn, err := tls.Dial("tcp", "unlisted.example:443", &tls.Config{InsecureSkipVerify: true, MaxVersion: tls.VersionTLS12, CipherSuites: ciphers})
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(wait)
+			conn.Close()
+			return conn.ConnectionState().PeerCertificates[0].Issuer.CommonName
+		}
+		const own = "ci-guard, for this job only"
+		// One that only waits may have accepted the certificate.
+		if got := dial(rejectTimeout + 100*time.Millisecond); got != own {
+			t.Errorf("got a certificate from %s", got)
+		}
+		if got := dial(0); got != own {
+			t.Errorf("got a certificate from %s", got)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if got := dial(0); got == own {
+			t.Error("a later connection got the gateway's certificate too")
+		}
+		expect(t, "unlisted.example", "unlisted.example: "+left, "unlisted.example: "+unreadClient)
+		// It isn't a rejection if there were requests before.
+		c := w.client(r, false, func(c *tls.Config) { c.CurvePreferences = []tls.CurveID{tls.CurveP256} })
+		if _, _, err := get(t, c, "GET", "https://unlisted.example/a", nil); err != nil {
+			t.Fatal(err)
+		}
+		conn, err := tls.Dial("tcp", "unlisted.example:443", c.Transport.(*http.Transport).TLSClientConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.Close()
+		c.CloseIdleConnections()
+		if _, _, err := get(t, c, "GET", "https://unlisted.example/b", nil); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, "GET unlisted.example/a", "unlisted.example", "GET unlisted.example/b")
 	})
 }
 

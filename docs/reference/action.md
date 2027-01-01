@@ -53,6 +53,6 @@ In both modes, DNS queries go through ci-guard:
 - Queries for `HTTPS` and `SVCB` records get an empty answer. Those records can send a client to another address or hide the name it connects to. Clients work without them.
 - If a DNS server can't be reached, the program gets a "server failure" answer instead of a network error.
 
-If there is a [blocklist](policy-file.md#settings-for-every-job), web traffic also goes through the proxy in monitor mode. Nothing is decrypted.
+If there is a [blocklist](policy-file.md#settings-for-every-job), web traffic also goes through the proxy in monitor mode. Nothing is decrypted, unless the policy has [`tls_visibility`](policy-file.md#tls_visibility). Then ci-guard also adds its certificate to the system's list, and sets `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` and `SSL_CERT_FILE` for later steps.
 
 In enforce mode it also sets variables for later steps: `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE` and `BUILDX_BUILDER`. [Enforce mode](enforce-mode.md) lists the other changes.

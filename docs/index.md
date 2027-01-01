@@ -19,6 +19,7 @@ A build runs actions, packages and tools that nobody on your team wrote, beside 
 | | Monitor mode | Enforce mode |
 | --- | --- | --- |
 | Connections, DNS lookups, programs and risky actions | Listed for each step in the job summary | The same |
+| Methods and paths of encrypted requests | Listed, if the policy [asks for it](reference/policy-file.md#tls_visibility) | Checked for the hosts that the policy limits |
 | Hosts that the policy doesn't list | Listed | Blocked |
 | Reading the runner's secrets, changing downloaded actions, programs that hide | An alert | Blocked, with an alert |
 | Programs and parts of the kernel that the policy rules out | An alert | Blocked, with an alert |

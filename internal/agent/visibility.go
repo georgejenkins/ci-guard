@@ -31,8 +31,8 @@ func (a *agent) readRequests(ctx context.Context, c *gateway.Config, installer i
 		return err
 	}
 	steps := a.runner.worker
-	if id := containerOf(installer); id != "" {
-		job, err := newDocker(daemonSocket, nil).settings(ctx, id)
+	if containerOf(installer) != "" {
+		job, err := newDocker(daemonSocket, nil).jobContainer(ctx, installer)
 		if err != nil {
 			return fmt.Errorf("finding the job's container: %w", err)
 		}

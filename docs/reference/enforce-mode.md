@@ -62,7 +62,7 @@ Programs have to trust the job's certificate to reach hosts under `https`, which
 | Containers whose programs use the variables above | `RUN` steps in a Dockerfile, unless the policy sets `build_proxy: true` |
 | | Programs that accept only one certificate for a host |
 
-The certificate is valid only for the hosts that the policy limits, and other hosts are never decrypted.
+In enforce mode, the certificate is valid only for the hosts that the policy limits, and other hosts are never decrypted.
 
 ## Containers
 

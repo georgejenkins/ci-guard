@@ -38,6 +38,40 @@ An address without a name, and any port other than 53, 80 and 443, is refused to
 | --- | --- | --- | --- |
 | Connect to an address | `curl` | `192.0.2.1:8080` | Only DNS and ports 80 and 443 are open. |
 
+## See what a job requests
+
+Almost everything is encrypted, so the name of a host is often all that monitoring can show. `tls_visibility: all` shows each request, without blocking anything:
+
+```yaml
+version: 1
+mode: monitor
+tls_visibility: all
+https:
+  - { host: registry.npmjs.org, methods: [GET], paths: ["/left-pad*"] }
+```
+
+```yaml
+- name: Use some tools
+  run: |
+    npm view is-odd version
+    curl -s -d "$DATA" https://example.com/collect?id=1
+```
+
+**Requests by step** in the summary has those that can send data first:
+
+| Step | Program | Host | Request |
+| --- | --- | --- | --- |
+| Use some tools | `curl` | `example.com` | `POST` `/collect` |
+| Use some tools | `node` | `registry.npmjs.org` | `GET` `/is-odd` |
+
+The query string, the headers and the body aren't recorded. **Requests that enforce mode would block** has what the policy's rules don't cover:
+
+| Step | Program | Request | Reason |
+| --- | --- | --- | --- |
+| Use some tools | `node` | `registry.npmjs.org` `GET /is-odd` | The policy doesn't allow this method and path. |
+
+[Some connections stay encrypted](../reference/policy-file.md#tls_visibility), such as those of Java and of containers.
+
 ## Allow only some requests
 
 Anyone can create a bucket on a public object store, so its hostname alone says little. Under `https`, ci-guard decrypts the traffic and checks each request:

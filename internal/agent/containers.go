@@ -63,9 +63,13 @@ type runningContainer struct {
 	pid      int
 	host     container.HostConfig
 	sockets  []string // where Docker's socket is inside it
+	job      bool     // it is the job's own, where steps run
 	// addresses are its own on Docker's networks.
 	addresses []netip.Addr
 }
+
+// jobWorkspace is where the runner puts its work folder in a job's container.
+const jobWorkspace = "/__w"
 
 // running lists the containers that are running, without the one that a process
 // is in.
@@ -111,6 +115,7 @@ func (d *dockerClient) settings(ctx context.Context, id string) (*runningContain
 		if real, err := filepath.EvalSymlinks(m.Source); err == nil && real == dockerSocket {
 			c.sockets = append(c.sockets, m.Destination)
 		}
+		c.job = c.job || m.Destination == jobWorkspace
 	}
 	if info.NetworkSettings != nil {
 		for _, n := range info.NetworkSettings.Networks {
@@ -122,6 +127,21 @@ func (d *dockerClient) settings(ctx context.Context, id string) (*runningContain
 		}
 	}
 	return c, nil
+}
+
+// jobContainer returns the one that the job's steps run in. The installer is in
+// another, which exists only for the setup.
+func (d *dockerClient) jobContainer(ctx context.Context, installer int) (*runningContainer, error) {
+	list, err := d.running(ctx, installer)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range list {
+		if c.job {
+			return &c, nil
+		}
+	}
+	return nil, errors.New("no container has the runner's work folder")
 }
 
 func (d *dockerClient) kill(ctx context.Context, id string) error {

@@ -54,7 +54,7 @@ A file must be a single YAML document of at most 256 KiB, without aliases. Unkno
 | `credentials` | [More files with credentials](#credentials) to watch, and programs that can read them without an alert | Only [the built-in list](alerts.md#credential-files) |
 | `risky_settings` | [More variables and programs](#risky_settings) that a step shouldn't leave for later ones | Only [the built-in list](alerts.md#risky-settings) |
 | `expected_alerts` | [Alerts that are normal](#expected_alerts) for the job | None |
-| `tls_visibility` | Reserved. It has no effect yet and is only accepted in a central policy. | `false` |
+| `tls_visibility` | `true` or `all` [shows encrypted requests in monitor mode](#tls_visibility). | `false` |
 
 With a policy server or in standalone mode, a field that is left out of a local file changes nothing. An empty list, such as `dns: []`, allows nothing.
 
@@ -108,6 +108,29 @@ jobs:
 | `paths` | A list of [paths](#paths) | Any path |
 
 A host under `https` doesn't have to be under `dns` too. If several entries cover a host, the narrowest one under `https` applies, even if `dns` also lists the host.
+
+### `tls_visibility`
+
+Almost every connection is encrypted, so without this field a report in monitor mode has only the host of each. With it, ci-guard decrypts the traffic to some hosts and lists the method, host and path of each request. The summary also shows which of them enforce mode would block.
+
+| Value | In monitor mode, ci-guard decrypts |
+| --- | --- |
+| `false` | Nothing |
+| `true` | Hosts under `https`, `github.com` and `api.github.com`, which are the ones that enforce mode decrypts |
+| `all` | Every host, except those under `dns` and those that [GitHub's runner needs](#hosts-that-every-job-can-reach) |
+
+It changes nothing in enforce mode, and blocks nothing in monitor mode. Query strings, headers and bodies are never recorded. The certificates are made for this job only, and their key never leaves the gateway. This needs a release after `v0.4.0`. Older ones ignore the field in a central policy, and don't accept it in a repository's own file.
+
+These connections work as usual, but stay encrypted. The summary lists them with the reason:
+
+- **Java**, because it has its own list of certificates.
+- **Containers that a step starts, image builds and Docker itself.** Steps in a job with `container:` are covered.
+- **Servers with a certificate that the VM doesn't trust**, such as a company's internal one, and servers that ask for the program's own certificate.
+- **Programs that rejected ci-guard's certificate before.** Nobody can know this in advance, so a program's first such connection fails. ci-guard then leaves the later ones alone. If that breaks a step, put the host under `dns`.
+
+Traffic over HTTP/3 doesn't go through the proxy and isn't read either.
+
+A repository's own file can turn this on where the platform team hasn't, but can't turn it off.
 
 ### `tetragon`
 

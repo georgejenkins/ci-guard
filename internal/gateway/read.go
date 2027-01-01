@@ -35,16 +35,24 @@ type reader struct {
 // client is what is known about programs that begin connections alike. They
 // have the same TLS library, and mostly also the same list of certificates.
 type client struct {
-	accepted bool
-	rejected map[string]bool // by host
+	accepted, rejected map[string]bool // by host
 }
 
 const (
 	readTimeout = 10 * time.Second
-	maxServers  = 10000
-	maxClients  = 1000
+	// rejectTimeout is how long a program takes to end a connection if it checks
+	// the certificate only after the handshake, as Node.js and some versions of
+	// curl do.
+	rejectTimeout = time.Second
+	maxServers    = 10000
+	maxClients    = 1000
 
 	// These end up in reports.
+	rejected = "the program didn't accept ci-guard's certificate"
+	// left is for what looks the same in the gateway as a connection that the
+	// program didn't need.
+	left = "the program closed the connection without a request, probably because of ci-guard's certificate"
+
 	unreadClient    = "the program doesn't accept ci-guard's certificate"
 	unreadContainer = "it comes from a container"
 	unreadService   = "it comes from another service on the VM, such as Docker"
@@ -83,7 +91,7 @@ func (x *proxy) read(c *clientConn, r Request, hello *tls.ClientHelloInfo, isTLS
 			return false, ""
 		}
 		defer up.Close()
-		x.relay(c, up, r)
+		x.relay(c, up, r, func(bool) string { return "" })
 		return true, ""
 	}
 	kind := kindOf(hello)
@@ -114,13 +122,23 @@ func (x *proxy) read(c *clientConn, r Request, hello *tls.ClientHelloInfo, isTLS
 	ctx, cancel := context.WithTimeout(context.Background(), helloTimeout)
 	err = conn.HandshakeContext(ctx)
 	cancel()
-	d.learn(kind, r.Host, err == nil)
 	if err != nil {
-		r.Reason = "the program didn't accept ci-guard's certificate"
+		d.learn(kind, r.Host, false)
+		r.Reason = rejected
 		x.log(r)
 		return true, ""
 	}
-	x.relay(conn, up, r)
+	begin := time.Now()
+	x.relay(conn, up, r, func(data bool) string {
+		if !data && (time.Since(begin) > rejectTimeout || d.accepts(kind, r.Host)) {
+			return ""
+		}
+		d.learn(kind, r.Host, data)
+		if data {
+			return ""
+		}
+		return left
+	})
 	return true, ""
 }
 
@@ -148,10 +166,18 @@ func (d *reader) refuses(r Request, hello *tls.ClientHelloInfo, kind string) str
 	}
 	// One connection fails before this is known. A program that never accepted
 	// the certificate doesn't get to fail for a second host.
-	if k := d.clients[kind]; k != nil && (k.rejected[r.Host] || (!k.accepted && len(k.rejected) > 0)) {
+	if k := d.clients[kind]; k != nil && (k.rejected[r.Host] || (len(k.accepted) == 0 && len(k.rejected) > 0)) {
 		return unreadClient
 	}
 	return ""
+}
+
+// accepts reports whether a program of this kind made a request to a host.
+func (d *reader) accepts(kind, host string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	k := d.clients[kind]
+	return k != nil && k.accepted[host]
 }
 
 func (d *reader) learn(kind, host string, accepted bool) {
@@ -162,13 +188,15 @@ func (d *reader) learn(kind, host string, accepted bool) {
 		if len(d.clients) >= maxClients {
 			return
 		}
-		k = &client{rejected: make(map[string]bool)}
+		k = &client{accepted: make(map[string]bool), rejected: make(map[string]bool)}
 		d.clients[kind] = k
 	}
+	hosts := k.rejected
 	if accepted {
-		k.accepted = true
-	} else if len(k.rejected) < maxServers {
-		k.rejected[host] = true
+		hosts = k.accepted
+	}
+	if len(hosts) < maxServers {
+		hosts[host] = true
 	}
 }
 
@@ -205,8 +233,10 @@ func (x *proxy) connect(r Request, hello *tls.ClientHelloInfo) (up *tls.Conn, un
 }
 
 // relay passes on a connection both ways, and logs the requests on it. If there
-// are none for a while, it logs the connection itself.
-func (x *proxy) relay(c, up net.Conn, r Request) {
+// are none for a while, it logs the connection itself. begin is told whether
+// the program sends something before it ends the connection, and returns what
+// went wrong.
+func (x *proxy) relay(c, up net.Conn, r Request, begin func(data bool) (reason string)) {
 	var once sync.Once
 	requests := &stream{}
 	requests.request = func(method, host, path string) {
@@ -220,7 +250,16 @@ func (x *proxy) relay(c, up net.Conn, r Request) {
 	}
 	alone := func() { once.Do(func() { x.log(r) }) }
 	timer := time.AfterFunc(sniffTimeout, alone)
-	netfilter.Relay(tapped{c, requests}, tapped{up, io.Discard})
+	program := &opening{tapped: tapped{c, requests}, begin: func(data bool) {
+		if why := begin(data); why != "" {
+			once.Do(func() {
+				q := r
+				q.Reason = why
+				x.log(q)
+			})
+		}
+	}}
+	netfilter.Relay(program, tapped{up, io.Discard})
 	timer.Stop()
 	if requests.state == notHTTP {
 		r.Unread = unreadOther
@@ -237,6 +276,23 @@ type tapped struct {
 func (t tapped) Read(b []byte) (int, error) {
 	n, err := t.Conn.Read(b)
 	t.seen.Write(b[:n])
+	return n, err
+}
+
+// opening is a tapped connection that tells how it begins: with data, or with
+// its end.
+type opening struct {
+	tapped
+	once  sync.Once
+	begin func(data bool)
+}
+
+func (o *opening) Read(b []byte) (int, error) {
+	n, err := o.tapped.Read(b)
+	// If the server failed, the gateway closed the connection.
+	if n > 0 || err != nil && !errors.Is(err, net.ErrClosed) {
+		o.once.Do(func() { o.begin(n > 0) })
+	}
 	return n, err
 }
 

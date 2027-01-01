@@ -1,10 +1,14 @@
 package agent
 
 import (
+	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -57,6 +61,32 @@ func TestMountInto(t *testing.T) {
 	}
 	if err := mountInto(cmd.Process.Pid, []share{{source: path("missing"), target: path("old")}}); err == nil {
 		t.Error("a missing source is no error")
+	}
+}
+
+func TestJobContainer(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "s")
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounts := map[string]string{"service": "/var/lib/data", "job": "/__w"}
+	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/containers/"), "/json")
+		if r.URL.Path == "/containers/json" {
+			fmt.Fprint(w, `[{"Id": "service"}, {"Id": "job"}]`)
+			return
+		}
+		fmt.Fprintf(w, `{"Id": %q, "State": {"Pid": 7}, "HostConfig": {}, "Mounts": [{"Source": "/home", "Destination": %q}]}`, id, mounts[id])
+	}))
+	defer l.Close()
+	d := newDocker(socket, nil)
+	if c, err := d.jobContainer(t.Context(), os.Getpid()); err != nil || c.id != "job" || c.pid != 7 {
+		t.Errorf("got %+v, %v", c, err)
+	}
+	mounts["job"] = "/work"
+	if c, err := d.jobContainer(t.Context(), os.Getpid()); err == nil {
+		t.Errorf("got %+v", c)
 	}
 }
 

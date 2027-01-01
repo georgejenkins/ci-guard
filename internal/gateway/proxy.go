@@ -385,7 +385,7 @@ func (x *proxy) tls(c *clientConn, r Request) {
 		err = conn.HandshakeContext(ctx)
 		cancel()
 		if err != nil {
-			r.Reason = "the program didn't accept ci-guard's certificate"
+			r.Reason = rejected
 			x.log(r)
 			return
 		}
