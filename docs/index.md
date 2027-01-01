@@ -50,5 +50,5 @@ Only the policy server keeps a history of events, raises alerts when a workflow 
 ## Before you start
 
 - It runs on GitHub-hosted Ubuntu 24.04 and 26.04 runners with x64 processors. Other runners get a warning and no monitoring.
-- On those runners the rules run inside the VM. They hold as long as no step becomes root. [The security model](concepts/security-model.md) explains what that means for valuable secrets.
-- These parts haven't been tried with the real service yet: a GitHub App in an organization, pull requests from forks, and GitHub's own firewall.
+- On those runners the rules run inside the VM. [The security model](concepts/security-model.md) explains what that means for valuable secrets.
+- These pages describe the [latest release](https://github.com/georgejenkins/ci-guard/releases/latest). Use it in your workflows, in your copy of the action and for the policy server.

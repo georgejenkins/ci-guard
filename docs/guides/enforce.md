@@ -113,7 +113,7 @@ programs:
 privileges: { user_namespaces: false }
 ```
 
-Put it in the policy while it is still in monitor mode. Each program that is missing then raises [`program-not-allowed`](../reference/alerts.md#programs-outside-the-policy), and still runs. New versions of the runner's image can bring other paths, so prefer folders such as `/usr/lib/git-core/*` to single files in them. [What a list can't do](../reference/policy-file.md#programs) is part of the reference.
+Put it in the policy while it is still in monitor mode. Each program that is missing then raises [`program-not-allowed`](../reference/alerts.md#programs-outside-the-policy), and still runs. New versions of the runner's image can bring other paths, so prefer folders such as `/usr/lib/git-core/*` to single files in them. [Programs](../reference/policy-file.md#programs) says what makes a list strong.
 
 ## 4. Prepare the workflow
 
@@ -129,8 +129,6 @@ Put it in the policy while it is still in monitor mode. Each program that is mis
 | raised [`hidden-program`](../reference/alerts.md#hidden-programs) | Find out what it ran. If the job needs it, list the other policies under [`tetragon`](../reference/policy-file.md#tetragon) without `hidden-programs`. |
 
 [Enforce mode](../reference/enforce-mode.md) has the full list.
-
-If the policy limits [programs or parts of the kernel](../reference/policy-file.md#programs), use ci-guard `v0.2.0` or later. The policy server refuses older ones, because they would ignore these limits.
 
 ## 5. Switch
 

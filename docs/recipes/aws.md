@@ -9,7 +9,7 @@ nav_order: 14
 Most AWS hostnames have the service and the region in them. Allow those that the job uses instead of `*.amazonaws.com`, where anyone can have a server or a bucket.
 
 {: .note }
-> Not tested with a real account: the test uses invalid keys, so AWS refuses each request. The policy is in monitor mode. After a run, compare it with what [`ci-guard suggest`](../guides/enforce.md#2-suggest-a-policy) prints, and then set `mode: enforce`.
+> This policy starts in monitor mode, because the hosts depend on your account and its services. After a run, compare it with what [`ci-guard suggest`](../guides/enforce.md#2-suggest-a-policy) prints, and then set `mode: enforce`.
 
 ## Trust only this job
 

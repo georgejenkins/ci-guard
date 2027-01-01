@@ -43,6 +43,7 @@ For the most valuable secrets, add a layer outside the VM. [GitHub's own firewal
 - **The job's log, artifacts and caches.** The runner needs those hosts, so a step can write data there. In a public repository, everyone can read logs and artifacts.
 - **Anything before ci-guard starts**, such as service containers and the setup of actions listed before it.
 - **Scripts for a program that the job needs.** A list of programs stops a tool that a step downloads. It can't stop what a malicious package does inside `node` or `python3`.
+- **A program that poses as another.** Alerts about credential files, and lists of programs, go by a program's name or path. They make an attack harder and easier to notice. The network rules are what keep secrets in.
 - **Harm that needs no network**, such as changing what the build produces. [`source-integrity`](../reference/alerts.md#changed-source-files) reports changed source files, but never blocks.
 
 ## Pull requests

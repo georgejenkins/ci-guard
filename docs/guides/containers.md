@@ -62,4 +62,4 @@ GitHub starts service containers before the first step, so before ci-guard:
 
 ### Wildcards under `https`
 
-If the job has service containers or runs in a container, its policy can't have a wildcard under `https`. Setup fails, because Docker would have to restart to accept it. List each host by its full name.
+If the job has service containers or runs in a container, its policy can't have a wildcard under `https`. List each host by its full name. Setup fails otherwise.

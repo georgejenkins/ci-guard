@@ -29,7 +29,7 @@ The step fails with "Operation not permitted":
 | --- | --- | --- | --- |
 | Started a program that the policy doesn't allow (blocked) | Run a downloaded tool | `bash` | `/tmp/tool` |
 
-A narrow list is stronger. `ci-guard suggest --programs` writes one [from earlier runs](policies.md#write-a-policy-from-earlier-runs), and [deploy.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/central/deploy.yml) is an example. [What a list can't do](../reference/policy-file.md#programs) matters too: `bash`, `python3` and `node` run any script.
+A narrow list is stronger. `ci-guard suggest --programs` writes one [from earlier runs](policies.md#write-a-policy-from-earlier-runs), and [deploy.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/central/deploy.yml) is an example. [Programs](../reference/policy-file.md#programs) says what makes a list strong.
 
 ## Forbid a few programs
 

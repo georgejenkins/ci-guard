@@ -54,7 +54,7 @@ In a container, what `protect-secrets` and `hidden-programs` cover is reported a
 
 A file counts in every folder, not only in the home folder. Apart from the runner's own and the one of `actions/checkout`, the list comes from [defaults.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/internal/policy/defaults.yml). A policy can add files to it, and programs to its files, with [`credentials`](policy-file.md#credentials).
 
-Only reading counts, so a step can write such a file. ci-guard goes by the program's name. A malicious program can call itself `node`, and a script that Node.js runs is Node.js. So this finds careless thieves, not careful ones.
+Only reading counts, so a step can write such a file. Programs are matched by their name, and a script counts as the program that runs it.
 
 ### Hidden programs
 
@@ -63,13 +63,13 @@ Malware often runs from memory, or deletes its own file, so that nobody can look
 - **It ran from memory.** The program never had a file.
 - **Its file was deleted** before it started.
 - **Its path is too long to read**, which takes more than 4,000 characters.
-- **The dynamic loader ran it.** With `ld-linux-x86-64.so.2 PROGRAM`, only the loader shows as the program. Some tools have a good reason for that, so it isn't blocked. Asking the loader only for its version, as `uv` does, raises no alert.
+- **The dynamic loader ran it.** Some tools have a good reason for that, so this only raises the alert.
 
 ### Programs outside the policy
 
 Only a policy with [`programs`](policy-file.md#programs) raises `program-not-allowed`. It names the program that was started and the one that started it. In monitor mode, "(enforce mode would block it)" follows the alert, and the program runs.
 
-`kernel-feature-not-allowed` says which part of the kernel it was. Some programs try such a part first and go on without it. If the step still works, the alert is harmless. Node.js and `dig` always try `io_uring`, so there is no alert for these.
+`kernel-feature-not-allowed` says which part of the kernel it was. Some programs try such a part first and go on without it. If the step still works, the alert is harmless.
 
 ### Risky settings
 
@@ -104,9 +104,7 @@ It changes nothing about what is blocked. These alerts can't be expected, becaus
 
 ### Very many alerts
 
-A step can raise thousands of alerts, by accident or to hide one among them. ci-guard keeps the details of the first 5,000 different ones, and beyond that of at least 100 of each kind. So many harmless alerts of one kind can't push out a rare one of another. Expected alerts count as kinds of their own.
-
-The summary then says what is missing:
+If a job raises a very large number of alerts, the report keeps the details of some of each kind, and says how many more there were:
 
 ```text
 This report is incomplete.
@@ -114,7 +112,7 @@ This report is incomplete.
 - Not kept: 1240 more credential-access alerts.
 ```
 
-For `kill_on` and the policy server's log, an alert whose details weren't kept counts like any other. Up to `v0.5.1`, this isn't so: only the first 5,000 count, whatever their kind, and the summary doesn't have the numbers.
+All of them count for `kill_on` and the policy server's log.
 
 ## From the policy server
 
@@ -133,5 +131,5 @@ Nothing inside a job can take these back.
 With `source-integrity` under `tetragon`, `source-changed` says which program changed a file that git had checked out. Formatters and code generators have good reasons to do that, so check whether the program and the file fit together.
 
 - It covers every work tree that git fills in the job's workspace after ci-guard started, and submodules. Files that git doesn't track don't count. Neither do changes that git makes in the step that checked them out.
-- Naming the program starts a few seconds after the checkout and covers up to 10,000 files and folders. Other changes are found by comparing the files with git's index every 30 seconds and at the end. Such an alert has no program.
-- A program that changes many files gets 20 alerts, and then one that says "more files". The same goes for `action-changed`.
+- The alert names the program if ci-guard saw the change happen. It finds other changes by comparing the files with git's index, regularly and at the end, and such an alert has no program.
+- A program that changes many files gets an alert for the first ones, and then one that says "more files". The same goes for `action-changed`.

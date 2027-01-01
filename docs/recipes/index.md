@@ -57,7 +57,3 @@ In repositories created, renamed or transferred after July 15, 2026, the subject
 ## Without a policy server
 
 Save the policy as [`.github/ci-policy.yml`](../guides/repository-policy.md) on the repository's default branch, without `match`. If the repository has other workflows, put it under [`jobs`](../guides/repository-policy.md#give-jobs-their-own-rules) instead, for example as `build.yml/*`. If a recipe has a policy for each job, make an entry for each, such as `release.yml/publish`. The workflow then uses `georgejenkins/ci-guard`, and needs `id-token: write` only if it logs in somewhere with it. In [standalone mode](../guides/standalone.md), `maximum-policy.yml` has to allow the same hosts.
-
-## How they are tested
-
-Every change to a recipe runs on GitHub's `ubuntu-24.04` runners, in monitor mode and in enforce mode, with a small project for each. The test fails if a step fails, if there is an alert, or if anything is blocked that the page doesn't mention. Steps that publish or deploy run with a login that isn't valid, or are replaced by requests that the service refuses. So the hosts are tested, but not the result. If a recipe has two jobs, the test runs the one that publishes, or for Pages the one that builds.

@@ -6,7 +6,7 @@ nav_order: 6
 
 # Set a maximum without a server
 
-[Each repository can have its own policy](repository-policy.md), and nothing limits what it allows. With your own copy of the action, you can: in standalone mode, no repository gets more than a maximum policy that you choose. There is still no event history, no alert for new destinations or programs, and nothing outside the VM notices a job that runs without ci-guard. For those, use a [policy server](policy-server.md).
+[Each repository can have its own policy](repository-policy.md), and nothing limits what it allows. With your own copy of the action, you can: in standalone mode, no repository gets more than a maximum policy that you choose. For an event history, alerts for new destinations and programs, and a check from outside the VM that jobs run with ci-guard, use a [policy server](policy-server.md).
 
 ## Set it up
 

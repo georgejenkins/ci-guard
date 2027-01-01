@@ -7,7 +7,7 @@ nav_order: 16
 # Azure
 
 {: .note }
-> Only the login is tested, with an invalid account. The policy is in monitor mode. After a run, compare it with what [`ci-guard suggest`](../guides/enforce.md#2-suggest-a-policy) prints, and then set `mode: enforce`.
+> This policy starts in monitor mode, because the hosts depend on your account and its services. After a run, compare it with what [`ci-guard suggest`](../guides/enforce.md#2-suggest-a-policy) prints, and then set `mode: enforce`.
 
 ## Trust only this job
 

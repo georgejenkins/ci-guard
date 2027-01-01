@@ -7,7 +7,7 @@ nav_order: 15
 # Google Cloud
 
 {: .note }
-> Not tested with a real project: the test uses an invalid token, so Google refuses each request. The policy is in monitor mode. After a run, compare it with what [`ci-guard suggest`](../guides/enforce.md#2-suggest-a-policy) prints, and then set `mode: enforce`.
+> This policy starts in monitor mode, because the hosts depend on your project and its services. After a run, compare it with what [`ci-guard suggest`](../guides/enforce.md#2-suggest-a-policy) prints, and then set `mode: enforce`.
 
 ## Trust only this job
 

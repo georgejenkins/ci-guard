@@ -57,8 +57,7 @@ To see what a job sends before you block anything, use `mode: monitor` with `tls
 ## Limits
 
 - It runs on GitHub-hosted Ubuntu 24.04 and 26.04 runners with x64 processors. Other runners get a warning and no monitoring.
-- On those runners, the rules run inside the VM. Enforce mode takes away every known way to become root, and fails the job if one is left. A kernel exploit would still get past it. See the [security model](docs/concepts/security-model.md).
-- A GitHub App in an organization, pull requests from forks, and GitHub's own firewall haven't been tried with the real service yet.
+- On those runners, the rules run inside the VM. Enforce mode removes root access from the job, and fails the job if it finds a way that is still open. The [security model](docs/concepts/security-model.md) explains what that means for valuable secrets.
 
 ## Security
 
@@ -66,4 +65,4 @@ To see what a job sends before you block anything, use `mode: monitor` with `tls
 
 ## Development
 
-[Development](docs/development.md) says how to test and build it.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to test and build it.

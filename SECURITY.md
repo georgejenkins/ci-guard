@@ -22,10 +22,10 @@ Only the [latest release](https://github.com/georgejenkins/ci-guard/releases/lat
 
 ## Check a release
 
-Workflows use a release by the ID of its commit. From `v0.5.1` on, every file in a release's `dist/` also has an [attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations), which says that this repository's `release` workflow built it. Check all of them in a clone of the release:
+Workflows use a release by the ID of its commit. Every file in a release's `dist/` also has an [attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations), which says that this repository's `release` workflow built it. Check all of them in a clone of the release, with its version instead of `v1.2.3`:
 
 ```console
-$ git clone --depth 1 --branch v0.5.1 https://github.com/georgejenkins/ci-guard
+$ git clone --depth 1 --branch v1.2.3 https://github.com/georgejenkins/ci-guard
 $ cd ci-guard
 $ for file in dist/*; do
     gh attestation verify "$file" --repo georgejenkins/ci-guard \
@@ -36,7 +36,7 @@ $ git rev-parse HEAD
 
 If no line says "Not verified", use the commit ID that the last command prints. The attestations don't cover `action.yml` and `config.json`. Both are short, so read them.
 
-The build is reproducible too. With [Go and Node.js](docs/development.md), this builds the files again from the release's own source, and lists those that differ:
+The build is reproducible too. With [Go and Node.js](CONTRIBUTING.md), this builds the files again from the release's own source, and lists those that differ:
 
 ```console
 $ scripts/build-dist.sh && git diff --stat --exit-code dist

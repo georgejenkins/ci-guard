@@ -72,7 +72,7 @@ Every field that is present must match the job. All but `job` come from its iden
 
 - For a pull request, the ref is `refs/pull/<number>/merge`. Use `@refs/pull/*`.
 - If a job could match two policies, the server refuses the whole set. The order of files never matters. If one policy for a workflow has `job`, the others for it need `job` too.
-- GitHub's identity token doesn't have the job's ID. The agent tells the server, before the job's first step, and the server never changes its answer. This needs ci-guard `v0.4.0` or later in the job and on the server. If the rules depend on the job, the server refuses older agents.
+- GitHub's identity token doesn't have the job's ID. The agent tells the server, before the job's first step, and the server never changes its answer.
 
 ### `jobs`
 
@@ -132,23 +132,18 @@ https:
 
 [See what a job requests](../examples/network.md#see-what-a-job-requests) shows what the summary then has.
 
-It changes nothing in enforce mode, and blocks nothing in monitor mode. Query strings, headers and bodies are never recorded. The certificates are made for this job only, and their key never leaves the gateway. This needs ci-guard `v0.5.0` or later. Older releases ignore the field in a central policy, and don't accept it in a repository's own file.
+It changes nothing in enforce mode, and blocks nothing in monitor mode. Query strings, headers and bodies are never recorded. The certificates are made for this job only, and their key never leaves the gateway.
 
 These connections work as usual, but stay encrypted. The summary lists them with the reason:
 
 - **A Java that the job downloads**, because it has its own list of certificates. The runner's own versions are read. You can [point another one to the system's list](enforce-mode.md#java), and then it is read too.
 - **Containers that a step starts, image builds and Docker itself.** Steps in a job with `container:` are covered.
 - **Servers with a certificate that the VM doesn't trust**, such as a company's internal one, and servers that ask for the program's own certificate.
-- **Programs that rejected ci-guard's certificate before.** Nobody can know this in advance, so a program's first such connection fails. ci-guard then leaves the later ones alone. A program that accepted the certificate for some hosts can fail once for each host where it doesn't. If that breaks a step, put the host under `dns`.
+- **Programs that don't accept ci-guard's certificate.** The first such connection fails, and ci-guard then leaves the later ones alone. If that breaks a step, put the host under `dns`.
 
 [Troubleshooting](../troubleshooting.md#a-connection-stayed-encrypted) has every reason, and what to do. Traffic over HTTP/3 doesn't go through the proxy and isn't read either.
 
 A repository's own file can turn this on where the platform team hasn't, but can't turn it off.
-
-Up to `v0.5.1`, two things are different:
-
-- On some hosted runners, requests to `api.github.com` are missing. GitHub has a DNS server and a proxy for that host on the VM, and connections inside the VM are left out. Newer versions give programs the host's real address instead.
-- A program that opens several connections at once, and closes those that it doesn't need, can be taken for one that rejects the certificate. Its later connections to that host then stay encrypted.
 
 ### `tetragon`
 
@@ -187,18 +182,17 @@ privileges: { user_namespaces: false }
 - A script needs both itself and its interpreter in the list, unless a step hands it to the interpreter, as in `bash script.sh`.
 - The runner's own programs, which include the Node.js that runs actions, and ci-guard can always run.
 - Programs in containers and in image builds aren't covered.
-- This and the [settings for the kernel](#parts-of-the-kernel) need ci-guard `v0.2.0` or later. The policy server refuses older ones for such a policy.
 
 `ci-guard suggest --programs` writes a list [from earlier runs](../guides/enforce.md#limit-the-programs-too). [The examples](../examples/programs.md) show lists, and what happens to a program that isn't in one.
 
-What a list can't do:
+To make a list strong:
 
-- **Interpreters run any script.** If `bash`, `python3` or `node` can run, so can everything that is written for it.
-- **Folders that steps can write to** can get any program. `validate` warns about these, such as `~/`, `/tmp` and `/opt/hostedtoolcache`.
-- **In a user namespace, a step can put its own program at an allowed path**, such as `/usr/bin/git`. Set `user_namespaces: false` too.
-- **The dynamic loader** runs any file that it is given. If `allow` covers it, as `/usr/*` does, there is an alert, but the file runs. You can deny `/lib64/ld-linux-x86-64.so.2`. `ldd` then fails too, and other programs aren't affected.
+- **Name single programs or narrow folders.** Leave out interpreters that the job doesn't need, such as `python3`, because they run any script.
+- **Leave out folders that steps can write to**, such as `~/`, `/tmp` and `/opt/hostedtoolcache`. `validate` warns about these.
+- **Set `user_namespaces: false`**, so that what is at a path can't be exchanged.
+- **Deny `/lib64/ld-linux-x86-64.so.2`** if `allow` covers `/usr/*`. `ldd` then doesn't work.
 
-So a list stops tools that a build never needs, and most malware that brings its own program. A careful attacker can use what the build itself uses.
+A list stops tools that a build never needs, and malware that brings its own program.
 
 ### Parts of the kernel
 
@@ -209,7 +203,7 @@ Holes in the kernel are a way to become root, and many were in parts that builds
 | `user_namespaces` | Creating a user namespace. Chrome needs `--no-sandbox` then. `bwrap`, `unshare -U` and rootless Podman don't work. |
 | `rare_kernel_features` | `io_uring`, and sockets other than Unix, IPv4, IPv6, netlink and packet ones, such as `AF_ALG` and `AF_VSOCK` |
 
-GitHub's `ubuntu-24.04` image already limits user namespaces through AppArmor: `unshare -Ur` fails there without ci-guard too. There are known ways around that limit, so set `user_namespaces: false` if your build doesn't need them.
+GitHub's `ubuntu-24.04` image already limits user namespaces through AppArmor: `unshare -Ur` fails there without ci-guard too. Set `user_namespaces: false` as well if your build doesn't need them.
 
 `docker build` isn't affected, because BuildKit doesn't run as part of a step. In containers, [Docker's default profile](https://docs.docker.com/engine/security/seccomp/) already refuses user namespaces and, in current versions, `io_uring`.
 
@@ -291,10 +285,7 @@ These are for `credentials` and `expected_alerts`. [`programs`](#programs) has i
 | `/opt/acme/bin/acme` | This path only |
 | `/opt/acme/*`, `~/tools/*`, `*/acme/bin/*` | Every program below such a folder |
 
-A program can have any name, and a step can put one at most paths. So these lists are good against mistakes and careless thieves, not careful ones.
-
-{: .note }
-> `credentials` and `expected_alerts` need ci-guard `v0.2.0` or later, and `risky_settings` needs `v0.3.0` or later. The action of an older one ignores them, and its policy server refuses the file.
+Programs are matched by name or path, and not by their content.
 
 ## Hostnames
 
@@ -327,27 +318,12 @@ GitHub's runner needs these, so a policy can't remove them:
 - `objects.githubusercontent.com`, `objects-origin.githubusercontent.com`
 - `github-releases.githubusercontent.com`, `github-registry-files.githubusercontent.com`, `release-assets.githubusercontent.com`
 - The storage accounts that GitHub publishes for logs, artifacts and caches
-- `hosted-compute-*.githubapp.com` and `glb-*-public-internal.githubapp.com`, which GitHub's own services on hosted runners report to. GitHub doesn't document these. They were seen on its runners.
+- `hosted-compute-*.githubapp.com` and `glb-*-public-internal.githubapp.com`, which GitHub's own services on hosted runners report to
 
 `github.com` and `api.github.com` are always there too, with limits. A job can read anything, which includes `git fetch`, but write only to its own repository. This stops a build from pushing secrets to another repository or a gist. To change the limits, list the host under `https`, and that entry replaces them. Listing it under `dns` doesn't lift them.
 
 {: .warning }
 > `POST /graphql` on `api.github.com` reaches every repository that the token can. No path rule limits it.
-
-## The VM's clock (`chronyd`)
-
-Ubuntu keeps its clock right with a service named `chronyd`, which asks time servers on UDP port 123. Enforce mode closes that port for every program, and no policy can open it. So on some GitHub-hosted runners, the job summary has rows like these under **Blocked**:
-
-| Step | Program | Destination | Reason |
-| --- | --- | --- | --- |
-| VM service | `chronyd` | `185.125.190.56:123` UDP | Only DNS and ports 80 and 443 are open. |
-| VM service | `chronyd` | `169.254.169.123:123` UDP (internal) | The VM's own network is closed. |
-
-- **They are harmless.** They don't come from your job, raise no alert and don't fail it. The clock runs on, but isn't corrected during the job.
-- **There is nothing to add to the policy.** A time server under `dns` can be looked up, but port 123 stays closed.
-- **They don't show in every run.** They were seen on runners in Amazon's cloud, and not on those in Azure. GitHub chooses where a job runs.
-
-If a row with port 123 names a step instead of **VM service**, your job sent it. Check it like any other blocked connection.
 
 ## The strict default
 

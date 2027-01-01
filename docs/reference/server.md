@@ -62,7 +62,7 @@ A later request for the same job gets the same policy, whatever it contains and 
 | Path in `--data` | Content | Kept for |
 | --- | --- | --- |
 | `bindings/` | The policy that each job was given | 60 days |
-| `events/` | What each job did, one file per job | 60 days, up to 8 MB per job. Beyond that only alerts. |
+| `events/` | What each job did, one file per job | 60 days, up to about 8 MB per job. If a job does more than that, alerts come first. |
 | `baselines/` | The destinations and programs that each workflow uses | 60 days after its last run |
 | `policies.json` | The last good central policies, for when their repository can't be read | Until the next good set |
 

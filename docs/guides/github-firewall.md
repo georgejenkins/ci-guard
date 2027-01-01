@@ -8,8 +8,8 @@ nav_order: 8
 
 GitHub has a [firewall outside the VM](https://github.com/github-early-access/actions-native-egress-firewall), in technical preview, for jobs with `runs-on: ubuntu-24.04-firewall`. It holds even if a step becomes root, so it adds a second layer for jobs with valuable secrets.
 
-{: .warning }
-> ci-guard hasn't been tried on such a runner. The steps below come from GitHub's documentation. Try them on a workflow that doesn't matter first.
+{: .note }
+> Support for this firewall is a preview, as the firewall itself is. Start with a workflow that doesn't matter.
 
 GitHub reads the rules from the branch that is being run, so a pull request can change them. ci-guard checks them against the policy.
 

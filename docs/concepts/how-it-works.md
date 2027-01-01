@@ -19,9 +19,9 @@ nav_order: 1
 ## What happens in a job
 
 1. The action's setup runs before the first step, if it is listed first. It unpacks the agent, checks its SHA-256 and starts it as a system service.
-2. The agent downloads Tetragon v1.8.0, checks its SHA-256 and starts it.
+2. The agent downloads Tetragon, checks its SHA-256 and starts it.
 3. The agent gets the policy: from the policy server with the job's identity token, or without a server from the repository's default branch, through GitHub's API. The action tells it the workflow and the job's ID. No step has run yet, so none can claim to be another job.
-4. It starts the gateway with that policy. In monitor mode with [`tls_visibility`](../reference/policy-file.md#tls_visibility), the gateway makes the job a certificate authority of its own. It connects to each server as the program would, passes everything on unchanged, and reads the requests on the way. If GitHub has its own proxy for `api.github.com` on the VM, as on some hosted runners, programs get the host's real address instead, so these requests are read too.
+4. It starts the gateway with that policy. In monitor mode with [`tls_visibility`](../reference/policy-file.md#tls_visibility), the gateway makes the job a certificate authority of its own. It connects to each server as the program would, passes everything on unchanged, and reads the requests on the way.
 5. In enforce mode, it removes root access from the job, puts a filter in front of Docker, and checks that no known way to become root is left. It gives Tetragon the policy's rules for programs, files and the kernel. The kernel then refuses what they rule out before it happens, so nothing has to react in time. BuildKit starts with the first image build, in its own network that leads only to the gateway.
 6. While the job runs, every 10 seconds the agent makes sure that events still arrive, that the gateway answers, and that the firewall refuses what it should. It reports this to the policy server and sends it what is new.
 7. At the end, the action reads the agent's report and writes the summary. In enforce mode, a failure of ci-guard fails the job.
@@ -52,7 +52,7 @@ The policy server does the same for programs: once five runs of a workflow have 
 - The runner's own Node.js never counts, because GitHub's VMs keep it in different folders.
 - Those in containers and image builds are kept apart from those that steps start themselves.
 - A changed build often starts something new, so expect this alert after such a change. Something that starts from `/tmp`, or a shell below a tool that never used one, deserves a closer look.
-- The path says nothing about the content. A program that was replaced by another at the same path isn't new.
+- Programs are compared by path, and not by their content.
 
 ## How a job proves which one it is
 

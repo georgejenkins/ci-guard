@@ -85,7 +85,7 @@ func checkVM() error {
 	case runtime.GOOS != "linux":
 		return errors.New("only Linux runners are supported")
 	case !tetragon.Supported(runtime.GOARCH):
-		return fmt.Errorf("%s runners aren't supported yet", runtime.GOARCH)
+		return fmt.Errorf("%s runners aren't supported", runtime.GOARCH)
 	}
 	if _, err := os.Stat("/sys/kernel/btf/vmlinux"); err != nil {
 		return errors.New("this runner's kernel has no type information (BTF), which Tetragon needs")

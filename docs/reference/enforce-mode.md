@@ -14,7 +14,6 @@ What a job can and can't do while its policy is in enforce mode.
 | --- | --- |
 | DNS queries for names that the policy lists, those that the runner needs, and what these are an alias for | Answered |
 | DNS queries for other names | "No such name" |
-| DNS queries to GitHub's own DNS server on the VM, which some hosted runners have | Answered by a server outside the VM, under the same rules. So programs get the real address of `api.github.com`, and not that of GitHub's proxy. |
 | Connections to ports 80 and 443 for allowed names | Allowed. The proxy reads the name from the request and resolves it itself, so an allowed name can't be paired with another address. |
 | Requests to hosts under `https` | Allowed if the method and path match. The proxy decrypts them with a certificate made for this job. |
 | Requests that aren't allowed | Status 403 with the header `X-Ci-Guard: blocked`, or a failed TLS handshake for hosts that aren't decrypted |

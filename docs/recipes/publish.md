@@ -11,7 +11,7 @@ Both recipes use trusted publishing: the registry accepts the job's identity, so
 Tools and packages by others run in the `build` job, which can't publish. The `publish` job only uploads the result. Two things keep them apart:
 
 - **A GitHub environment.** Every step of `build` can request an identity too. The registry refuses it, because only `publish` has the environment. [Set it up](index.md#jobs-that-log-in-or-publish) before the first release.
-- **A policy for each job.** Only the one for `publish` allows uploads. This needs ci-guard `v0.4.0` or later.
+- **A policy for each job.** Only the one for `publish` allows uploads.
 
 A malicious step in `build` can still change the package itself. If you require an approval for the environment, someone can look at the artifact first.
 

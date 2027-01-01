@@ -42,8 +42,6 @@ permissions:
   contents: read
 ```
 
-This needs ci-guard `v0.4.0` or later. Older releases don't look for the file, and only monitor.
-
 ## Give jobs their own rules
 
 Tests may need containers, while the job that publishes should reach one host and nothing else. Under `jobs`, write what differs for a job:

@@ -41,7 +41,7 @@ Pinning actions to a commit, lock files and code review decide which code gets i
 | Changes an action that a later step uses | An alert | Blocked, with an alert |
 | Sets a variable or adds a program that later steps use | An alert | An alert |
 | Downloads another program, such as a miner | The host and the program are in the summary | Blocked if the host isn't in the policy. A [list of programs](examples/programs.md) stops others too. |
-| Hides a program, by running it from memory or deleting its file | An alert | Blocked, with an alert. [One way](reference/alerts.md#hidden-programs) only raises the alert. |
+| Hides a program, by running it from memory or deleting its file | An alert | Blocked [in most cases](reference/alerts.md#hidden-programs), with an alert |
 | Becomes root through `sudo` or a container | Not blocked | Blocked, unless the policy allows it |
 | Changes source files before they are compiled | An alert, with [`source-integrity`](examples/files.md#notice-changed-source-files) | The same |
 | Changes the repository's policy in a pull request | No effect on its own run | The same |
@@ -49,7 +49,7 @@ Pinning actions to a commit, lock files and code review decide which code gets i
 
 ## Real attacks
 
-These happened. ci-guard hasn't been run against the malware itself, but its tests use the same techniques on GitHub's runners.
+These happened. ci-guard's tests use the same techniques on GitHub's runners.
 
 ### A popular action was changed: tj-actions, March 2025
 
@@ -85,9 +85,9 @@ That was a Windows server, where ci-guard doesn't run. For the same trick in a j
 
 - It doesn't tell good code from bad. It limits what any code can do.
 - A step can still send data to hosts that the policy allows, and write to the job's log. Keep policies narrow.
-- On GitHub's runners, the rules run inside the VM. Enforce mode closes the known ways to become root, but a hole in the kernel could still get past it.
+- On GitHub's runners, the rules run inside the VM, and not outside it.
 - It doesn't replace pinned actions, short-lived credentials and few `permissions`. They leave less to steal.
 
-[The security model](concepts/security-model.md) has the details.
+[The security model](concepts/security-model.md) explains what this means for valuable secrets.
 
 [Monitor your first job](get-started.md){: .btn .btn-primary }

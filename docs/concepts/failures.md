@@ -21,7 +21,7 @@ A closed network still lets GitHub's runner report the result.
 
 In monitor mode, the kernel removes the redirects when the gateway stops. Lookups then go straight to their servers again, and the summary says what is missing.
 
-The end of the job is checked by a part of the action that runs as the job's own user. A step can tamper with that part, but not with the network rules or the policy server.
+To detect from outside the VM that something stopped ci-guard, use a [policy server](../guides/policy-server.md) with a GitHub App.
 
 ## Outside the job
 

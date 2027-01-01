@@ -219,7 +219,7 @@ export function get(resource: string, socketPath = agentSocket, timeout = 30_000
 /** Returns why this runner can't be monitored, or undefined if it can. */
 export async function unsupported(platform: string, arch: string, root = '/'): Promise<string | undefined> {
   if (platform !== 'linux') return 'only Linux runners are supported'
-  if (arch !== 'x64') return `${arch} runners aren't supported yet`
+  if (arch !== 'x64') return `${arch} runners aren't supported`
   if (await inContainer(root)) {
     if (await exists(path.join(root, dockerSocket))) return undefined
     return "this container can't reach the VM's Docker socket"

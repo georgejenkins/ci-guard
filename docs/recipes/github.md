@@ -59,7 +59,7 @@ jobs:
 ```
 {% endraw %}
 
-The policy for `release`. A policy for one job needs ci-guard `v0.4.0` or later.
+The policy for `release`:
 
 ```yaml
 version: 1

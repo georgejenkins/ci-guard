@@ -83,4 +83,3 @@ A short example for each feature: the part of the policy, a step of a workflow, 
 
 - Names such as `example-org` and the numbers stand for your own.
 - Unless an example says otherwise, its policy is in enforce mode. In monitor mode the alerts are the same, but nothing is blocked.
-- Each step that is followed by a table runs on a hosted runner when ci-guard is tested, and the test checks that the job summary has these rows.

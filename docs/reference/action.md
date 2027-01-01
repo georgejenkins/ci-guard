@@ -53,7 +53,6 @@ In both modes, DNS queries go through ci-guard:
 - Queries for `HTTPS` and `SVCB` records get an empty answer. Those records can send a client to another address or hide the name it connects to. Clients work without them.
 - If a DNS server can't be reached, the program gets a "server failure" answer instead of a network error.
 
-- In enforce mode, and in monitor mode with [`tls_visibility`](policy-file.md#tls_visibility), programs get the real address of a host for which GitHub has a proxy on the VM, such as `api.github.com` on some hosted runners. Up to `v0.5.1`, this is only so in enforce mode.
 
 What else changes depends on the policy:
 

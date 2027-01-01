@@ -33,11 +33,10 @@ A step marked "(likely)" was matched by time and not by its processes.
 ## What it leaves out
 
 - Anything before its setup runs: job setup, starting service containers, building container actions, and the setup of actions listed before it.
-- Connections to `127.0.0.1`.
+- Connections inside the VM, such as to `127.0.0.1`. On some hosted runners, these include [requests to `api.github.com`](../troubleshooting.md#requests-to-apigithubcom-are-missing).
 - Lookups that a program encrypts, such as DNS over HTTPS. The connection itself is listed.
 - Connections that fail before a packet is sent, for example because there is no route.
-- In monitor mode without [`tls_visibility`](policy-file.md#tls_visibility), connections to `api.github.com` on some hosted runners. GitHub's DNS server on the VM leads to a proxy there, and connections inside the VM are left out. The lookup is listed, and the end of the summary [says so](#names-that-lead-to-the-vm-itself). With `tls_visibility`, ci-guard gives programs the real address, as in enforce mode. Up to `v0.5.1`, these connections are missing with `tls_visibility` too, and the summary doesn't say so.
-- Entries beyond a limit. The first lines of the summary then say that [the report is incomplete](../troubleshooting.md#the-report-is-incomplete). For alerts, the limit is [5,000 different ones](alerts.md#very-many-alerts).
+- A part of what very large jobs do. The first lines of the summary then say that [the report is incomplete](../troubleshooting.md#the-report-is-incomplete).
 
 In monitor mode without a policy, the hostname beside an address is one that the same program or step looked up. Many names can share an address, and a program can connect for a different one, so it isn't proof.
 
@@ -52,7 +51,7 @@ So that a path is the same in each run, versions, commit IDs and random names in
 | `/opt/hostedtoolcache/node/24.11.0/x64/bin/node` | `/opt/hostedtoolcache/node/*/x64/bin/node` |
 | `/tmp/go-build2517291/b001/exe/main` | `/tmp/go-build*/b*/exe/main` |
 
-A job's record has at most 5,000 entries. If that isn't enough, the summary says that some are missing.
+The record of a very large job can be incomplete. The summary then says so.
 
 A program that a step loads into a process that already runs, such as a script that `node` reads by itself, isn't started and so isn't listed.
 
@@ -61,7 +60,7 @@ A program that a step loads into a process that already runs, such as a script t
 Environment variables, request headers, bodies and query strings are never collected. ci-guard reads what steps write to `GITHUB_ENV` to find [risky settings](alerts.md#risky-settings), and keeps only the names of those. Secrets in program arguments are removed on the runner, before anything is kept or sent.
 
 {: .warning }
-> Some secrets can't be recognized: a short one passed as a plain argument, such as `./deploy.sh hunter2`, about half of the random keys with 16 characters, and 1 in 450 of those with 20. With 32 characters it is fewer than 1 in 10,000. Pass secrets in variables or files.
+> Short or unusual secrets may not be recognized in arguments. Pass secrets in variables or files.
 
 ## The report as JSON
 
@@ -87,7 +86,7 @@ The agent serves these on the socket `/run/ci-guard/agent.sock`. Any process in 
 | `gaps` | What may be missing, as sentences |
 | `steps` | `index`, `name` and `start` of each step |
 | `connections` | `protocol`, `address`, `port`, `hosts`, `internal`, `blocked`, `count`, `first` |
-| `lookups` | `name`, `types`, `result`, `found`, `inside`, `allowed`, `blocked`, `count`, `first` |
+| `lookups` | `name`, `types`, `result`, `found`, `inside`, `allowed`, `blocked`, `count`, `first`. `inside` is `true` if the name led to the VM itself, so that connections to it aren't listed. |
 | `requests` | `host`, `address`, `port`, `method`, `path`, `blocked`, `reason`, `unread`, `count`, `first`. `method` and `path` are only there if the request was read, and `unread` says why it wasn't although the policy asks for it. |
 | `programs` | `started_by`, `count`, `first` |
 | `alerts` | `name`, `chain`, `high`, `detail`, `blocked`, `count`, `first` |
@@ -110,19 +109,3 @@ $ jq -r '.requests[] | select(.method | IN("GET", "HEAD", null) | not) | [.progr
 /usr/bin/gh	POST	api.github.com/gists
 /usr/bin/curl	POST	upload.example.com/files
 ```
-
-### Names that lead to the VM itself
-
-In `lookups`, `inside` is `true` if the program was told that the name is the VM itself, such as `127.0.0.2`. Connections to it are then left out. Versions up to `v0.5.1` don't have this field. On hosted runners where GitHub has its own proxy for `api.github.com`, it looks like this without `tls_visibility`:
-
-```json
-{"steps":[1],"source":"step","method":"process","program":"/usr/bin/gh","name":"api.github.com","types":["A"],"result":"NOERROR","found":true,"inside":true,"count":1,"first":"2026-12-31T02:27:11Z","allowed":null,"blocked":false}
-```
-
-**What this report covers**, at the end of the summary, then has this line:
-
-```text
-Connections to api.github.com are left out too, because a DNS server on the VM said that it is the VM itself. On some hosted runners, GitHub has a proxy for api.github.com there.
-```
-
-To see these requests, set `tls_visibility: true` in the policy.

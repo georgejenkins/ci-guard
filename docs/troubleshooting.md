@@ -21,14 +21,14 @@ The table **Blocked** in the job summary names the step, the program, the host a
 | It isn't HTTPS | Something other than TLS was sent to port 443. |
 | It doesn't name a host | The program connected without a server name. Update it, or use the host's name instead of its address. |
 
-Rows with **VM service** and `chronyd` come from [the VM's clock](reference/policy-file.md#the-vms-clock-chronyd) and not from your job. You can ignore them.
+Rows with **VM service** and `chronyd` come from the service that sets the VM's clock, and not from your job. They are harmless, and the policy needs no change. If a row with port 123 names a step instead, check it like any other.
 
 These show under **Allowed, but failed**:
 
 | Reason | What to do |
 | --- | --- |
 | The program didn't accept ci-guard's certificate | The program has its own certificate list. See [Certificates](reference/enforce-mode.md#certificates). In monitor mode with [`tls_visibility`](reference/policy-file.md#tls_visibility), this happens once per program, or once per host if it accepts the certificate for others. Its later connections work. |
-| The program closed the connection without a request, probably because of ci-guard's certificate | The same. Some programs look at the certificate late. It can also be a program that only tests whether it can connect. Up to `v0.5.1`, it can also be one that opens several connections at once and closes those that it doesn't need. |
+| The program closed the connection without a request, probably because of ci-guard's certificate | The same. Some programs look at the certificate late. It can also be a program that only tests whether it can connect. |
 | The host's address isn't allowed | The name leads to a private address. |
 
 ### A connection stayed encrypted
@@ -58,7 +58,13 @@ Most of these can't reach a host under `https` in enforce mode, so look at the r
 
 ### Requests to `api.github.com` are missing
 
-On some hosted runners, GitHub has a DNS server and a proxy for `api.github.com` on the VM, and connections inside the VM are left out. The end of the summary [says so](reference/job-summary.md#names-that-lead-to-the-vm-itself). Set [`tls_visibility: true`](reference/policy-file.md#tls_visibility) to see them, with a version after `v0.5.1`. In enforce mode they are always listed.
+On some hosted runners, GitHub has a proxy for `api.github.com` on the VM, and connections inside the VM aren't listed. The end of the summary then says:
+
+```text
+Connections to api.github.com are left out too, because a DNS server on the VM said that it is the VM itself. On some hosted runners, GitHub has a proxy for api.github.com there.
+```
+
+Set [`tls_visibility: true`](reference/policy-file.md#tls_visibility) in the policy to see these requests. In enforce mode they are always listed.
 
 ### Pushing to another repository fails
 
@@ -97,7 +103,7 @@ For GitHub's API, do the same with `api.github.com` and paths such as `/repos/ex
 | Message | What to do |
 | --- | --- |
 | `This job is not monitored: …` | The message gives the reason, such as an unsupported runner. The job goes on. |
-| `only Linux runners are supported`, `arm64 runners aren't supported yet` | ci-guard can't enforce the job's policy there. Leave it out of this job. |
+| `only Linux runners are supported`, `arm64 runners aren't supported` | ci-guard can't enforce the job's policy there. Leave it out of this job. |
 | `the policy server can't be reached` | Check the server and its address in `config.json`. GitHub-hosted runners must be able to reach it. The agent tried for 60 seconds. |
 | `the policy server refused: …` | See [below](#the-policy-server-refuses-a-job). |
 | `whether this repository has a policy of its own can't be read` | Add `contents: read` under `permissions`. If the message says that a limit is used up, the repository's jobs [made too many API requests](concepts/failures.md#outside-the-job) in the last hour. |
@@ -116,7 +122,7 @@ The first lines of the summary name the policy and the reason.
 | --- | --- |
 | `No central policy matches this job.` | Compare [`match`](reference/policy-file.md#match) with the job. A pull request has another ref than its branch. In the server's log, `policy bound` has the job's `workflow_ref` and event. |
 | `This job can't get an identity token.` | Add `id-token: write` under `permissions`. Pull requests from forks can't have it. |
-| `Nothing is blocked`, although the repository has a policy | The file has to be on the default branch, and the workflow needs ci-guard `v0.4.0` or later. |
+| `Nothing is blocked`, although the repository has a policy | The file has to be on the default branch. If it is, use the latest release of ci-guard in the workflow. |
 | Another [entry](reference/policy-file.md#jobs) than you expected, or none | The first lines of the summary name it. `ci-guard validate` warns about entries for jobs that don't exist. |
 | `Requested in this repository's own policy, but not applied` | The central policy doesn't allow these. Ask the platform team to add them. |
 
@@ -131,10 +137,10 @@ The server's log has `"msg":"request refused"` with the reason:
 | `this server doesn't serve the repository's owner` | Add the owner's numeric ID with `--owner-id`. |
 | `the identity token isn't valid` | Usually `server` in `config.json` differs from `--audience`. They must be the same, also in a trailing slash. |
 | `the GitHub App has no access to the repository` | Install the App on the repository. |
-| `there are rules for single jobs of this workflow, but this release of the action doesn't say which job it is in` | Use ci-guard `v0.4.0` or later in the workflow. |
+| `there are rules for single jobs of this workflow, but this release of the action doesn't say which job it is in` | Use the latest release of ci-guard in the workflow. |
 | `the job isn't running` | A finished job, or a copy of its token, asked for a policy. |
 | `GitHub hasn't confirmed that the job is running` | GitHub's API is slow or down, or the App lacks the Actions (read) permission. |
-| `this release of the action doesn't know the policy's rules…` | Use a newer release of ci-guard in the workflow, or remove `programs`, `user_namespaces` and `rare_kernel_features` from the policy. |
+| `this release of the action doesn't know the policy's rules…` | Use the latest release of ci-guard in the workflow. |
 | `loading central policies` | The server has no valid set yet. The message names the file and the line. |
 
 ## The report is incomplete
@@ -144,8 +150,8 @@ The summary lists the reasons under **This report is incomplete**. Common ones:
 | Message | Meaning |
 | --- | --- |
 | `N events of this job never reached the policy server.` | The server was down at the end of the job. The job summary still has them. |
-| `The job raised more alerts than the agent keeps, …` | The first 5,000 different ones are kept, and at least 100 of each kind. `kill_on` and the policy server's log treat the others like any other. |
+| `The job raised more alerts than the agent keeps, …` | The details of some alerts are missing. All of them still count for `kill_on` and the policy server's log. |
 | `Not kept: N more … alerts.` | How many alerts of one kind are missing. See [Very many alerts](reference/alerts.md#very-many-alerts) for an example. |
-| `Tetragon lost N events.` | The job did more at once than could be recorded. Some rows may be missing. N can include events that no row needs. Up to `v0.5.1`, events that were lost because the agent was slow don't count. |
+| `Tetragon lost N events.` | The job did more at once than could be recorded. Some rows may be missing. |
 | `Encrypted requests are not read, although the policy says so. …` | ci-guard couldn't prepare the job for [`tls_visibility`](reference/policy-file.md#tls_visibility), so the report has only hosts. The job itself isn't affected. |
 | `Monitoring stopped working before the end of the job.` | Look for a `tampering` alert. If there is none, the runner may have been out of memory. |
