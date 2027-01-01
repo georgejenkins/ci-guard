@@ -119,7 +119,7 @@ Almost every connection is encrypted, so without this field a report in monitor 
 | `true` | Hosts under `https`, `github.com` and `api.github.com`, which are the ones that enforce mode decrypts |
 | `all` | Every host, except those under `dns` and those that [GitHub's runner needs](#hosts-that-every-job-can-reach) |
 
-It changes nothing in enforce mode, and blocks nothing in monitor mode. Query strings, headers and bodies are never recorded. The certificates are made for this job only, and their key never leaves the gateway. This needs a release after `v0.4.0`. Older ones ignore the field in a central policy, and don't accept it in a repository's own file.
+It changes nothing in enforce mode, and blocks nothing in monitor mode. Query strings, headers and bodies are never recorded. The certificates are made for this job only, and their key never leaves the gateway. This needs ci-guard `v0.5.0` or later. Older releases ignore the field in a central policy, and don't accept it in a repository's own file.
 
 These connections work as usual, but stay encrypted. The summary lists them with the reason:
 
