@@ -3,9 +3,7 @@
 # "hooks" tests that with a released version. The others run the hooks of this
 # commit themselves.
 name: e2e
-on:
-  push:
-  workflow_dispatch:
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:

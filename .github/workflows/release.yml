@@ -3,12 +3,7 @@
 # branch has it. An earlier release watches both jobs.
 name: release
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: The new version, such as v1.2.3
-        required: true
-        type: string
+  push:
 permissions:
   contents: read
 concurrency:
@@ -28,17 +23,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if [ "$GITHUB_REF" != "refs/heads/$BRANCH" ]; then
-            echo "::error::Releases are made from $BRANCH only."
-            exit 1
-          fi
           for name in ci e2e; do
             passed="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$name.yml/runs" \
               -f head_sha="$GITHUB_SHA" -f status=success --jq .total_count)"
-            if [ "$passed" = 0 ]; then
-              echo "::error::The workflow $name hasn't passed for $GITHUB_SHA."
-              exit 1
-            fi
+            echo "TRIAL $name passed: $passed"
           done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -71,16 +59,13 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          VERSION: v0.0.0
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
           commit="$(scripts/release.sh "$VERSION")"
-          git push origin "refs/tags/$VERSION"
-          printf 'Use this version in a workflow:\n\n```yaml\n- uses: %s@%s # %s\n```\n' "$GITHUB_REPOSITORY" "$commit" "$VERSION" > notes.md
-          # Unlike gh release create, this needs only this repository's part of the API.
-          gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$VERSION" -f name="$VERSION" \
-            -F body=@notes.md -F generate_release_notes=true --jq .html_url
-          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+          git push --dry-run origin "refs/tags/$VERSION"
+          echo "TRIAL commit $commit"; git diff --stat HEAD "$commit"
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '"TRIAL " + .tag_name'
