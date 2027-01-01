@@ -115,6 +115,8 @@ type events struct {
 	// sees. It has to hear from the agent before that, or it closes the network.
 	ready  chan struct{}
 	handle func(gateway.Event)
+	// trusts answers the gateway's questions.
+	trusts func(client, server netip.AddrPort) bool
 
 	mu      sync.Mutex
 	conn    net.Conn // nil while there is no connection
@@ -151,10 +153,25 @@ func (e *events) read(ctx context.Context, socket string) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	questions := make(chan *gateway.Question, 100)
+	defer close(questions)
+	go func() {
+		for q := range questions {
+			e.say(q.Answer(e.trusts(q.Client, q.Server)))
+		}
+	}()
 	for dec := json.NewDecoder(bufio.NewReader(conn)); ; {
 		var ev gateway.Event
 		if err := dec.Decode(&ev); err != nil {
 			return err
+		}
+		if q := ev.Question; q != nil {
+			select {
+			case questions <- q:
+			default:
+				e.say(q.Answer(false))
+			}
+			continue
 		}
 		if ev.Sync == "" {
 			e.handle(ev)
@@ -199,11 +216,18 @@ func (e *events) sync(ctx context.Context) error {
 // network has to close.
 func (e *events) beat() {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	line := gateway.Alive
 	if e.shut {
 		line = gateway.Close
 	}
+	e.mu.Unlock()
+	e.say(line)
+}
+
+// say sends a line to the gateway if there is a connection.
+func (e *events) say(line string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if e.conn != nil {
 		fmt.Fprintln(e.conn, line)
 	}

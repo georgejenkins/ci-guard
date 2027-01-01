@@ -166,7 +166,7 @@ func TestReadInReport(t *testing.T) {
 	}
 	request(curl, "10.0.0.4:5002", "api.github.com", "POST", "/gists", "")
 	request(curl, "10.0.0.4:5003", "api.github.com", "GET", "/meta", "")
-	request(java, "10.0.0.4:5004", "repo.maven.apache.org", "", "", "Java has its own list of certificates")
+	request(java, "10.0.0.4:5004", "repo.maven.apache.org", "", "", "this Java program has its own list of certificates")
 	request(java, "10.0.0.4:5005", "", "", "", "the program doesn't name a host")
 	md := m.Report(sec(40)).Markdown()
 	for _, want := range []string{
@@ -177,7 +177,7 @@ func TestReadInReport(t *testing.T) {
 			"| Install | <code>curl</code> | <code>registry&#46;npmjs&#46;org</code> | <code>GET</code> <code>&#47;a</code>, <code>&#47;b</code>, <code>&#47;c</code>, and 1 more ×5 |\n" +
 			"| Install | <code>curl</code> | <code>api&#46;github&#46;com</code> | <code>GET</code> <code>&#47;meta</code> |\n\n",
 		"Connections that stayed encrypted (2)</summary>",
-		"| Test | <code>java</code> | <code>repo&#46;maven&#46;apache&#46;org</code> | Java has its own list of certificates&#46; |\n",
+		"| Test | <code>java</code> | <code>repo&#46;maven&#46;apache&#46;org</code> | This Java program has its own list of certificates&#46; |\n",
 		"| Test | <code>java</code> | <code>unknown</code> | The program doesn&#39;t name a host&#46; |\n",
 	} {
 		if !strings.Contains(md, want) {

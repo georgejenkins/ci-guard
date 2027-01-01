@@ -622,6 +622,14 @@ jobs:
       - name: Tools
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: node e2e/reads.mjs tools
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        with:
+          distribution: corretto
+          java-version: 21
+      - name: Downloaded tools
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/reads.mjs downloaded
       - name: Report
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: |

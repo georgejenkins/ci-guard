@@ -15,17 +15,17 @@ function check(name, ok, detail = '') {
   console.log(`::error title=${name}::${String(detail).slice(0, 3000).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`)
 }
 
+// With Java 8, a program can't be started from its source.
+const java = (home, url, options = '') => `"${home}/bin/javac" -d . "$GITHUB_WORKSPACE/e2e/reads/Get.java" && ${options} "${home}/bin/java" -cp . Get ${url}`
+const versions = Object.entries(process.env).flatMap(([name, home]) => {
+  const version = /^JAVA_HOME_(\d+)_X64$/.exec(name)?.[1]
+  return version && home.startsWith('/usr/lib/jvm/') ? [{ version, home }] : []
+})
+
 // Each has what a program does, and what the report should then say. With
 // request, that is a method, a host and the start of a path. With unread, it is
-// why the connection stays encrypted. The name is that of the program.
-const java = `cat > Get.java <<'E'
-import java.net.URI;
-import java.net.http.*;
-public class Get { public static void main(String[] a) throws Exception {
-  var r = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(a[0])).build(), HttpResponse.BodyHandlers.ofString());
-  if (r.statusCode() != 200) System.exit(1); } }
-E
-java Get.java https://repo1.maven.org/maven2/junit/junit/maven-metadata.xml`
+// why the connection stays encrypted. The name is that of the program. With
+// program, its path has to have that in it.
 const tools = [
   { name: 'curl', run: 'curl -fsS --http1.1 https://example.com/', request: 'GET example.com/' },
   { name: 'curl with HTTP/2', run: 'curl -fsS --http2 https://pypi.org/simple/six/', request: 'GET pypi.org/simple/six/' },
@@ -52,12 +52,22 @@ const tools = [
   { name: 'rustup', run: 'rustup check || [ $? = 100 ]', request: 'GET static.rust-lang.org/' },
   { name: 'sudo', run: 'sudo curl -fsS https://www.rfc-editor.org/rfc/rfc2119.txt', request: 'GET www.rfc-editor.org/rfc/rfc2119.txt' },
   { name: 'apt', run: 'sudo apt-get -qq update', request: 'GET packages.microsoft.com/' },
-  { name: 'java', run: java, host: 'repo1.maven.org', unread: 'Java has its own list of certificates' },
-  { name: 'mvn', run: 'mvn -q -B dependency:get -Dartifact=junit:junit:4.13.2 -Dmaven.repo.local=$PWD/m2', host: 'repo.maven.apache.org', unread: 'Java has its own list of certificates' },
+  // The system's own versions of Java accept the certificate.
+  ...versions.map(({ version, home }) => ({
+    name: `Java ${version}`, program: `/temurin-${version}-`, run: java(home, 'https://repo1.maven.org/maven2/junit/junit/maven-metadata.xml'), request: 'GET repo1.maven.org/maven2/junit/junit/maven-metadata.xml',
+  })),
+  { name: 'Maven', program: '/java', run: 'mvn -q -B dependency:get -Dartifact=junit:junit:4.13.2 -Dmaven.repo.local=$PWD/m2', request: 'GET repo.maven.apache.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar' },
+  { name: 'Gradle', program: '/java', run: 'cp "$GITHUB_WORKSPACE/e2e/reads/build.gradle" . && touch settings.gradle && gradle -q -g $PWD/home download', request: 'GET repo.maven.apache.org/maven2/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar' },
   { name: 'a host under dns', run: 'curl -fsS https://example.net/', host: 'example.net' },
   { name: 'docker pull', run: 'docker pull -q quay.io/prometheus/busybox:latest', host: 'quay.io', unread: 'it comes from another service on the VM, such as Docker' },
   { name: 'docker run', run: 'docker run --rm node:24-alpine node -e \'fetch("https://jsr.io/").then(r => process.exit(r.ok ? 0 : 1))\'', host: 'jsr.io', unread: 'it comes from a container' },
   { name: 'docker build', run: `printf 'FROM node:24-alpine\\nRUN npm view is-even version\\n' > Dockerfile && docker build -q .`, host: 'registry.npmjs.org', unread: 'it comes from a container' },
+  // This runs after actions/setup-java has downloaded a Java with its own list.
+  { name: 'a downloaded Java', downloaded: true, run: java('$JAVA_HOME', 'https://services.gradle.org/versions/current'), host: 'services.gradle.org', unread: 'this Java program has its own list of certificates' },
+  {
+    name: "a downloaded Java with the system's list", downloaded: true, program: '/Java_Corretto_jdk/', request: 'GET plugins.gradle.org/m2/',
+    run: java('$JAVA_HOME', 'https://plugins.gradle.org/m2/', 'JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/etc/ssl/certs/adoptium/cacerts'),
+  },
   // A program with its own list of certificates fails once.
   { name: 'own list', run: 'cat /usr/share/ca-certificates/mozilla/*.crt > ca.crt; ! curl -fsS --cacert ca.crt --capath /nowhere https://letsencrypt.org/ && curl -fsS --cacert ca.crt --capath /nowhere https://letsencrypt.org/', host: 'letsencrypt.org', unread: "the program doesn't accept ci-guard's certificate", fails: true },
   { name: 'own list in Node.js', run: 'env -u NODE_EXTRA_CA_CERTS node "$GITHUB_WORKSPACE/e2e/reads/own-list.mjs"', host: 'www.eff.org', unread: "the program doesn't accept ci-guard's certificate", fails: true },
@@ -75,17 +85,21 @@ function bash(command, cwd) {
   })
 }
 
+// Everything works, one after the other, because some programs look alike.
+async function run(downloaded) {
+  for (const [i, t] of used.entries()) {
+    if (Boolean(t.downloaded) !== downloaded) continue
+    const dir = `${temp}/reads/${i}`
+    mkdirSync(dir, { recursive: true })
+    const start = Date.now()
+    const { code, output } = await bash(t.run, dir)
+    check(`${t.name} (${((Date.now() - start) / 1000).toFixed(1)} s)`, code === 0, `${code}: ${output.slice(-1500)}`)
+  }
+}
+
 const parts = {
-  // Everything works, one after the other, because some programs look alike.
-  async tools() {
-    for (const [i, t] of used.entries()) {
-      const dir = `${temp}/reads/${i}`
-      mkdirSync(dir, { recursive: true })
-      const start = Date.now()
-      const { code, output } = await bash(t.run, dir)
-      check(`${t.name} (${((Date.now() - start) / 1000).toFixed(1)} s)`, code === 0, `${code}: ${output.slice(-1500)}`)
-    }
-  },
+  tools: () => run(false),
+  downloaded: () => run(true),
 
   // Secrets in every part of a request that isn't recorded.
   secrets() {
@@ -118,11 +132,12 @@ const parts = {
     console.log(list.filter(q => q.source !== 'system').map(q => `${q.program}: ${q.line} ${q.unread ?? q.reason ?? ''} x${q.count}`).join('\n'))
     for (const t of used) {
       const found = t.request
-        ? list.find(q => q.line.startsWith(t.request) && q.source !== 'system' && q.steps.length > 0)
+        ? list.find(q => q.line.startsWith(t.request) && q.source !== 'system' && q.steps.length > 0 && (!t.program || q.program.includes(t.program)))
         : list.find(q => q.host === t.host && !q.method && (q.unread ?? '') === (t.unread ?? ''))
       check(`the report has ${t.name}`, found, t.request ?? `${t.host} ${t.unread}`)
       if (!t.request && !t.fails) check(`nothing of ${t.name} was read`, t.name === 'docker build' || !list.some(q => q.host === t.host && q.method), t.host)
     }
+    check('there are several versions of Java', container || versions.length >= 4, versions.length)
     check('no request failed but the one that should', !list.some(q => q.reason && !rejecting.includes(q.host)), JSON.stringify(list.filter(q => q.reason)))
     check('a program that rejects the certificate is shown', container || rejecting.every(h => list.some(q => q.host === h && /ci-guard's certificate/.test(q.reason))))
 

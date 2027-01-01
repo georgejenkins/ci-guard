@@ -25,6 +25,7 @@ import (
 
 	"github.com/georgejenkins/ci-guard/internal/netfilter"
 	"github.com/georgejenkins/ci-guard/internal/policy"
+	"github.com/georgejenkins/ci-guard/internal/resolver"
 )
 
 // ownGroup returns the control group of this process.
@@ -353,7 +354,8 @@ func TestReadListed(t *testing.T) {
 
 func TestRefuses(t *testing.T) {
 	c := &Config{Policy: readPolicy(policy.VisibilityAll), Cgroup: 7}
-	d := newReader(c, nil)
+	java := false
+	d := newReader(c, nil, func(_, _ netip.AddrPort) bool { return java })
 	both := []uint16{tls.VersionTLS13, tls.VersionTLS12}
 	for _, tt := range []struct {
 		group uint64
@@ -372,6 +374,64 @@ func TestRefuses(t *testing.T) {
 		if got := d.refuses(Request{Host: "a.example"}, &tt.hello, "x"); got != tt.want {
 			t.Errorf("%+v: got %q, want %q", tt, got, tt.want)
 		}
+	}
+	java = true
+	d.owner = func(_, _ netip.AddrPort) (uint64, error) { return 7, nil }
+	if got := d.refuses(Request{Host: "a.example"}, &tls.ClientHelloInfo{SupportedVersions: both, Extensions: []uint16{17}}, "x"); got != "" {
+		t.Errorf("Java that accepts the certificate: got %q", got)
+	}
+}
+
+func TestQuestions(t *testing.T) {
+	r, err := resolver.New(resolver.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	g := &gateway{resolver: r, wake: make(chan struct{}, 1), shut: make(chan struct{}, 1), questions: make(map[string]chan bool)}
+	client, server := netip.MustParseAddrPort("10.0.0.4:1"), netip.MustParseAddrPort("192.0.2.1:443")
+	if start := time.Now(); g.ask(client, server) || time.Since(start) > time.Second {
+		t.Error("without a reader, the answer isn't no at once")
+	}
+	a, b := net.Pipe()
+	defer a.Close()
+	go g.stream(t.Context(), b)
+	dec := json.NewDecoder(a)
+	next := func() *Question {
+		var e Event
+		if err := dec.Decode(&e); err != nil || e.Question == nil || e.Question.Client != client || e.Question.Server != server {
+			t.Errorf("got %+v, %v", e, err)
+			return new(Question)
+		}
+		return e.Question
+	}
+	for !func() bool { g.mu.Lock(); defer g.mu.Unlock(); return g.watched }() {
+		time.Sleep(time.Millisecond)
+	}
+	answers := make(chan bool)
+	ask := func() { answers <- g.ask(client, server) }
+	for _, want := range []bool{true, false} {
+		go ask()
+		fmt.Fprintln(a, next().Answer(want))
+		if got := <-answers; got != want {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	}
+	// One that comes too late isn't taken for another's.
+	go ask()
+	late := next()
+	if <-answers {
+		t.Error("no answer counts as yes")
+	}
+	go ask()
+	q := next()
+	fmt.Fprintln(a, late.Answer(true))
+	fmt.Fprintln(a, q.Answer(false))
+	if <-answers {
+		t.Error("the answer to an earlier question was taken")
+	}
+	if len(g.questions) != 0 {
+		t.Errorf("%d answers are still expected", len(g.questions))
 	}
 }
 

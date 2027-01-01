@@ -127,7 +127,7 @@ https:
 // A rule for methods and paths needs to see every request.
 func TestUnread(t *testing.T) {
 	java := request("repo.example.com", "", "", false)
-	java.Request.Unread = "Java has its own list of certificates"
+	java.Request.Unread = "this Java program has its own list of certificates"
 	pinned := request("pinned.example.com", "", "", false)
 	pinned.Request.Reason = "the program didn't accept ci-guard's certificate"
 	got, err := Policy(nil, []Job{{Run: "1", Time: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Events: []monitor.Event{

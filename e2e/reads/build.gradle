@@ -1,0 +1,8 @@
+// A build that only downloads something.
+plugins { id 'java' }
+repositories { mavenCentral() }
+dependencies { implementation 'org.hamcrest:hamcrest:2.2' }
+tasks.register('download') {
+  def files = configurations.runtimeClasspath
+  doLast { assert files.files.size() == 1 }
+}

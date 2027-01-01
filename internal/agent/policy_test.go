@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -367,7 +368,7 @@ func TestEvents(t *testing.T) {
 		accepted <- c
 	}()
 	m := monitor.New(runnerlog.New(), time.Now(), nil)
-	e := &events{ready: make(chan struct{})}
+	e := &events{ready: make(chan struct{}), trusts: func(c, _ netip.AddrPort) bool { return c.Port() == 1 }}
 	if err := e.sync(t.Context()); err != errNoGateway {
 		t.Errorf("got %v", err)
 	}
@@ -405,6 +406,12 @@ func TestEvents(t *testing.T) {
 	enc.Encode(gateway.Event{Sync: id})
 	if err := <-synced; err != nil {
 		t.Fatal(err)
+	}
+	for _, q := range []*gateway.Question{{ID: 1, Client: client, Server: server}, {ID: 2, Client: server, Server: client}} {
+		enc.Encode(gateway.Event{Question: q})
+		if line, err := bufio.NewReader(c).ReadString('\n'); err != nil || line != q.Answer(q.ID == 1)+"\n" {
+			t.Errorf("got %q, %v", line, err)
+		}
 	}
 	r := m.Report(time.Now())
 	data, _ := json.Marshal(r)

@@ -24,6 +24,8 @@ type reader struct {
 	policy *policy.Effective
 	signer *signer
 	owner  func(client, server netip.AddrPort) (uint64, error)
+	// trusts reports whether a Java program accepts the certificates.
+	trusts func(client, server netip.AddrPort) bool
 	roots  *x509.CertPool // the VM's own if nil
 
 	mu sync.Mutex
@@ -56,7 +58,7 @@ const (
 	unreadClient    = "the program doesn't accept ci-guard's certificate"
 	unreadContainer = "it comes from a container"
 	unreadService   = "it comes from another service on the VM, such as Docker"
-	unreadJava      = "Java has its own list of certificates"
+	unreadJava      = "this Java program has its own list of certificates"
 	unreadServer    = "the VM doesn't trust the server's certificate"
 	unreadMutual    = "the server asks for the program's own certificate"
 	unreadOld       = "the program uses an old version of TLS"
@@ -66,9 +68,9 @@ const (
 	unreadOther     = "it isn't HTTP"
 )
 
-func newReader(c *Config, s *signer) *reader {
+func newReader(c *Config, s *signer, trusts func(client, server netip.AddrPort) bool) *reader {
 	return &reader{
-		config: c, policy: c.Policy, signer: s, owner: netfilter.Owner,
+		config: c, policy: c.Policy, signer: s, owner: netfilter.Owner, trusts: trusts,
 		servers: make(map[string]string), clients: make(map[string]*client),
 	}
 }
@@ -156,7 +158,8 @@ func (d *reader) refuses(r Request, hello *tls.ClientHelloInfo, kind string) str
 	switch {
 	case !slices.ContainsFunc(hello.SupportedVersions, func(v uint16) bool { return v == tls.VersionTLS12 || v == tls.VersionTLS13 }):
 		return unreadOld
-	case slices.Contains(hello.Extensions, extensionStatusV2):
+	// A build fails if one of Java's connections does, so this isn't tried.
+	case slices.Contains(hello.Extensions, extensionStatusV2) && !d.trusts(r.Client, r.Server):
 		return unreadJava
 	}
 	d.mu.Lock()

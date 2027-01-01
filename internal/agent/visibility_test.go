@@ -25,11 +25,11 @@ func TestCgroupOf(t *testing.T) {
 		t.Fatal(err)
 	}
 	proc, root := filepath.Join(dir, "proc"), filepath.Join(dir, "cgroup")
-	if got, err := cgroupOf(proc, root, 7); err != nil || got != info.Sys().(*syscall.Stat_t).Ino {
-		t.Errorf("got %d, %v", got, err)
+	if folder, got, err := cgroupOf(proc, root, 7); err != nil || folder != group || got != info.Sys().(*syscall.Stat_t).Ino {
+		t.Errorf("got %s, %d, %v", folder, got, err)
 	}
 	for _, pid := range []int{8, 9, 10} {
-		if got, err := cgroupOf(proc, root, pid); err == nil {
+		if _, got, err := cgroupOf(proc, root, pid); err == nil {
 			t.Errorf("process %d: got %d", pid, got)
 		}
 	}

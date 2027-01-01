@@ -337,6 +337,7 @@ func (a *agent) startNetwork(ctx, startCtx context.Context, setup *Setup) (*gate
 		j = &jobPolicy{policy: &strict}
 	}
 	c := &gateway.Config{Policy: j.policy}
+	java := new(javaTrust)
 	enforce := j.policy != nil && j.policy.Mode == policy.ModeEnforce
 	if enforce {
 		if a.hasDocker && c.Policy.Docker != policy.DockerNone {
@@ -350,8 +351,9 @@ func (a *agent) startNetwork(ctx, startCtx context.Context, setup *Setup) (*gate
 			return nil, errors.Join(policyErr, err)
 		}
 	} else if j.policy != nil && j.policy.TLSVisibility != policy.VisibilityOff {
-		if err := a.readRequests(startCtx, c, setup.Installer); err != nil {
-			c.Authority = nil
+		var err error
+		if java, err = a.readRequests(startCtx, c, setup.Installer); err != nil {
+			c.Authority, java = nil, new(javaTrust)
 			a.problem("Encrypted requests are not read, although the policy says so. The report has only their hosts.")
 			fmt.Fprintln(a.log, "reading encrypted requests:", err)
 		}
@@ -370,7 +372,7 @@ func (a *agent) startNetwork(ctx, startCtx context.Context, setup *Setup) (*gate
 	err := startGateway(startCtx, c, enforce)
 	switch {
 	case err == nil:
-		a.events = &events{ready: make(chan struct{})}
+		a.events = &events{ready: make(chan struct{}), trusts: java.trusts}
 		go a.followGateway(ctx)
 		go a.sayAlive(ctx)
 	case enforce:

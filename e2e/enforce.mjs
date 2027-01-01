@@ -187,6 +187,7 @@ const parts = {
     ),
     Rust: prints(/^ok$/m, `cd "$(mktemp -d)" && echo 'fn main() { println!("ok") }' > m.rs && rustc m.rs && ./m`, 60),
     Java: prints(/^ok$/m, `cd "$(mktemp -d)" && echo 'class M { public static void main(String[] a) { System.out.println("ok"); } }' > M.java && java M.java`, 60),
+    'Java with a limited host': prints(/^(200\n)+$/, `cd "$(mktemp -d)" && for home in /usr/lib/jvm/temurin-*-jdk-*; do "$home/bin/javac" -nowarn -d . "$GITHUB_WORKSPACE/e2e/reads/Get.java" 2> /dev/null && "$home/bin/java" -cp . Get https://example.org/ || exit 1; done`, 60),
     'a Python environment': prints(/^ok$/m, `cd "$(mktemp -d)" && python3 -m venv --without-pip v && v/bin/python -c 'print("ok")'`, 60),
     Chrome: prints(/<body>ok/, `google-chrome --headless --no-sandbox --disable-gpu --user-data-dir="$(mktemp -d)" --dump-dom 'data:text/html,ok'`, 60),
   },

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -65,12 +66,31 @@ type Event struct {
 	Lookup  *resolver.Query `json:"lookup,omitempty"`
 	Request *Request        `json:"request,omitempty"`
 	Packet  *Packet         `json:"packet,omitempty"`
+	// Question has to be answered by the reader.
+	Question *Question `json:"question,omitempty"`
 	// Lost says what is missing from the events.
 	Lost string `json:"lost,omitempty"`
 	// Sync answers a line that the reader sent. Everything that happened
 	// before that line has been sent by then.
 	Sync string `json:"sync,omitempty"`
 }
+
+// Question asks whether the Java program that opened a connection accepts the
+// authority's certificates. The gateway can't look into other programs itself.
+type Question struct {
+	ID     int            `json:"id"`
+	Client netip.AddrPort `json:"client"`
+	Server netip.AddrPort `json:"server"`
+}
+
+// Answer returns the line to send back.
+func (q *Question) Answer(yes bool) string { return fmt.Sprintf("%s%d %t", answer, q.ID, yes) }
+
+const (
+	answer = "answer "
+	// answerTimeout is how long a connection waits for an answer.
+	answerTimeout = 2 * time.Second
+)
 
 // Packet is a packet that was refused because it goes neither to the resolver
 // nor to the proxy.
@@ -120,6 +140,11 @@ type gateway struct {
 	events []Event
 	lost   int
 	wake   chan struct{} // holds a value while there may be events
+	// watched says that there is a reader, and questions are those without an
+	// answer so far.
+	watched   bool
+	questions map[string]chan bool
+	asked     int
 }
 
 // Run filters until ctx ends or something stops working. ready is called once
@@ -127,7 +152,7 @@ type gateway struct {
 func Run(ctx context.Context, c *Config, l net.Listener, ready func(), log io.Writer) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	g := &gateway{config: c, log: log, wake: make(chan struct{}, 1), shut: make(chan struct{}, 1)}
+	g := &gateway{config: c, log: log, wake: make(chan struct{}, 1), shut: make(chan struct{}, 1), questions: make(map[string]chan bool)}
 	defer g.close()
 	if err := g.start(ctx); err != nil {
 		if c.enforce() && g.rules == nil {
@@ -195,7 +220,7 @@ func (g *gateway) start(ctx context.Context) error {
 	r := netfilter.Rules{DNS: g.resolver.Port(), Interface: c.Interface, Containers: c.Containers, Enforce: c.enforce()}
 	// Without anything to block or read, connections are best left alone.
 	if c.enforce() || c.reads() || (c.Policy != nil && len(c.Policy.Blocklist) > 0) {
-		if g.proxy, err = newProxy(c, func(r Request) { g.add(Event{Request: &r}) }); err != nil {
+		if g.proxy, err = newProxy(c, func(r Request) { g.add(Event{Request: &r}) }, g.ask); err != nil {
 			return fmt.Errorf("starting the proxy: %w", err)
 		}
 		r.Proxy = g.proxy.port
@@ -270,6 +295,52 @@ func (g *gateway) add(e Event) {
 	}
 }
 
+// ask asks the reader about a connection. Without an answer, it is no.
+func (g *gateway) ask(client, server netip.AddrPort) bool {
+	ch := make(chan bool, 1)
+	g.mu.Lock()
+	if !g.watched {
+		g.mu.Unlock()
+		return false
+	}
+	g.asked++
+	q := &Question{ID: g.asked, Client: client, Server: server}
+	yes, no := q.Answer(true), q.Answer(false)
+	g.questions[yes], g.questions[no] = ch, ch
+	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		delete(g.questions, yes)
+		delete(g.questions, no)
+	}()
+	g.add(Event{Question: q})
+	select {
+	case got := <-ch:
+		return got
+	case <-time.After(answerTimeout):
+		return false
+	}
+}
+
+// answered takes an answer from the reader.
+func (g *gateway) answered(line string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if ch := g.questions[line]; ch != nil {
+		select {
+		case ch <- strings.HasSuffix(line, " true"):
+		default:
+		}
+	}
+}
+
+func (g *gateway) watch(on bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.watched = on
+}
+
 // take returns the events so far, with a note about any that are missing.
 func (g *gateway) take() []Event {
 	dropped := g.resolver.Dropped()
@@ -311,6 +382,8 @@ func (g *gateway) stream(ctx context.Context, c net.Conn) {
 	defer cancel()
 	unhook := context.AfterFunc(ctx, func() { c.Close() })
 	defer unhook()
+	g.watch(true)
+	defer g.watch(false)
 	go func() {
 		defer cancel()
 		for lines := bufio.NewScanner(c); lines.Scan(); {
@@ -323,7 +396,11 @@ func (g *gateway) stream(ctx context.Context, c net.Conn) {
 				default:
 				}
 			default:
-				g.add(Event{Sync: line})
+				if strings.HasPrefix(line, answer) {
+					g.answered(line)
+				} else {
+					g.add(Event{Sync: line})
+				}
 			}
 		}
 	}()

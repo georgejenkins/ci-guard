@@ -76,7 +76,7 @@ type proxy struct {
 }
 
 // newProxy listens on a free port. In monitor mode, authority may be nil.
-func newProxy(c *Config, record func(Request)) (*proxy, error) {
+func newProxy(c *Config, record func(Request), ask func(client, server netip.AddrPort) bool) (*proxy, error) {
 	p := c.Policy
 	x := &proxy{
 		policy: p, enforce: p.Mode == policy.ModeEnforce, log: record,
@@ -100,7 +100,7 @@ func newProxy(c *Config, record func(Request)) (*proxy, error) {
 		}
 	}
 	if c.reads() {
-		x.reader = newReader(c, x.signer)
+		x.reader = newReader(c, x.signer, ask)
 	}
 	for _, family := range []string{"4", "6"} {
 		l, err := net.Listen("tcp"+family, fmt.Sprintf(":%d", x.port))
