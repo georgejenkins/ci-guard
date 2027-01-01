@@ -62,7 +62,7 @@ const tools = [
   { name: 'docker build', run: `printf 'FROM node:24-alpine\\nRUN npm view is-even version\\n' > Dockerfile && docker build -q .`, host: 'registry.npmjs.org', unread: 'it comes from a container' },
   // These run after actions/setup-java, which took one of the system's versions or
   // downloaded one that has its own list.
-  { name: 'a selected Java', part: 'selected', program: '/temurin-21-', run: java('$JAVA_HOME', 'https://repo1.maven.org/maven2/org/hamcrest/hamcrest/maven-metadata.xml'), request: 'GET repo1.maven.org/maven2/org/hamcrest/hamcrest/maven-metadata.xml' },
+  { name: 'a selected Java', part: 'selected', program: '/Java_Temurin-Hotspot_jdk/21.', run: java('$JAVA_HOME', 'https://repo1.maven.org/maven2/org/hamcrest/hamcrest/maven-metadata.xml'), request: 'GET repo1.maven.org/maven2/org/hamcrest/hamcrest/maven-metadata.xml' },
   { name: 'a downloaded Java', part: 'downloaded', run: java('$JAVA_HOME', 'https://services.gradle.org/versions/current'), host: 'services.gradle.org', unread: 'this Java program has its own list of certificates' },
   {
     name: "a downloaded Java with the system's list", part: 'downloaded', program: '/Java_Corretto_jdk/', request: 'GET plugins.gradle.org/m2/',
