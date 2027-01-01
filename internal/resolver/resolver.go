@@ -53,6 +53,10 @@ type Options struct {
 	// Strict leaves a build no other way to send data. Queries go only to the
 	// VM's own servers, with only a name and a type.
 	Strict bool
+	// Direct asks a server outside the VM too if one on the VM says that a name
+	// is the VM itself. Programs would connect to a proxy there, which nothing
+	// else sees.
+	Direct bool
 
 	servers Servers // the VM's own, unless a test sets others
 }
@@ -61,6 +65,7 @@ const (
 	maxInFlight = 2000
 	maxKnown    = 10000 // aliases
 	udpTimeout  = 10 * time.Second
+	askAgain    = time.Second // programs give up after about five
 	tcpIdle     = 2 * time.Minute
 	maxMessage  = 64 << 10
 )
@@ -161,7 +166,7 @@ var stub = netip.MustParseAddrPort("127.0.0.53:53")
 // instead.
 func (s Servers) Replace(server netip.AddrPort) netip.AddrPort {
 	listed := slices.Contains(s, server)
-	remote := slices.IndexFunc(s, func(a netip.AddrPort) bool { return !a.Addr().IsLoopback() })
+	remote := s.remote()
 	switch {
 	case server == stub, listed && !server.Addr().IsLoopback():
 		return server
@@ -174,6 +179,11 @@ func (s Servers) Replace(server netip.AddrPort) netip.AddrPort {
 		return s[0]
 	}
 	return server
+}
+
+// remote returns the index of the first server outside the VM, or -1.
+func (s Servers) remote() int {
+	return slices.IndexFunc(s, func(a netip.AddrPort) bool { return !a.Addr().IsLoopback() })
 }
 
 // OwnNames returns a function that reports whether a name is the VM's own, with
@@ -226,6 +236,25 @@ func (r *Resolver) decide(msg []byte, q query) (forward, answer []byte, blocked 
 		return q.clean(), nil, false
 	}
 	return msg, nil, false
+}
+
+// direct returns the answer that a program gets from a server on the VM. If that
+// says that a name is the VM itself, it is the one from outside, or the same
+// one if there is none.
+func (r *Resolver) direct(q query, server netip.AddrPort, msg []byte) []byte {
+	remote := r.servers.remote()
+	if !r.Direct || remote < 0 || server == stub || !server.Addr().IsLoopback() || !slices.Contains(r.servers, server) ||
+		!q.plain() || !readAnswer(msg).inside() {
+		return msg
+	}
+	other, err := r.forwardUDP(q.msg, r.servers[remote], askAgain)
+	if err != nil || truncated(other) {
+		return msg
+	}
+	if a := readAnswer(other); len(a.addrs) == 0 || a.inside() {
+		return msg
+	}
+	return other
 }
 
 // learn remembers which names the answer to an allowed query led to.
@@ -407,10 +436,11 @@ func (r *Resolver) handleUDP(msg []byte, client, local netip.AddrPort) []byte {
 	}
 	forward, answer, blocked := r.decide(msg, q)
 	if forward != nil {
-		if answer, err = r.forwardUDP(forward, r.upstream(server)); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		if answer, err = r.forwardUDP(forward, r.upstream(server), udpTimeout); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 			// The program would have seen an error at once.
 			answer = q.failure()
 		}
+		answer = r.direct(q, server, answer)
 	}
 	reply := readAnswer(answer)
 	if forward != nil {
@@ -420,13 +450,13 @@ func (r *Resolver) handleUDP(msg []byte, client, local netip.AddrPort) []byte {
 	return reply.stripped(answer)
 }
 
-func (r *Resolver) forwardUDP(msg []byte, server netip.AddrPort) ([]byte, error) {
-	conn, err := netfilter.DialDNS(r.ctx, udpTimeout, "udp", server.String())
+func (r *Resolver) forwardUDP(msg []byte, server netip.AddrPort, timeout time.Duration) ([]byte, error) {
+	conn, err := netfilter.DialDNS(r.ctx, timeout, "udp", server.String())
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(udpTimeout))
+	conn.SetDeadline(time.Now().Add(timeout))
 	if _, err := conn.Write(msg); err != nil {
 		return nil, err
 	}
@@ -530,8 +560,11 @@ func (r *Resolver) handleTCP(conn net.Conn) {
 			}
 			mu.Lock()
 			q := waiting[messageID(msg)]
-			delete(waiting, messageID(msg))
+			mu.Unlock()
+			msg = r.direct(q, server, msg)
 			reply := readAnswer(msg)
+			mu.Lock()
+			delete(waiting, messageID(msg))
 			r.learn(q, reply)
 			err = writeFrame(conn, reply.stripped(msg))
 			left := len(waiting)

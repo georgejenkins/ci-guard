@@ -167,6 +167,37 @@ func TestLookupsThroughDocker(t *testing.T) {
 	)
 }
 
+// On some hosted runners, api.github.com is a proxy on the VM.
+func TestInside(t *testing.T) {
+	m := newJob(t)
+	curl := Chain{proc(101, "/usr/bin/curl", 11), proc(100, "/usr/bin/bash", 10), worker}
+	look := func(i int, chain Chain, name string, addrs ...string) {
+		f := flow(fmt.Sprintf("127.0.0.1:%d", 4001+i), stub)
+		m.DNSSend(sec(11), chain, f)
+		m.Lookup(lookup1(11, f, name, addrs...))
+	}
+	look(0, curl, "one.example", "192.0.2.1")
+	look(1, curl, "localhost", "127.0.0.1")
+	look(2, curl, "app.localhost", "127.0.0.1")
+	look(3, curl, "both.example", "127.0.0.1", "192.0.2.2")
+	look(4, curl, "missing.example")
+	look(5, Chain{worker, systemd}, "runner.example", "127.0.0.2")
+	const line = "are left out too"
+	if md := m.Report(sec(40)).Markdown(); strings.Contains(md, line) {
+		t.Errorf("got %s", md)
+	}
+	look(6, curl, "api.github.com", "127.0.0.2")
+	r := m.Report(sec(40))
+	if md := r.Markdown(); !strings.Contains(md, "- Connections to <code>api&#46;github&#46;com</code> "+line) {
+		t.Errorf("got %s", md)
+	}
+	for _, l := range r.Lookups {
+		if want := l.Name == "api.github.com" || l.Name == "runner.example"; l.Inside != want {
+			t.Errorf("%s: inside is %v", l.Name, l.Inside)
+		}
+	}
+}
+
 func TestLookupLimits(t *testing.T) {
 	m := newJob(t)
 	chain := Chain{proc(100, "/usr/bin/bash", 10), worker}

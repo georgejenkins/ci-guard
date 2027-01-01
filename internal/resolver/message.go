@@ -31,6 +31,7 @@ type query struct {
 	questions []question
 	// options are the program's limits, or nil if it sent none.
 	options *dnsmessage.ResourceHeader
+	msg     []byte // the whole message
 }
 
 // readQuery returns no questions if the message can't be read.
@@ -44,7 +45,7 @@ func readQuery(msg []byte) query {
 	if err != nil {
 		return query{}
 	}
-	q := query{header: h}
+	q := query{header: h, msg: msg}
 	for _, raw := range list {
 		q.questions = append(q.questions, question{hostname(raw.Name), typeName(raw.Type), raw})
 	}
@@ -226,6 +227,14 @@ func (a *answer) add(addr netip.Addr) {
 		a.addrs = append(a.addrs, addr)
 	}
 }
+
+// inside reports whether every address is the VM itself.
+func (a answer) inside() bool {
+	return len(a.addrs) > 0 && !slices.ContainsFunc(a.addrs, func(ip netip.Addr) bool { return !ip.IsLoopback() })
+}
+
+// truncated reports whether a server left out part of its answer.
+func truncated(msg []byte) bool { return len(msg) < headerSize || msg[2]&2 != 0 }
 
 // targets returns the names that a name leads to.
 func (a answer) targets(name string) (out []string) {

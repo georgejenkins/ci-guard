@@ -242,6 +242,7 @@ func (m *Monitor) reportLookups(r *Report) *hostnames {
 		e := &r.Lookups[i]
 		e.Count += l.count
 		e.Found = e.Found || len(l.addrs) > 0
+		e.Inside = e.Inside || l.inside()
 		e.Blocked = e.Blocked || l.Blocked
 		if l.Type != "" && !slices.Contains(e.Types, l.Type) {
 			e.Types = append(e.Types, l.Type)
@@ -260,6 +261,20 @@ func (m *Monitor) reportLookups(r *Report) *hostnames {
 	}
 	r.Lookups = slices.DeleteFunc(r.Lookups, func(l ReportLookup) bool { return repeats(l) && asked[l.Name] })
 	return names
+}
+
+// inside reports whether a name led only to the VM itself, although it isn't one
+// that always does.
+func (l *lookup) inside() bool {
+	if len(l.addrs) == 0 || !strings.Contains(l.Name, ".") || strings.HasSuffix(l.Name, ".localhost") {
+		return false
+	}
+	for a := range l.addrs {
+		if !a.IsLoopback() {
+			return false
+		}
+	}
+	return true
 }
 
 func repeats(l ReportLookup) bool {
