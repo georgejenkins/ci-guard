@@ -40,17 +40,27 @@ This writes `dist/`, which is what the action runs: the compiled TypeScript, the
 
 GitHub runs an action from the files of a commit, so workflows can only use a release. Once `ci` and `e2e` have passed on `main`, start the `release` workflow there with a new version, such as `v1.2.3`. It does this:
 
-1. It builds `dist/`.
-2. It adds that to a commit of its own on top of `main`, and tags the commit with the version. No branch has the commit.
-3. It publishes a release, which shows the commit ID to use.
+1. It builds `dist/` twice, on two VMs, and stops if the results differ.
+2. It makes an [attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) for the files in `dist/`, which says that this workflow built them.
+3. It adds `dist/` to a commit of its own on top of `main`, and tags the commit with the version. No branch has the commit.
+4. It publishes a release, which shows the commit ID to use.
 
-ci-guard watches its own builds: each job of the `ci` and `release` workflows starts with a released version. The `hooks` job in the `e2e` workflow uses one too. Change the commit in all three after each release.
+ci-guard watches its own builds: each job of the `ci`, `release` and `vulnerabilities` workflows starts with a released version. The `hooks` job in the `e2e` workflow uses one too. Change the commit in all four after each release.
 
 What those jobs can do is in `.github/ci-policy.yml`. It applies to the `e2e` jobs too, which run the hooks of their own commit. ci-guard reads it from `main`, so the `own-policy` job tests a change to it only once that is merged.
 
 ## Use an action
 
 Pin every action to the ID of a commit, with its version as a comment, in the workflows, the examples and these docs. A tag can change without you noticing. CI refuses anything else. `git ls-remote --tags https://github.com/actions/checkout` prints the IDs.
+
+## Update dependencies
+
+Dependabot proposes updates of Go modules, npm packages, actions and container images each week. The rest needs a change by hand:
+
+- Tetragon, in `internal/tetragon/install.go` and `go.mod`, and BuildKit, in `internal/builder/builder.go`. Download the archive and check its SHA-256 first.
+- The actions in `docs/` and `examples/`.
+
+The `vulnerabilities` workflow runs `govulncheck` for each push and once a week.
 
 ## Change these docs
 

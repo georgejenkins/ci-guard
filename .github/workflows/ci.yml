@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: georgejenkins/ci-guard@35f1a141ea17175058c81c15c43c8c82338feb51 # v0.4.0
+      - uses: georgejenkins/ci-guard@7063104122e6d615ca908094b19983d09f80f581 # v0.5.0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -18,6 +18,7 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: go test ./internal/resolver -run '^$' -fuzz FuzzMessages -fuzztime 20s -fuzzminimizetime 1x
+      - run: go test ./internal/gateway -run '^$' -fuzz FuzzStream -fuzztime 20s -fuzzminimizetime 1x
       - run: go test ./internal/policy -run '^$' -fuzz FuzzParse -fuzztime 20s -fuzzminimizetime 1x
       - run: go test ./internal/redact -run '^$' -fuzz FuzzArgs -fuzztime 20s -fuzzminimizetime 1x
       - run: go test ./internal/source -run '^$' -fuzz FuzzIndex -fuzztime 20s -fuzzminimizetime 1x
@@ -31,7 +32,7 @@ jobs:
     timeout-minutes: 10
     permissions: {}
     steps:
-      - uses: georgejenkins/ci-guard@35f1a141ea17175058c81c15c43c8c82338feb51 # v0.4.0
+      - uses: georgejenkins/ci-guard@7063104122e6d615ca908094b19983d09f80f581 # v0.5.0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -43,7 +44,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: georgejenkins/ci-guard@35f1a141ea17175058c81c15c43c8c82338feb51 # v0.4.0
+      - uses: georgejenkins/ci-guard@7063104122e6d615ca908094b19983d09f80f581 # v0.5.0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -70,7 +71,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: georgejenkins/ci-guard@35f1a141ea17175058c81c15c43c8c82338feb51 # v0.4.0
+      - uses: georgejenkins/ci-guard@7063104122e6d615ca908094b19983d09f80f581 # v0.5.0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -90,4 +91,5 @@ jobs:
         working-directory: examples/server
         run: |
           docker compose config --quiet
-          docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 caddy validate --config /etc/caddy/Caddyfile
+          caddy="$(sed -n 's/^ *image: *\(caddy:.*\)$/\1/p' compose.yml)"
+          docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" "${caddy:?}" caddy validate --config /etc/caddy/Caddyfile

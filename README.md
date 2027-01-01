@@ -58,6 +58,10 @@ A policy can also say which programs steps start, switch off parts of the kernel
 - On those runners, the rules run inside the VM. Enforce mode takes away every known way to become root, and fails the job if one is left. A kernel exploit would still get past it. See the [security model](docs/concepts/security-model.md).
 - A GitHub App in an organization, pull requests from forks, and GitHub's own firewall haven't been tried with the real service yet.
 
+## Security
+
+[SECURITY.md](SECURITY.md) says how to report a vulnerability, and how to check a release.
+
 ## Development
 
 [Development](docs/development.md) says how to test and build it.
