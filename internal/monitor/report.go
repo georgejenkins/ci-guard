@@ -182,6 +182,7 @@ func (m *Monitor) report(now time.Time, final bool) *Report {
 	if m.dropped > 0 {
 		r.Gaps = append(r.Gaps, "The agent's memory limit was reached, so later activity was not recorded.")
 	}
+	r.Gaps = append(r.Gaps, m.missingAlerts(final)...)
 	if m.unrecorded > 0 {
 		r.Gaps = append(r.Gaps, "The job started more different programs than the agent keeps, so some are missing.")
 	}
@@ -272,6 +273,26 @@ func (m *Monitor) report(now time.Time, final bool) *Report {
 	return r
 }
 
+// missingAlerts says which alerts aren't in a report. The numbers are only for
+// the last one, because each new text is another event for the policy server. It
+// gets them through AlertCounts before. m.mu must be held.
+func (m *Monitor) missingAlerts(final bool) (out []string) {
+	if len(m.unkept) == 0 {
+		return nil
+	}
+	for k, n := range m.unkept {
+		if s := "Not kept: " + count(n, "more "+k.name+" alert"); !final {
+			continue
+		} else if k.expected {
+			out = append(out, s+" that the policy expects.")
+		} else {
+			out = append(out, s+".")
+		}
+	}
+	slices.Sort(out)
+	return slices.Insert(out, 0, "The job raised more alerts than the agent keeps, so the details of some are missing.")
+}
+
 // eachAlert calls f with each alert that matters, oldest first. m.mu must be
 // held.
 func (m *Monitor) eachAlert(f func(*Alert, ReportOrigin)) {
@@ -331,6 +352,11 @@ func (m *Monitor) AlertCounts() map[string]int {
 			counts[a.Name] += a.Count
 		}
 	})
+	for k, n := range m.unkept {
+		if !k.expected {
+			counts[k.name] += n
+		}
+	}
 	return counts
 }
 

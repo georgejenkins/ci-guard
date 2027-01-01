@@ -115,5 +115,6 @@ The summary lists the reasons under **This report is incomplete**. Common ones:
 | Message | Meaning |
 | --- | --- |
 | `N events of this job never reached the policy server.` | The server was down at the end of the job. The job summary still has them. |
+| `The job raised more alerts than the agent keeps, …` | The first 5,000 different ones are kept, and at least 100 of each kind. A line with `Not kept` says how many more of a kind there were. `kill_on` and the policy server's log treat those like any other. |
 | `Tetragon lost N events.` | The job did more at once than could be recorded. Some rows may be missing. |
 | `Monitoring stopped working before the end of the job.` | Look for a `tampering` alert. If there is none, the runner may have been out of memory. |
