@@ -109,6 +109,9 @@ func TestParseProblems(t *testing.T) {
 		{"numeric tld", Local, "version: 1\ndns: [\"127.1\"]\n", "can't be a number"},
 		{"shared domain", Local, "version: 1\ndns: [\"*.blob.core.windows.net\"]\n", "warning: *.blob.core.windows.net: anyone can create"},
 		{"parent of shared domain", Local, "version: 1\ndns: [\"*.windows.net\"]\n", "warning: *.windows.net: anyone can create"},
+		{"public suffix", Local, "version: 1\ndns: [\"*.co.uk\"]\n", "2:7: warning: *.co.uk: anyone can create names under co.uk"},
+		{"shared domain of the public suffix list", Local, "version: 1\nhttps: [{ host: \"*.fly.dev\" }]\n", "warning: *.fly.dev: anyone can create names under fly.dev"},
+		{"shared domain of AWS", Local, "version: 1\ndns: [\"*.lambda-url.us-east-1.on.aws\"]\n", "under on.aws"},
 		{"duplicate dns", Local, "version: 1\ndns: [a.example, a.example]\n", "warning: a.example is listed twice"},
 		{"dns covered by https", Local, "version: 1\ndns: [a.example]\nhttps: [{ host: a.example }]\n", "2:7: warning: a.example is already covered"},
 		{"duplicate https", Local, "version: 1\nhttps: [{ host: a.example }, { host: a.example }]\n", "combine the entries"},
@@ -180,6 +183,19 @@ func TestParseProblems(t *testing.T) {
 				t.Errorf("policy must be returned only without errors: policy=%v problems=%v", pol, problems)
 			}
 		})
+	}
+}
+
+func TestSharedDomain(t *testing.T) {
+	for base, want := range map[string]string{
+		// Whoever has the domain decides which names are below it.
+		"example.com": "", "example.co.uk": "", "app.fly.dev": "", "internal.example": "", "corp.internal": "", "npmjs.org": "",
+		"co.uk": "co.uk", "com.au": "com.au", "fly.dev": "fly.dev", "onrender.com": "onrender.com", "gitlab.io": "gitlab.io",
+		"on.aws": "on.aws", "github.io": "github.io", "user.github.io": "github.io", "azure.com": "cloudapp.azure.com",
+	} {
+		if got := sharedDomain(base); got != want {
+			t.Errorf("%s: got %q, want %q", base, got, want)
+		}
 	}
 }
 
