@@ -294,7 +294,8 @@ func TestRead(t *testing.T) {
 		if got := dial(0); got == own {
 			t.Error("a later connection got the gateway's certificate too")
 		}
-		expect(t, "unlisted.example", "unlisted.example: "+left, "unlisted.example: "+unreadClient)
+		time.Sleep(spareTimeout + 100*time.Millisecond) // it may still turn out to be a spare one
+		expect(t, "unlisted.example", "unlisted.example: "+unreadClient, "unlisted.example: "+left)
 		// It isn't a rejection if there were requests before.
 		c := w.client(r, false, func(c *tls.Config) { c.CurvePreferences = []tls.CurveID{tls.CurveP256} })
 		if _, _, err := get(t, c, "GET", "https://unlisted.example/a", nil); err != nil {
@@ -311,6 +312,75 @@ func TestRead(t *testing.T) {
 		}
 		expect(t, "GET unlisted.example/a", "unlisted.example", "GET unlisted.example/b")
 	})
+}
+
+// Some programs, such as go get, open several connections at once, use the first
+// that is ready and close the others.
+func TestSpareConnections(t *testing.T) {
+	w := newWorld(t)
+	if w == nil {
+		return
+	}
+	r := startGateway(t, &Config{Policy: readPolicy(policy.VisibilityAll), Cgroup: ownGroup(t)})
+	defer r.stop()
+	config := w.client(r, false, nil).Transport.(*http.Transport).TLSClientConfig
+	dial := func() (conn *tls.Conn, read bool) {
+		t.Helper()
+		conn, err := tls.Dial("tcp", "unlisted.example:443", config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return conn, conn.ConnectionState().PeerCertificates[0].Issuer.CommonName == "ci-guard, for this job only"
+	}
+	use := func(conn *tls.Conn, path string) {
+		t.Helper()
+		defer conn.Close()
+		fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: unlisted.example\r\nConnection: close\r\n\r\n", path)
+		if _, err := io.ReadAll(conn); err != nil {
+			t.Error(err)
+		}
+	}
+	first, _ := dial()
+	spare, _ := dial()
+	another, _ := dial()
+	spare.Close()
+	another.Close()
+	time.Sleep(50 * time.Millisecond) // the gateway sees the spare ones end first
+	use(first, "/a")
+	time.Sleep(200 * time.Millisecond)
+	// A later connection is still read.
+	later, read := dial()
+	if !read {
+		t.Error("the gateway gave up on the program")
+	}
+	use(later, "/b")
+	got := r.requests(t)
+	slices.Sort(got)
+	if want := []string{"GET unlisted.example/a", "GET unlisted.example/b", "unlisted.example", "unlisted.example"}; !slices.Equal(got, want) {
+		t.Errorf("recorded %q, want %q", got, want)
+	}
+}
+
+// What a program surely rejected stays as it is.
+func TestRejections(t *testing.T) {
+	d := newReader(&Config{Policy: readPolicy(policy.VisibilityAll), Cgroup: 7}, nil, nil)
+	d.owner = func(_, _ netip.AddrPort) (uint64, error) { return 7, nil }
+	refuses := func(host string) bool {
+		return d.refuses(Request{Host: host}, &tls.ClientHelloInfo{SupportedVersions: []uint16{tls.VersionTLS13}}, "x") == unreadClient
+	}
+	d.accept("x", "other.example")
+	d.reject("x", "spare.example", false)
+	d.reject("x", "sure.example", true)
+	d.reject("x", "sure.example", false)
+	if !refuses("spare.example") || !refuses("sure.example") || refuses("other.example") {
+		t.Error("a rejection has no effect")
+	}
+	d.takeBack("x", "spare.example")
+	d.takeBack("x", "sure.example")
+	d.takeBack("unknown", "a.example")
+	if refuses("spare.example") || !refuses("sure.example") {
+		t.Error("only a rejection that isn't sure can be taken back")
+	}
 }
 
 func TestReadListed(t *testing.T) {
