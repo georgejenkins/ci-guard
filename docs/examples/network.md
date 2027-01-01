@@ -54,7 +54,7 @@ https:
 - name: Use some tools
   run: |
     npm view is-odd version
-    curl -s -d "$DATA" https://example.com/collect?id=1
+    curl -s -d "$DATA" "https://example.com/collect?id=1"
 ```
 
 **Requests by step** in the summary has those that can send data first:

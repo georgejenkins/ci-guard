@@ -29,6 +29,8 @@ java Get.java https://repo1.maven.org/maven2/junit/junit/maven-metadata.xml`
 const tools = [
   { name: 'curl', run: 'curl -fsS --http1.1 https://example.com/', request: 'GET example.com/' },
   { name: 'curl with HTTP/2', run: 'curl -fsS --http2 https://pypi.org/simple/six/', request: 'GET pypi.org/simple/six/' },
+  // docs/examples/network.md shows this one.
+  { name: 'curl with data', run: 'curl -s -d "$DATA" "https://example.com/collect?id=1"', request: 'POST example.com/collect' },
   { name: 'wget', run: 'wget -qO- https://www.iana.org/domains/reserved', request: 'GET www.iana.org/domains/reserved' },
   { name: 'git', run: 'git clone -q --depth 1 https://gitlab.com/gitlab-org/gitlab-test.git', request: 'POST gitlab.com/gitlab-org/gitlab-test.git/git-upload-pack' },
   { name: 'python', run: `python3 -c 'import urllib.request as r; r.urlopen("https://pypi.org/pypi/six/json")'`, request: 'GET pypi.org/pypi/six/json' },
@@ -61,7 +63,7 @@ const tools = [
   { name: 'own list in Node.js', run: 'env -u NODE_EXTRA_CA_CERTS node "$GITHUB_WORKSPACE/e2e/reads/own-list.mjs"', host: 'www.eff.org', unread: "the program doesn't accept ci-guard's certificate", fails: true },
 ]
 const rejecting = tools.filter(t => t.fails).map(t => t.host)
-const inContainer = ['curl', 'curl with HTTP/2', 'wget', 'git', 'python', 'node', 'npm', 'a host under dns']
+const inContainer = ['curl', 'curl with HTTP/2', 'curl with data', 'wget', 'git', 'python', 'node', 'npm', 'a host under dns']
 const used = tools.filter(t => !container || inContainer.includes(t.name))
 
 function bash(command, cwd) {
