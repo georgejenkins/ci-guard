@@ -303,6 +303,48 @@ func TestExpectedAlerts(t *testing.T) {
 	}
 }
 
+func TestAlertsAreNotCrowdedOut(t *testing.T) {
+	m := newJob(t)
+	e := policy.StrictDefault()
+	e.ExpectedAlerts = []policy.ExpectedAlert{{Alert: policy.AlertRiskySetting, Detail: "expected *", Reason: "a test"}}
+	m.SetPolicy(ReportPolicy{Mode: policy.ModeEnforce}, &e)
+	raised := make(map[string]int)
+	m.OnAlert(func(a ReportAlert) {
+		if a.Expected == "" {
+			raised[a.Name]++
+		}
+	})
+	chain := Chain{proc(101, "/usr/bin/cat", 11), proc(100, "/usr/bin/bash", 10), worker, systemd}
+	alert := func(name, detail string) { m.Alert(sec(12), chain, name, detail, false) }
+	for i := range maxAlerts + reservedAlerts {
+		alert(policy.AlertRiskySetting, fmt.Sprint("expected ", i))
+	}
+	if n := len(m.alerts); n != maxAlerts {
+		t.Fatalf("kept %d alerts", n)
+	}
+	// An alert has a place even if all others of its name were expected.
+	alert(policy.AlertRiskySetting, "another")
+	alert(policy.AlertRunnerMemory, "")
+	for i := range 2 * reservedAlerts {
+		alert(policy.AlertCredentials, fmt.Sprint(i))
+	}
+	counts := m.AlertCounts()
+	for name, want := range map[string]struct{ raised, kept int }{
+		policy.AlertRiskySetting: {1, 1},
+		policy.AlertRunnerMemory: {1, 1},
+		// The agent hears of those without a place too.
+		policy.AlertCredentials: {2 * reservedAlerts, reservedAlerts},
+	} {
+		if raised[name] != want.raised || counts[name] != want.kept {
+			t.Errorf("%s: raised %d and kept %d, want %d and %d", name, raised[name], counts[name], want.raised, want.kept)
+		}
+	}
+	r := m.Report(sec(60))
+	if !slices.ContainsFunc(r.Alerts, func(a ReportAlert) bool { return a.Name == policy.AlertRunnerMemory }) || len(r.Gaps) != 1 {
+		t.Errorf("the report has the gaps %q and %d alerts", r.Gaps, len(r.Alerts))
+	}
+}
+
 func TestLimitsAreReported(t *testing.T) {
 	m := newJob(t)
 	c := step(1, 110, "/usr/bin/nmap")

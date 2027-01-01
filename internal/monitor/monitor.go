@@ -70,6 +70,9 @@ type dockerClient struct {
 const (
 	maxConnections = 50000
 	maxAlerts      = 5000
+	// reservedAlerts of each kind are kept however many others there are, so that
+	// a step can't hide one behind a flood of others.
+	reservedAlerts = 100
 	maxClients     = 20000
 	maxContainers  = 5000
 	maxLineages    = 500000
@@ -100,6 +103,13 @@ type alertKey struct {
 	blocked              bool
 }
 
+// alertKind is what has places of its own among the alerts. Those that the policy
+// expects can't take the places of others with the same name.
+type alertKind struct {
+	name     string
+	expected bool
+}
+
 // Monitor holds a job's activity. It is safe for concurrent use.
 type Monitor struct {
 	log    *runnerlog.Log
@@ -109,6 +119,7 @@ type Monitor struct {
 	mu          sync.Mutex
 	connections map[connectionKey]*Connection
 	alerts      map[alertKey]*Alert
+	kinds       map[alertKind]int // how many alerts of each there are
 	containers  map[string]*Container
 	clients     map[string]*dockerClient // by exec ID
 	lineages    map[int]lineage          // by process ID
@@ -143,6 +154,7 @@ func New(log *runnerlog.Log, start time.Time, runner []int) *Monitor {
 		runner:      runner,
 		connections: make(map[connectionKey]*Connection),
 		alerts:      make(map[alertKey]*Alert),
+		kinds:       make(map[alertKind]int),
 		containers:  make(map[string]*Container),
 		clients:     make(map[string]*dockerClient),
 		lineages:    make(map[int]lineage),
@@ -243,7 +255,8 @@ func (m *Monitor) alert(t time.Time, chain Chain, name, detail string, blocked b
 	}
 }
 
-// addAlert returns the alert if it is new. m.mu must be held.
+// addAlert returns the alert if it is new. One that there is no place for is
+// returned too, because it may have to stop the job. m.mu must be held.
 func (m *Monitor) addAlert(t time.Time, chain Chain, name, detail string, blocked bool) *Alert {
 	key := alertKey{name: name, detail: detail, blocked: blocked}
 	if len(chain) > 0 {
@@ -263,12 +276,15 @@ func (m *Monitor) addAlert(t time.Time, chain Chain, name, detail string, blocke
 		a.Count++
 		return nil
 	}
-	if len(m.alerts) >= maxAlerts {
+	a := &Alert{Time: t, Count: 1, Name: name, Detail: detail, Blocked: blocked, Chain: m.repair(chain)}
+	kind := alertKind{name, m.expected(a) != ""}
+	if len(m.alerts) >= maxAlerts && m.kinds[kind] >= reservedAlerts {
 		m.dropped++
-		return nil
+		return a
 	}
-	m.alerts[key] = &Alert{Time: t, Count: 1, Name: name, Detail: detail, Blocked: blocked, Chain: m.repair(chain)}
-	return m.alerts[key]
+	m.kinds[kind]++
+	m.alerts[key] = a
+	return a
 }
 
 // DockerClient records that a process connected to the Docker daemon.
@@ -393,6 +409,7 @@ func (m *Monitor) SetBaseline(b *Baseline) {
 }
 
 // OnAlert calls f with every later alert that matters, when it is first raised.
+// One that there is no place for can come again.
 func (m *Monitor) OnAlert(f func(ReportAlert)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
