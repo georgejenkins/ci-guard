@@ -16,6 +16,10 @@ updates:
     directory: /action
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    ignore:
+      # These have to match the Node.js that action.yml asks for.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
