@@ -46,6 +46,7 @@ Only the policy server keeps a history of events, raises alerts when a workflow 
 - **You write workflows:** [monitor a job](get-started.md), [write a policy for your repository](guides/repository-policy.md), [get a workflow ready for enforce mode](guides/enforce.md), copy [the recipe for your tools](recipes/index.md), or look up [an error message](troubleshooting.md).
 - **You run CI for others:** [set up the policy server](guides/policy-server.md), then read the [policy file reference](reference/policy-file.md).
 - **You review security:** start with [the attacks it protects against](why.md#attacks-it-protects-against), [what holds and what doesn't](concepts/security-model.md) and [what happens when a part fails](concepts/failures.md). [SECURITY.md](https://github.com/georgejenkins/ci-guard/blob/HEAD/SECURITY.md) says how to check a release and how to report a vulnerability.
+- **You want to know how it is built:** [Architecture](architecture/index.md) describes the parts, and how they intercept what a job does.
 
 ## Before you start
 

@@ -132,7 +132,7 @@ https:
 
 [See what a job requests](../examples/network.md#see-what-a-job-requests) shows what the summary then has.
 
-It changes nothing in enforce mode, and blocks nothing in monitor mode. Query strings, headers and bodies are never recorded. The certificates are made for this job only, and their key never leaves the gateway.
+It changes nothing in enforce mode, and blocks nothing in monitor mode. Query strings, headers and bodies are never recorded. The certificates are made for this job only, and only root can read their key.
 
 These connections work as usual, but stay encrypted. The summary lists them with the reason:
 

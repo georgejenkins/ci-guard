@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 424" role="img" aria-label="The agent takes what happened from Tetragon and the gateway, the steps from the runner&#x27;s log, and the containers from Docker. It removes secrets, finds the program and the step, and compares with the policy. The results are the job summary, alerts and the events on the policy server.">
+  <style>
+    text { font: 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #3b3f45; text-anchor: middle }
+    .t { font-size: 16px; font-weight: 600; fill: #1b1f24 }
+    .r { text-anchor: start }
+    .vm { fill: #f6f8f8; stroke: #9aa5a8; stroke-dasharray: 6 5 }
+    .job { fill: #fff; stroke: #9aa5a8 }
+    .own { fill: #e3f1f0; stroke: #0b6b69 }
+    .no { fill: #fbeae8; stroke: #b3443a }
+    .l { fill: none; stroke: #5b6468; stroke-width: 2; marker-end: url(#a) }
+    .d { stroke: #9aa5a8; stroke-dasharray: 4 5 }
+    .h { fill: #5b6468 }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #d3dadb } .t { fill: #f2f5f5 }
+      .vm { fill: #1b2124; stroke: #6d797d } .job { fill: #15191c; stroke: #6d797d }
+      .own { fill: #12383a; stroke: #62cbc4 } .no { fill: #3b1f1d; stroke: #e08a80 }
+      .l { stroke: #a5b0b3 } .d { stroke: #6d797d } .h { fill: #a5b0b3 }
+    }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="h" d="M0 0 10 5 0 10z"/></marker></defs>
+  <rect class="own" x="8" y="8" width="168" height="96" rx="6"/>
+  <text class="t" x="92" y="42">Tetragon</text>
+  <text x="92" y="63">programs, files,</text>
+  <text x="92" y="82">connections</text>
+  <path class="l" d="M176 56H254"/>
+  <rect class="own" x="8" y="112" width="168" height="96" rx="6"/>
+  <text class="t" x="92" y="146">Gateway</text>
+  <text x="92" y="167">lookups, requests,</text>
+  <text x="92" y="186">refused packets</text>
+  <path class="l" d="M176 160H254"/>
+  <rect class="job" x="8" y="216" width="168" height="96" rx="6"/>
+  <text class="t" x="92" y="250">Runner&#x27;s log</text>
+  <text x="92" y="271">names and process</text>
+  <text x="92" y="290">IDs of steps</text>
+  <path class="l" d="M176 264H254"/>
+  <rect class="job" x="8" y="320" width="168" height="96" rx="6"/>
+  <text class="t" x="92" y="354">Docker</text>
+  <text x="92" y="375">names and start</text>
+  <text x="92" y="394">times of containers</text>
+  <path class="l" d="M176 368H254"/>
+  <rect class="vm" x="256" y="8" width="208" height="408" rx="8"/>
+  <text class="t" x="360" y="36">Agent</text>
+  <rect class="own" x="270" y="56" width="180" height="62" rx="6"/>
+  <text class="t" x="360" y="83">Remove secrets</text>
+  <text x="360" y="104">before anything else</text>
+  <path class="l" d="M360 118V144"/>
+  <rect class="own" x="270" y="146" width="180" height="62" rx="6"/>
+  <text class="t" x="360" y="173">Find the program</text>
+  <text x="360" y="194">by its source port</text>
+  <path class="l" d="M360 208V234"/>
+  <rect class="own" x="270" y="236" width="180" height="62" rx="6"/>
+  <text class="t" x="360" y="263">Find the step</text>
+  <text x="360" y="284">by its parent processes</text>
+  <path class="l" d="M360 298V324"/>
+  <rect class="own" x="270" y="326" width="180" height="62" rx="6"/>
+  <text class="t" x="360" y="353">Compare</text>
+  <text x="360" y="374">with the policy</text>
+  <rect class="job" x="544" y="56" width="168" height="72" rx="6"/>
+  <text class="t" x="628" y="88">Job summary</text>
+  <text x="628" y="109">for each step</text>
+  <path class="l" d="M464 92H542"/>
+  <rect class="job" x="544" y="180" width="168" height="72" rx="6"/>
+  <text class="t" x="628" y="212">Alerts</text>
+  <text x="628" y="233">can stop the job</text>
+  <path class="l" d="M464 216H542"/>
+  <rect class="own" x="544" y="304" width="168" height="72" rx="6"/>
+  <text class="t" x="628" y="336">Policy server</text>
+  <text x="628" y="357">keeps the history</text>
+  <path class="l" d="M464 340H542"/>
+</svg>

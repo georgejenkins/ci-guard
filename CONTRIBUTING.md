@@ -11,6 +11,8 @@ You need Go 1.27, and Node.js 24 for the action.
 | `examples/` | Complete files to copy: workflows, policies, and a setup for the policy server |
 | `docs/` | [The documentation](https://georgejenkins.github.io/ci-guard/) |
 
+[Architecture](docs/architecture/index.md) describes the parts, and says [where the code of each one is](docs/architecture/index.md#where-the-code-is).
+
 ## Test
 
 ```console
@@ -80,6 +82,7 @@ Describe what the latest release does:
 - What changed between versions goes into the release notes.
 - What ci-guard can't stop goes into [the security model](docs/concepts/security-model.md#what-it-cant-stop). Other pages link there.
 - What is tested, planned or missing goes into issues, and not into the docs.
+- How the parts work together goes into [Architecture](docs/architecture/index.md). Its diagrams are SVG files in `docs/assets/` that follow the reader's light or dark setting.
 
 In `docs/examples/`, a step that is followed by a table is a test: the `examples` job in the `e2e` workflow runs the step, and checks that the job summary has the rows of that table. If a step needs something from the policy, add it to `e2e/examples/policy.yml` or `settings.yml` too.
 

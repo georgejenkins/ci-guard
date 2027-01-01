@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 392" role="img" aria-label="A program&#x27;s traffic reaches the kernel&#x27;s firewall. DNS queries go to the gateway&#x27;s DNS server, and connections to ports 80 and 443 to its proxy, which pass on what the policy allows. In enforce mode, everything else is refused. Tetragon records which program made each connection.">
+  <style>
+    text { font: 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #3b3f45; text-anchor: middle }
+    .t { font-size: 16px; font-weight: 600; fill: #1b1f24 }
+    .r { text-anchor: start }
+    .vm { fill: #f6f8f8; stroke: #9aa5a8; stroke-dasharray: 6 5 }
+    .job { fill: #fff; stroke: #9aa5a8 }
+    .own { fill: #e3f1f0; stroke: #0b6b69 }
+    .no { fill: #fbeae8; stroke: #b3443a }
+    .l { fill: none; stroke: #5b6468; stroke-width: 2; marker-end: url(#a) }
+    .d { stroke: #9aa5a8; stroke-dasharray: 4 5 }
+    .h { fill: #5b6468 }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #d3dadb } .t { fill: #f2f5f5 }
+      .vm { fill: #1b2124; stroke: #6d797d } .job { fill: #15191c; stroke: #6d797d }
+      .own { fill: #12383a; stroke: #62cbc4 } .no { fill: #3b1f1d; stroke: #e08a80 }
+      .l { stroke: #a5b0b3 } .d { stroke: #6d797d } .h { fill: #a5b0b3 }
+    }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="h" d="M0 0 10 5 0 10z"/></marker></defs>
+  <rect class="job" x="8" y="142" width="128" height="68" rx="6"/>
+  <text class="t" x="72" y="172">Program</text>
+  <text x="72" y="193">in any step</text>
+  <rect class="own" x="8" y="300" width="128" height="68" rx="6"/>
+  <text class="t" x="72" y="330">Tetragon</text>
+  <text x="72" y="351">records who</text>
+  <path class="l" d="M72 210V298"/>
+  <rect class="own" x="192" y="24" width="96" height="344" rx="6"/>
+  <text class="t" x="240" y="190">Firewall</text>
+  <text x="240" y="211">in the</text>
+  <text x="240" y="230">kernel</text>
+  <path class="l" d="M136 176H190"/>
+  <rect class="vm" x="404" y="8" width="164" height="264" rx="8"/>
+  <text class="t" x="486" y="34">Gateway</text>
+  <rect class="own" x="418" y="52" width="136" height="68" rx="6"/>
+  <text class="t" x="486" y="92">DNS server</text>
+  <rect class="own" x="418" y="180" width="136" height="68" rx="6"/>
+  <text class="t" x="486" y="220">Proxy</text>
+  <rect class="no" x="418" y="300" width="136" height="68" rx="6"/>
+  <text class="t" x="486" y="330">Refused</text>
+  <text x="486" y="351">in enforce mode</text>
+  <path class="l" d="M288 86H416"/>
+  <text x="346" y="76">port 53</text>
+  <path class="l" d="M288 214H416"/>
+  <text x="346" y="204">ports 80, 443</text>
+  <path class="l" d="M288 334H416"/>
+  <text x="346" y="324">other ports</text>
+  <rect class="job" x="612" y="52" width="100" height="68" rx="6"/>
+  <text class="t" x="662" y="82">DNS</text>
+  <text x="662" y="103">of the VM</text>
+  <rect class="job" x="612" y="180" width="100" height="68" rx="6"/>
+  <text class="t" x="662" y="210">Hosts</text>
+  <text x="662" y="231">allowed</text>
+  <path class="l" d="M554 86H610"/>
+  <path class="l" d="M554 214H610"/>
+</svg>

@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 548" role="img" aria-label="On the job&#x27;s VM, steps and containers run on the Linux kernel. The kernel&#x27;s hooks report to Tetragon, and its firewall sends connections to the gateway, which passes them on to allowed hosts. The agent takes events from both, gives them the policy, and talks to the action&#x27;s hooks and to the policy server outside the VM.">
+  <style>
+    text { font: 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #3b3f45; text-anchor: middle }
+    .t { font-size: 16px; font-weight: 600; fill: #1b1f24 }
+    .r { text-anchor: start }
+    .vm { fill: #f6f8f8; stroke: #9aa5a8; stroke-dasharray: 6 5 }
+    .job { fill: #fff; stroke: #9aa5a8 }
+    .own { fill: #e3f1f0; stroke: #0b6b69 }
+    .no { fill: #fbeae8; stroke: #b3443a }
+    .l { fill: none; stroke: #5b6468; stroke-width: 2; marker-end: url(#a) }
+    .d { stroke: #9aa5a8; stroke-dasharray: 4 5 }
+    .h { fill: #5b6468 }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #d3dadb } .t { fill: #f2f5f5 }
+      .vm { fill: #1b2124; stroke: #6d797d } .job { fill: #15191c; stroke: #6d797d }
+      .own { fill: #12383a; stroke: #62cbc4 } .no { fill: #3b1f1d; stroke: #e08a80 }
+      .l { stroke: #a5b0b3 } .d { stroke: #6d797d } .h { fill: #a5b0b3 }
+    }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="h" d="M0 0 10 5 0 10z"/></marker></defs>
+  <rect class="vm" x="8" y="8" width="500" height="532" rx="8"/>
+  <text class="t" x="258" y="36">The job&#x27;s VM</text>
+  <rect class="own" x="24" y="56" width="124" height="68" rx="6"/>
+  <text class="t" x="86" y="86">Action</text>
+  <text x="86" y="107">hooks in the job</text>
+  <rect class="job" x="180" y="56" width="136" height="68" rx="6"/>
+  <text class="t" x="248" y="86">Steps</text>
+  <text x="248" y="107">and containers</text>
+  <rect class="own" x="356" y="56" width="136" height="68" rx="6"/>
+  <text class="t" x="424" y="86">Docker filter</text>
+  <text x="424" y="107">and BuildKit</text>
+  <rect class="job" x="180" y="176" width="312" height="88" rx="6"/>
+  <text class="t" x="336" y="199">Linux kernel</text>
+  <rect class="own" x="196" y="212" width="128" height="38" rx="6"/>
+  <text x="260" y="236">Hooks</text>
+  <rect class="own" x="348" y="212" width="128" height="38" rx="6"/>
+  <text x="412" y="236">Firewall</text>
+  <rect class="own" x="180" y="328" width="144" height="68" rx="6"/>
+  <text class="t" x="252" y="358">Tetragon</text>
+  <text x="252" y="379">sees and stops</text>
+  <rect class="own" x="348" y="328" width="144" height="68" rx="6"/>
+  <text class="t" x="420" y="358">Gateway</text>
+  <text x="420" y="379">DNS and web proxy</text>
+  <rect class="own" x="24" y="456" width="468" height="68" rx="6"/>
+  <text class="t" x="258" y="486">Agent</text>
+  <text x="258" y="507">gets the policy, matches events to steps, raises alerts</text>
+  <rect class="job" x="560" y="328" width="152" height="68" rx="6"/>
+  <text class="t" x="636" y="358">Allowed hosts</text>
+  <text x="636" y="379">on the internet</text>
+  <rect class="own" x="560" y="456" width="152" height="68" rx="6"/>
+  <text class="t" x="636" y="486">Policy server</text>
+  <text x="636" y="507">optional</text>
+  <path class="l" d="M316 90H354"/>
+  <path class="l" d="M248 124V174"/>
+  <path class="l" d="M424 124V174"/>
+  <path class="l" marker-start="url(#a)" d="M260 252V326"/>
+  <text class="r" x="268" y="298">events</text>
+  <path class="l" d="M412 252V326"/>
+  <text class="r" x="420" y="298">traffic</text>
+  <path class="l" d="M492 362H558"/>
+  <path class="l" marker-start="url(#a)" d="M252 398V454"/>
+  <text class="r" x="260" y="431">rules, events</text>
+  <path class="l" marker-start="url(#a)" d="M396 398V454"/>
+  <text class="r" x="404" y="431">policy, events</text>
+  <path class="l" marker-start="url(#a)" d="M86 126V454"/>
+  <text class="r" x="94" y="298">starts it,</text>
+  <text class="r" x="94" y="317">reads the</text>
+  <text class="r" x="94" y="336">report</text>
+  <path class="l" marker-start="url(#a)" d="M494 490H558"/>
+</svg>

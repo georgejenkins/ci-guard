@@ -65,4 +65,4 @@ To see what a job sends before you block anything, use `mode: monitor` with `tls
 
 ## Development
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to test and build it.
+[Architecture](docs/architecture/index.md) describes its parts and how they work together. [CONTRIBUTING.md](CONTRIBUTING.md) says how to test and build it.

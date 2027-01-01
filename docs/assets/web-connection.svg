@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 498" role="img" aria-label="In enforce mode, the proxy reads the name of the host that a connection is for. If the policy doesn&#x27;t list it, the connection is refused. A host under dns is passed on still encrypted. A host under https is decrypted, and each request is passed on only if the policy allows its method and path.">
+  <style>
+    text { font: 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #3b3f45; text-anchor: middle }
+    .t { font-size: 16px; font-weight: 600; fill: #1b1f24 }
+    .r { text-anchor: start }
+    .vm { fill: #f6f8f8; stroke: #9aa5a8; stroke-dasharray: 6 5 }
+    .job { fill: #fff; stroke: #9aa5a8 }
+    .own { fill: #e3f1f0; stroke: #0b6b69 }
+    .no { fill: #fbeae8; stroke: #b3443a }
+    .l { fill: none; stroke: #5b6468; stroke-width: 2; marker-end: url(#a) }
+    .d { stroke: #9aa5a8; stroke-dasharray: 4 5 }
+    .h { fill: #5b6468 }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #d3dadb } .t { fill: #f2f5f5 }
+      .vm { fill: #1b2124; stroke: #6d797d } .job { fill: #15191c; stroke: #6d797d }
+      .own { fill: #12383a; stroke: #62cbc4 } .no { fill: #3b1f1d; stroke: #e08a80 }
+      .l { stroke: #a5b0b3 } .d { stroke: #6d797d } .h { fill: #a5b0b3 }
+    }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="h" d="M0 0 10 5 0 10z"/></marker></defs>
+  <rect class="job" x="232" y="8" width="256" height="64" rx="6"/>
+  <text class="t" x="360" y="36">Connection to port 443</text>
+  <text x="360" y="57">redirected by the firewall</text>
+  <path class="l" d="M360 72V102"/>
+  <rect class="own" x="232" y="104" width="256" height="64" rx="6"/>
+  <text class="t" x="360" y="132">Read the host&#x27;s name</text>
+  <text x="360" y="153">from the start of the TLS handshake</text>
+  <path class="l" d="M232 136H112V214"/>
+  <path class="l" d="M360 168V214"/>
+  <path class="l" d="M488 136H608V214"/>
+  <text x="112" y="236">not in the policy</text>
+  <text x="360" y="236">under dns</text>
+  <text x="608" y="236">under https</text>
+  <path class="l" d="M112 246V278"/>
+  <path class="l" d="M360 246V278"/>
+  <path class="l" d="M608 246V278"/>
+  <rect class="no" x="8" y="280" width="208" height="64" rx="6"/>
+  <text class="t" x="112" y="308">Refused</text>
+  <text x="112" y="329">the handshake fails</text>
+  <rect class="own" x="256" y="280" width="208" height="64" rx="6"/>
+  <text class="t" x="360" y="308">Left encrypted</text>
+  <text x="360" y="329">the host is all it sees</text>
+  <rect class="own" x="504" y="280" width="208" height="64" rx="6"/>
+  <text class="t" x="608" y="308">Decrypted</text>
+  <text x="608" y="329">with the job&#x27;s certificate</text>
+  <path class="l" d="M608 344V374"/>
+  <rect class="own" x="504" y="376" width="208" height="64" rx="6"/>
+  <text class="t" x="608" y="404">Check each request</text>
+  <text x="608" y="425">method and path</text>
+  <path class="l" d="M360 344V430"/>
+  <rect class="job" x="256" y="432" width="208" height="58" rx="6"/>
+  <text class="t" x="360" y="467">Host</text>
+  <path class="l" d="M504 424H484V461H466"/>
+  <text x="448" y="418">allowed</text>
+  <path class="l" d="M608 440V464"/>
+  <text x="608" y="484">otherwise: status 403</text>
+</svg>
