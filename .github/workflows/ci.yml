@@ -1,6 +1,7 @@
 # Every job starts with a released ci-guard, which watches the build.
 name: ci
-on: workflow_dispatch
+on:
+  push:
 permissions:
   contents: read
 jobs:
