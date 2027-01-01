@@ -921,8 +921,9 @@ tetragon_bpf_missed_events_total{error="ENOSPC",opcode="5"} 1
 tetragon_observer_ringbuf_events_lost_total 4
 tetragon_observer_ringbuf_events_received_total 1e+06
 tetragon_observer_ringbuf_queue_events_lost_total 0
+tetragon_notify_overflowed_events_total 8
 `
-	if n, err := parseLost(strings.NewReader(metrics)); n != 7 || err != nil {
+	if n, err := parseLost(strings.NewReader(metrics)); n != 15 || err != nil {
 		t.Errorf("got %d, %v", n, err)
 	}
 	if _, err := parseLost(strings.NewReader("other 1\n")); err == nil {
