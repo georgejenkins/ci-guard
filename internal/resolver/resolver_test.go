@@ -631,6 +631,75 @@ func TestServers(t *testing.T) {
 	}
 }
 
+// GitHub's DNS server on some hosted runners says that api.github.com is the VM.
+func TestDirect(t *testing.T) {
+	if !inNamespace(t) {
+		return
+	}
+	const github, own, job, outside, silent = "127.0.0.100:53", "127.0.0.53:53", "127.0.0.101:53", "198.51.100.1:53", "198.51.100.2:53"
+	proxy, real := [4]byte{127, 0, 0, 2}, [4]byte{192, 0, 2, 1}
+	for _, address := range []string{github, own, job} {
+		serve(t, address, proxy)
+	}
+	for i, address := range []string{outside, silent} {
+		addAddress(t, fmt.Sprintf("lo:%d", i+1), strings.TrimSuffix(address, ":53"))
+	}
+	serve(t, outside, real)
+	pc, err := net.ListenPacket("udp", silent) // never answers
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	list := func(addresses ...string) (s Servers) {
+		for _, a := range addresses {
+			s = append(s, netip.MustParseAddrPort(a))
+		}
+		return s
+	}
+	for i, c := range []struct {
+		name    string
+		direct  bool
+		servers Servers
+		server  string
+		want    [4]byte
+	}{
+		{"GitHub's own", true, list(outside, github, own), github, real},
+		{"nothing reads the requests", false, list(outside, github, own), github, proxy},
+		{"systemd-resolved", true, list(outside, github, own), own, proxy},
+		{"one that a job runs", true, list(outside, github, own), job, proxy},
+		{"no server outside", true, list(github, own), github, proxy},
+		{"one outside that is silent", true, list(silent, github, own), github, proxy},
+	} {
+		rec := new(recorder)
+		_, stop := start(t, Options{Log: rec.log, Direct: c.direct, servers: c.servers})
+		for _, network := range []string{"udp", "tcp"} {
+			name := fmt.Sprintf("%s%d.example", network, i)
+			msg := ask(t, uint16(i+1), name+".", dnsmessage.TypeA)
+			conn := dial(t, network, c.server)
+			var got answer
+			if network == "udp" {
+				got = exchange(t, conn, msg)
+			} else {
+				conn.SetDeadline(time.Now().Add(5 * time.Second))
+				writeFrame(conn, msg)
+				reply, err := readFrame(conn)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = readAnswer(reply)
+			}
+			if want := netip.AddrFrom4(c.want); !slices.Equal(got.addrs, []netip.Addr{want}) {
+				t.Errorf("%s over %s: got %v, want %v", c.name, network, got.addrs, want)
+			}
+			if q := rec.wait(t, name); q.Server.String() != c.server || !slices.Equal(q.Addrs, got.addrs) {
+				t.Errorf("%s over %s: recorded %+v", c.name, network, q)
+			}
+			conn.Close()
+		}
+		stop()
+	}
+}
+
 func TestOwnNames(t *testing.T) {
 	file := t.TempDir() + "/resolv.conf"
 	if err := os.WriteFile(file, []byte("nameserver 127.0.0.53\nsearch compute.example. Corp.Example\n"), 0o600); err != nil {

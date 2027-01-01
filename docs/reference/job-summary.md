@@ -35,7 +35,7 @@ A step marked "(likely)" was matched by time and not by its processes.
 - Connections to `127.0.0.1`.
 - Lookups that a program encrypts, such as DNS over HTTPS. The connection itself is listed.
 - Connections that fail before a packet is sent, for example because there is no route.
-- In monitor mode on some hosted runners, connections to `api.github.com`. GitHub runs a proxy for it on the VM, and connections inside the VM are left out. The lookup is listed.
+- In monitor mode without [`tls_visibility`](policy-file.md#tls_visibility), connections to `api.github.com` on some hosted runners. GitHub's DNS server on the VM leads to a proxy there, and connections inside the VM are left out. The lookup is listed, and the end of the summary says so. With `tls_visibility`, ci-guard gives programs the real address, as in enforce mode.
 
 In monitor mode without a policy, the hostname beside an address is one that the same program or step looked up. Many names can share an address, and a program can connect for a different one, so it isn't proof.
 
@@ -85,7 +85,7 @@ The agent serves these on the socket `/run/ci-guard/agent.sock`. Any process in 
 | `gaps` | What may be missing, as sentences |
 | `steps` | `index`, `name` and `start` of each step |
 | `connections` | `protocol`, `address`, `port`, `hosts`, `internal`, `blocked`, `count`, `first` |
-| `lookups` | `name`, `types`, `result`, `found`, `allowed`, `blocked`, `count`, `first` |
+| `lookups` | `name`, `types`, `result`, `found`, `inside`, `allowed`, `blocked`, `count`, `first` |
 | `requests` | `host`, `address`, `port`, `method`, `path`, `blocked`, `reason`, `unread`, `count`, `first`. `method` and `path` are only there if the request was read, and `unread` says why it wasn't although the policy asks for it. |
 | `programs` | `started_by`, `count`, `first` |
 | `alerts` | `name`, `chain`, `high`, `detail`, `blocked`, `count`, `first` |

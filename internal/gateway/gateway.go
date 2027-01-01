@@ -200,7 +200,7 @@ func Run(ctx context.Context, c *Config, l net.Listener, ready func(), log io.Wr
 
 func (g *gateway) start(ctx context.Context) error {
 	c := g.config
-	o := resolver.Options{Log: func(q resolver.Query) { g.add(Event{Lookup: &q}) }, Strict: c.enforce()}
+	o := resolver.Options{Log: func(q resolver.Query) { g.add(Event{Lookup: &q}) }, Strict: c.enforce(), Direct: c.reads()}
 	if c.Policy != nil {
 		own := resolver.OwnNames()
 		o.Blocked = func(name string) bool {

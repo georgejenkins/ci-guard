@@ -131,6 +131,9 @@ func (r *Report) Markdown() string {
 	b.WriteString("<details><summary>What this report covers</summary>\n\n")
 	fmt.Fprintf(&b, "- Monitoring started at %s. Earlier activity, such as starting service containers, is not included.\n", r.Started.UTC().Format("15:04:05 UTC"))
 	b.WriteString("- Connections to `127.0.0.1` are left out.\n")
+	if list := r.inside(); len(list) > 0 {
+		fmt.Fprintf(&b, "- Connections to %s are left out too, because a DNS server on the VM said that it is the VM itself. On some hosted runners, GitHub has a proxy for `api.github.com` there.\n", names(list, 5))
+	}
 	if len(r.Requests) > 0 {
 		b.WriteString("- A hostname is the one that the program gave when it connected. For ports other than 80 and 443, it is one that the same program or step looked up for that address.\n")
 	} else {
@@ -483,6 +486,16 @@ func (r *Report) requestTables(b *strings.Builder) {
 		fmt.Fprintf(b, "| %s | %s | %s%s | %s |\n", r.stepNames(g.ReportOrigin), where(g.ReportOrigin), code(cmp.Or(g.host, "unknown")), times(g.count), text(sentence(g.unread)))
 	}
 	b.WriteString("\n</details>\n\n")
+}
+
+// inside returns the names that led steps to the VM itself.
+func (r *Report) inside() (out []string) {
+	for _, l := range r.Lookups {
+		if l.Inside && l.FromJob() && !slices.Contains(out, l.Name) {
+			out = append(out, l.Name)
+		}
+	}
+	return out
 }
 
 // lookupTables lists the names that need attention: those that the policy
