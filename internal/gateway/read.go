@@ -37,7 +37,10 @@ type reader struct {
 // client is what is known about programs that begin connections alike. They
 // have the same TLS library, and mostly also the same list of certificates.
 type client struct {
-	accepted, rejected map[string]bool // by host
+	accepted map[string]bool // by host
+	// rejected has false for a host if the program only closed a connection to it,
+	// which could have been one that it didn't need.
+	rejected map[string]bool
 }
 
 const (
@@ -46,8 +49,11 @@ const (
 	// the certificate only after the handshake, as Node.js and some versions of
 	// curl do.
 	rejectTimeout = time.Second
-	maxServers    = 10000
-	maxClients    = 1000
+	// spareTimeout is how long a program may take to use another connection if it
+	// closes one without a request. Some open several at once and need only one.
+	spareTimeout = time.Second
+	maxServers   = 10000
+	maxClients   = 1000
 
 	// These end up in reports.
 	rejected = "the program didn't accept ci-guard's certificate"
@@ -125,19 +131,27 @@ func (x *proxy) read(c *clientConn, r Request, hello *tls.ClientHelloInfo, isTLS
 	err = conn.HandshakeContext(ctx)
 	cancel()
 	if err != nil {
-		d.learn(kind, r.Host, false)
+		d.reject(kind, r.Host, true)
 		r.Reason = rejected
 		x.log(r)
 		return true, ""
 	}
 	begin := time.Now()
 	x.relay(conn, up, r, func(data bool) string {
-		if !data && (time.Since(begin) > rejectTimeout || d.accepts(kind, r.Host)) {
+		if data {
+			d.accept(kind, r.Host)
 			return ""
 		}
-		d.learn(kind, r.Host, data)
-		if data {
+		if time.Since(begin) > rejectTimeout || d.accepts(kind, r.Host) {
 			return ""
+		}
+		// The program's next connection has to work, so this can't wait.
+		d.reject(kind, r.Host, false)
+		for end := time.Now().Add(spareTimeout); time.Now().Before(end); time.Sleep(spareTimeout / 50) {
+			if d.accepts(kind, r.Host) {
+				d.takeBack(kind, r.Host)
+				return ""
+			}
 		}
 		return left
 	})
@@ -169,8 +183,10 @@ func (d *reader) refuses(r Request, hello *tls.ClientHelloInfo, kind string) str
 	}
 	// One connection fails before this is known. A program that never accepted
 	// the certificate doesn't get to fail for a second host.
-	if k := d.clients[kind]; k != nil && (k.rejected[r.Host] || (len(k.accepted) == 0 && len(k.rejected) > 0)) {
-		return unreadClient
+	if k := d.clients[kind]; k != nil {
+		if _, ok := k.rejected[r.Host]; ok || (len(k.accepted) == 0 && len(k.rejected) > 0) {
+			return unreadClient
+		}
 	}
 	return ""
 }
@@ -183,24 +199,43 @@ func (d *reader) accepts(kind, host string) bool {
 	return k != nil && k.accepted[host]
 }
 
-func (d *reader) learn(kind, host string, accepted bool) {
+// accept records that a program of this kind made a request to a host.
+func (d *reader) accept(kind, host string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if k := d.client(kind); k != nil && len(k.accepted) < maxServers {
+		k.accepted[host] = true
+	}
+}
+
+// reject records that a program of this kind doesn't accept the certificate for
+// a host. sure is false if it only closed the connection.
+func (d *reader) reject(kind, host string, sure bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if k := d.client(kind); k != nil && len(k.rejected) < maxServers {
+		k.rejected[host] = k.rejected[host] || sure
+	}
+}
+
+// takeBack forgets a rejection that wasn't sure.
+func (d *reader) takeBack(kind, host string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if k := d.clients[kind]; k != nil && !k.rejected[host] {
+		delete(k.rejected, host)
+	}
+}
+
+// client returns what is known about a kind of program, or nil if there are too
+// many. d.mu must be held.
+func (d *reader) client(kind string) *client {
 	k := d.clients[kind]
-	if k == nil {
-		if len(d.clients) >= maxClients {
-			return
-		}
+	if k == nil && len(d.clients) < maxClients {
 		k = &client{accepted: make(map[string]bool), rejected: make(map[string]bool)}
 		d.clients[kind] = k
 	}
-	hosts := k.rejected
-	if accepted {
-		hosts = k.accepted
-	}
-	if len(hosts) < maxServers {
-		hosts[host] = true
-	}
+	return k
 }
 
 // connect begins TLS with a server as the program would. It returns nothing if
