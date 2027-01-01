@@ -1,0 +1,143 @@
+// Checks from inside a job in monitor mode that encrypted requests are read, and
+// that programs whose requests can't be read work as they do without ci-guard.
+// Usage: node reads.mjs PART
+import { spawn, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+
+const temp = process.env.RUNNER_TEMP
+const container = process.env.JOB_CONTAINER === 'true'
+let failed = 0
+function check(name, ok, detail = '') {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`)
+  if (ok) return
+  failed++
+  console.log(`::error title=${name}::${String(detail).slice(0, 3000).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`)
+}
+
+// Each has what a program does, and what the report should then say. With
+// request, that is a method, a host and the start of a path. With unread, it is
+// why the connection stays encrypted. The name is that of the program.
+const java = `cat > Get.java <<'E'
+import java.net.URI;
+import java.net.http.*;
+public class Get { public static void main(String[] a) throws Exception {
+  var r = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(a[0])).build(), HttpResponse.BodyHandlers.ofString());
+  if (r.statusCode() != 200) System.exit(1); } }
+E
+java Get.java https://repo1.maven.org/maven2/junit/junit/maven-metadata.xml`
+const tools = [
+  { name: 'curl', run: 'curl -fsS --http1.1 https://example.com/', request: 'GET example.com/' },
+  { name: 'curl with HTTP/2', run: 'curl -fsS --http2 https://pypi.org/simple/six/', request: 'GET pypi.org/simple/six/' },
+  { name: 'wget', run: 'wget -qO- https://www.iana.org/domains/reserved', request: 'GET www.iana.org/domains/reserved' },
+  { name: 'git', run: 'git clone -q --depth 1 https://gitlab.com/gitlab-org/gitlab-test.git', request: 'POST gitlab.com/gitlab-org/gitlab-test.git/git-upload-pack' },
+  { name: 'python', run: `python3 -c 'import urllib.request as r; r.urlopen("https://files.pythonhosted.org/")'`, request: 'GET files.pythonhosted.org/' },
+  { name: 'pip', run: 'python3 -m venv v && v/bin/pip -q download --no-deps six==1.16.0', request: 'GET files.pythonhosted.org/packages/', slow: true },
+  { name: 'node', run: `node -e 'fetch("https://nodejs.org/dist/index.json").then(r => process.exit(r.ok ? 0 : 1))'`, request: 'GET nodejs.org/dist/index.json' },
+  { name: 'npm', run: 'npm view is-odd version', request: 'GET registry.npmjs.org/is-odd' },
+  { name: 'go', run: 'GOFLAGS=-mod=mod go mod init x && GOFLAGS=-mod=mod GONOSUMDB=* go get golang.org/x/time@v0.5.0', request: 'GET proxy.golang.org/golang.org/x/time/@v/v0.5.0.info' },
+  { name: 'cargo', run: 'cargo init -q --name x . && cargo add -q cfg-if && cargo fetch -q', request: 'GET index.crates.io/cf/g-/cfg-if' },
+  { name: 'gem', run: 'gem fetch rake -v 13.0.6', request: 'GET rubygems.org/gems/rake-13.0.6.gem' },
+  { name: 'composer', run: 'composer show -a psr/log 1.1.4', request: 'GET repo.packagist.org/p2/psr/log.json' },
+  { name: 'dotnet', run: 'dotnet new console -o . --no-restore && dotnet add package Newtonsoft.Json --version 13.0.3', request: 'GET api.nuget.org/v3' },
+  { name: 'pwsh', run: `pwsh -c 'Invoke-WebRequest https://packages.microsoft.com/keys/microsoft.asc | Out-Null'`, request: 'GET packages.microsoft.com/keys/microsoft.asc' },
+  { name: 'aws', run: 'aws s3api list-objects-v2 --bucket noaa-ghcn-pds --max-keys 1 --no-sign-request --region us-east-1', request: 'GET noaa-ghcn-pds.s3.us-east-1.amazonaws.com/' },
+  { name: 'gcloud', run: 'gcloud --quiet storage ls gs://gcp-public-data-landsat/index.csv.gz', request: 'GET storage.googleapis.com/' },
+  { name: 'az', run: 'az bicep list-versions', request: 'GET' },
+  { name: 'gh', run: 'GH_TOKEN=$TOKEN gh api meta --silent', request: 'GET api.github.com/meta' },
+  { name: 'helm', run: 'helm show chart oci://ghcr.io/prometheus-community/charts/prometheus-adapter', request: 'GET ghcr.io/v2/prometheus-community/' },
+  { name: 'kubectl', run: 'kubectl --server=https://dl.k8s.io get --raw /release/stable.txt', request: 'GET dl.k8s.io/release/stable.txt' },
+  { name: 'terraform', run: `echo 'terraform { required_providers { null = { source = "hashicorp/null" } } }' > a.tf && (terraform init || tofu init)`, request: 'GET registry.terraform.io/' },
+  { name: 'rustup', run: 'rustup check', request: 'GET static.rust-lang.org/' },
+  { name: 'sudo', run: 'sudo curl -fsS https://www.rfc-editor.org/rfc/rfc2119.txt', request: 'GET www.rfc-editor.org/rfc/rfc2119.txt' },
+  { name: 'apt', run: 'sudo apt-get -qq update', request: 'GET packages.microsoft.com/' },
+  { name: 'java', run: java, host: 'repo1.maven.org', unread: 'Java has its own list of certificates' },
+  { name: 'mvn', run: 'mvn -q -B dependency:get -Dartifact=junit:junit:4.13.2 -Dmaven.repo.local=$PWD/m2', host: 'repo.maven.apache.org', unread: 'Java has its own list of certificates' },
+  { name: 'a host under dns', run: 'curl -fsS https://example.net/', host: 'example.net' },
+  { name: 'docker pull', run: 'docker pull -q quay.io/prometheus/busybox:latest', host: 'quay.io', unread: 'it comes from another service on the VM, such as Docker' },
+  { name: 'docker run', run: 'docker run --rm node:24-alpine node -e \'fetch("https://jsr.io/").then(r => process.exit(r.ok ? 0 : 1))\'', host: 'jsr.io', unread: 'it comes from a container' },
+  { name: 'docker build', run: `printf 'FROM node:24-alpine\\nRUN npm view is-even version\\n' > Dockerfile && docker build -q .`, host: 'registry.npmjs.org', unread: 'it comes from a container' },
+  // A program with its own list of certificates fails once.
+  { name: 'own list', run: 'cat /usr/share/ca-certificates/mozilla/*.crt > ca.crt; ! curl -fsS --cacert ca.crt https://letsencrypt.org/ && curl -fsS --cacert ca.crt https://letsencrypt.org/', host: 'letsencrypt.org', unread: "the program doesn't accept ci-guard's certificate", fails: true },
+]
+const inContainer = ['curl', 'curl with HTTP/2', 'wget', 'git', 'python', 'node', 'npm', 'a host under dns']
+const used = tools.filter(t => !container || inContainer.includes(t.name))
+
+function bash(command, cwd) {
+  return new Promise(resolve => {
+    const p = spawn('bash', ['-c', command], { cwd, stdio: ['ignore', 'pipe', 'pipe'], timeout: 150_000 })
+    let output = ''
+    for (const s of [p.stdout, p.stderr]) s.on('data', d => (output += d))
+    p.on('close', code => resolve({ code, output }))
+  })
+}
+
+const parts = {
+  // Everything works, one after the other, because some programs look alike.
+  async tools() {
+    for (const [i, t] of used.entries()) {
+      const dir = `${temp}/reads/${i}`
+      mkdirSync(dir, { recursive: true })
+      const start = Date.now()
+      const { code, output } = await bash(t.run, dir)
+      check(`${t.name} (${((Date.now() - start) / 1000).toFixed(1)} s)`, code === 0, `${code}: ${output.slice(-1500)}`)
+    }
+  },
+
+  // Secrets in every part of a request that isn't recorded.
+  secrets() {
+    const secrets = {}
+    const plant = {
+      header: s => `header = "X-Planted: ${s}"`,
+      auth: s => `header = "Authorization: Bearer ${s}"`,
+      cookie: s => `cookie = "id=${s}"`,
+      body: s => `data = "${s}"`,
+      query: s => `url-query = "q=${s}"`,
+    }
+    for (const [place, line] of Object.entries(plant)) {
+      for (const version of ['--http1.1', '--http2']) {
+        const secret = randomBytes(24).toString('base64url')
+        secrets[`${place} ${version}`] = secret
+        // curl reads it from a file, so that only the request has it.
+        writeFileSync(`${temp}/curl.txt`, line(secret))
+        const r = spawnSync('curl', ['-sS', '-o', '/dev/null', '-w', '%{http_code}', version, '-K', `${temp}/curl.txt`, `https://www.iana.org/planted-${place}`], { encoding: 'utf8' })
+        check(`planted in the ${place} (${version})`, /^[2-5]\d\d$/.test(r.stdout), `${r.status} ${r.stdout} ${r.stderr}`)
+      }
+    }
+    writeFileSync(`${temp}/planted.json`, JSON.stringify(secrets))
+  },
+
+  // Usage: node reads.mjs report, with the report in $RUNNER_TEMP.
+  report() {
+    const text = readFileSync(`${temp}/report.json`, 'utf8')
+    const report = JSON.parse(text)
+    const list = report.requests.map(q => ({ ...q, line: `${q.method ?? ''} ${q.host}${q.path ?? ''}`.trim() }))
+    console.log(list.filter(q => q.source !== 'system').map(q => `${q.program}: ${q.line} ${q.unread ?? q.reason ?? ''} x${q.count}`).join('\n'))
+    for (const t of used) {
+      const found = t.request
+        ? list.find(q => q.line.startsWith(t.request) && q.source !== 'system' && q.steps.length > 0)
+        : list.find(q => q.host === t.host && !q.method && (q.unread ?? '') === (t.unread ?? ''))
+      check(`the report has ${t.name}`, found, t.request ?? `${t.host} ${t.unread}`)
+      if (!t.request && !t.fails) check(`nothing of ${t.name} was read`, t.name === 'docker build' || !list.some(q => q.host === t.host && q.method), t.host)
+    }
+    check('no request failed but the one that should', !list.some(q => q.reason && q.host !== 'letsencrypt.org'), JSON.stringify(list.filter(q => q.reason)))
+    check('a program that rejects the certificate is shown', container || list.some(q => q.host === 'letsencrypt.org' && /didn't accept/.test(q.reason)))
+
+    const planted = JSON.parse(readFileSync(`${temp}/planted.json`, 'utf8'))
+    for (const place of ['header', 'auth', 'cookie', 'body', 'query']) {
+      check(`the request with a secret in its ${place}`, list.some(q => q.host === 'www.iana.org' && q.path === `/planted-${place}`), 'missing')
+    }
+    const summary = readFileSync(`${temp}/summary.md`, 'utf8')
+    const places = { report: text, summary }
+    for (const name of ['journal.txt', 'data.txt']) if (existsSync(`${temp}/${name}`)) places[name] = readFileSync(`${temp}/${name}`, 'latin1')
+    for (const [name, content] of Object.entries(places)) {
+      const leaks = Object.entries(planted).filter(([, s]) => content.includes(s)).map(([place]) => place)
+      check(`no secret in the ${name}`, leaks.length === 0, leaks.join(', '))
+    }
+    check('the summary lists requests', summary.includes('### Requests by step'), summary.slice(0, 2000))
+    check('and those that enforce mode would block', /would block[^#]*registry&#46;npmjs&#46;org/.test(summary.slice(summary.indexOf('### Requests that enforce mode'))), summary)
+    check('nothing is missing', report.gaps.length === 0, report.gaps.join('\n'))
+  },
+}
+await parts[process.argv[2]]()
+process.exit(failed ? 1 : 0)

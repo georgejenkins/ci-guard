@@ -142,3 +142,50 @@ func TestWouldBeBlocked(t *testing.T) {
 		}
 	}
 }
+
+// In monitor mode, a policy can ask to read encrypted requests.
+func TestReadInReport(t *testing.T) {
+	m := newJob(t)
+	curl := Chain{proc(101, "/usr/bin/curl", 11), proc(100, "/usr/bin/bash", 10), worker}
+	java := Chain{proc(201, "/usr/bin/java", 21), proc(200, "/usr/bin/bash", 20), worker}
+	e := policy.StrictDefault().WithRepository("example-org/api")
+	e.Mode, e.TLSVisibility = policy.ModeMonitor, policy.VisibilityAll
+	m.SetPolicy(ReportPolicy{Name: "build.yml", Mode: policy.ModeMonitor}, &e)
+	at := 11.0
+	request := func(chain Chain, client, host, method, path, unread string) {
+		at += 0.1
+		f := web(client, "192.0.2.1:443")
+		if chain[0].PID == 201 {
+			at = max(at, 21)
+		}
+		m.Connect(sec(at), chain, f)
+		m.Request(Request{Time: sec(at), Opened: sec(at), Flow: f, Host: host, Method: method, Path: path, Unread: unread})
+	}
+	for _, p := range []string{"/a", "/b", "/c", "/d", "/a"} {
+		request(curl, "10.0.0.4:5001", "registry.npmjs.org", "GET", p, "")
+	}
+	request(curl, "10.0.0.4:5002", "api.github.com", "POST", "/gists", "")
+	request(curl, "10.0.0.4:5003", "api.github.com", "GET", "/meta", "")
+	request(java, "10.0.0.4:5004", "repo.maven.apache.org", "", "", "Java has its own list of certificates")
+	request(java, "10.0.0.4:5005", "", "", "", "the program doesn't name a host")
+	md := m.Report(sec(40)).Markdown()
+	for _, want := range []string{
+		"### Requests that enforce mode would block\n\n| Step | Program | Request | Reason |\n| --- | --- | --- | --- |\n" +
+			"| Install | <code>curl</code> | <code>api&#46;github&#46;com</code> <code>POST &#47;gists</code> | The policy doesn't allow this method and path. |\n\n",
+		"### Requests by step\n\nThose that can send data come first.\n\n| Step | Program | Host | Request |\n| --- | --- | --- | --- |\n" +
+			"| Install | <code>curl</code> | <code>api&#46;github&#46;com</code> | <code>POST</code> <code>&#47;gists</code> |\n" +
+			"| Install | <code>curl</code> | <code>registry&#46;npmjs&#46;org</code> | <code>GET</code> <code>&#47;a</code>, <code>&#47;b</code>, <code>&#47;c</code>, and 1 more ×5 |\n" +
+			"| Install | <code>curl</code> | <code>api&#46;github&#46;com</code> | <code>GET</code> <code>&#47;meta</code> |\n\n",
+		"Connections that stayed encrypted (2)</summary>",
+		"| Test | <code>java</code> | <code>repo&#46;maven&#46;apache&#46;org</code> | Java has its own list of certificates&#46; |\n",
+		"| Test | <code>java</code> | <code>unknown</code> | The program doesn&#39;t name a host&#46; |\n",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("no %q in:\n%s", want, md)
+		}
+	}
+	e.TLSVisibility = policy.VisibilityOff
+	if md := m.Report(sec(40)).Markdown(); strings.Contains(md, "Requests by step") {
+		t.Error("requests are listed although the policy doesn't ask for them")
+	}
+}

@@ -87,7 +87,9 @@ type ReportRequest struct {
 	Path    string `json:"path,omitempty"`
 	Blocked bool   `json:"blocked"`
 	// Reason says why it was blocked, or why an allowed one failed.
-	Reason string    `json:"reason,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Unread says why it stayed encrypted, if the policy asks to read it.
+	Unread string    `json:"unread,omitempty"`
 	Count  int       `json:"count"`
 	First  time.Time `json:"first"`
 }

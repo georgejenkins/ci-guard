@@ -43,6 +43,13 @@ func Merge(central Effective, local *Policy) (merged Effective, notApplied []str
 			refuse("build_proxy: true, because the platform team's policy doesn't turn it on")
 		}
 	}
+	if v := local.TLSVisibility; v != nil {
+		// Reading more requests doesn't allow any.
+		merged.TLSVisibility = max(central.TLSVisibility, *v)
+		if *v < central.TLSVisibility {
+			refuse("tls_visibility: %s, because the platform team's policy says %s", v.yaml(), central.TLSVisibility.yaml())
+		}
+	}
 	if p := local.Privileges; p != nil {
 		if p.Sudo != nil {
 			merged.Sudo = central.Sudo && *p.Sudo

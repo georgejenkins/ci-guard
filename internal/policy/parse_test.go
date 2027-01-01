@@ -166,7 +166,8 @@ func TestParseProblems(t *testing.T) {
 		{"no job in match", Central, "version: 1\nmatch: { repository_id: \"1\", job: [] }\n", "job is empty"},
 		{"job of a workflow in match", Central, "version: 1\nmatch: { repository_id: \"1\", job: [ci.yml/a] }\n", `"ci.yml/a" isn't the ID of a job`},
 		{"job of any workflow", Central, "version: 1\nmatch: { repository_id: \"1\", job: [a] }\n", "warning: add workflow_ref: any workflow can have"},
-		{"local tls visibility", Local, "version: 1\ntls_visibility: false\n", "only allowed in a central policy"},
+		{"tls visibility", Local, "version: 1\ntls_visibility: some\n", "tls_visibility must be true, false or all"},
+		{"tls visibility as a list", Central, "version: 1\nmatch: {repository_id: \"1\"}\ntls_visibility: [all]\n", "tls_visibility must be true, false or all"},
 		{"too large", Local, "version: 1\n#" + strings.Repeat("x", MaxFileSize), "larger than"},
 	}
 	for _, tt := range tests {
@@ -232,7 +233,7 @@ func FuzzParse(f *testing.F) {
 			if HasErrors(problems) != (pol == nil) {
 				t.Errorf("policy and errors disagree: %v %v", pol, problems)
 			}
-			if pol != nil && kind == Local && (pol.Match != nil || pol.TLSVisibility != nil) {
+			if pol != nil && kind == Local && pol.Match != nil {
 				t.Error("local policy contains a central-only field")
 			}
 		}

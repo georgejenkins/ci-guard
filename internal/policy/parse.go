@@ -205,10 +205,7 @@ func (p *parser) rules(fields map[string]*yaml.Node, pol *Policy) {
 		pol.ExpectedAlerts = p.expectedAlerts(n)
 	}
 	if n := fields["tls_visibility"]; n != nil {
-		pol.TLSVisibility = p.boolean(n, "tls_visibility")
-		if p.kind == Local {
-			p.errorf(n, "tls_visibility is only allowed in a central policy")
-		}
+		pol.TLSVisibility = p.visibility(n)
 	}
 }
 

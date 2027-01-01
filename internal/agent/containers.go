@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -62,6 +63,8 @@ type runningContainer struct {
 	pid      int
 	host     container.HostConfig
 	sockets  []string // where Docker's socket is inside it
+	// addresses are its own on Docker's networks.
+	addresses []netip.Addr
 }
 
 // running lists the containers that are running, without the one that a process
@@ -107,6 +110,15 @@ func (d *dockerClient) settings(ctx context.Context, id string) (*runningContain
 	for _, m := range info.Mounts {
 		if real, err := filepath.EvalSymlinks(m.Source); err == nil && real == dockerSocket {
 			c.sockets = append(c.sockets, m.Destination)
+		}
+	}
+	if info.NetworkSettings != nil {
+		for _, n := range info.NetworkSettings.Networks {
+			for _, a := range []netip.Addr{n.IPAddress, n.GlobalIPv6Address} {
+				if a.IsValid() {
+					c.addresses = append(c.addresses, a)
+				}
+			}
 		}
 	}
 	return c, nil

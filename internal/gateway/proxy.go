@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
+	"net/url"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -35,6 +36,9 @@ type Request struct {
 	Method, Path   string // empty if the traffic isn't decrypted
 	Blocked        bool
 	Reason         string // why it was blocked or failed
+	// Unread says why the requests on a connection can't be read, although the
+	// policy asks for that.
+	Unread string `json:",omitempty"`
 }
 
 const (
@@ -49,11 +53,12 @@ const (
 // proxy gets every connection to ports 80 and 443. In enforce mode it passes
 // on only what the policy allows, to addresses that it looks up itself. In
 // monitor mode it blocks only the hosts on the blocklist, and passes the rest
-// on untouched.
+// on. It may read the requests on the way, but doesn't change them.
 type proxy struct {
 	policy  *policy.Effective
 	enforce bool
 	signer  *signer
+	reader  *reader // nil if nothing is read in monitor mode
 	log     func(Request)
 
 	tracker   *netfilter.Tracker
@@ -70,8 +75,9 @@ type proxy struct {
 	check     atomic.Pointer[chan struct{}]
 }
 
-// newProxy listens on a free port. authority may be nil in monitor mode.
-func newProxy(p *policy.Effective, authority *Authority, record func(Request)) (*proxy, error) {
+// newProxy listens on a free port. In monitor mode, authority may be nil.
+func newProxy(c *Config, record func(Request)) (*proxy, error) {
+	p := c.Policy
 	x := &proxy{
 		policy: p, enforce: p.Mode == policy.ModeEnforce, log: record,
 		accepted: make(chan net.Conn), slots: make(chan struct{}, maxConnections), done: make(chan struct{}),
@@ -87,11 +93,14 @@ func newProxy(p *policy.Effective, authority *Authority, record func(Request)) (
 	if x.tracker, err = netfilter.NewTracker(); err != nil {
 		return nil, err
 	}
-	if x.enforce {
-		if x.signer, err = newSigner(authority); err != nil {
+	if x.enforce || c.reads() {
+		if x.signer, err = newSigner(c.Authority); err != nil {
 			x.tracker.Close()
 			return nil, fmt.Errorf("reading the certificate authority: %w", err)
 		}
+	}
+	if c.reads() {
+		x.reader = newReader(c, x.signer)
 	}
 	for _, family := range []string{"4", "6"} {
 		l, err := net.Listen("tcp"+family, fmt.Sprintf(":%d", x.port))
@@ -244,13 +253,21 @@ func (x *proxy) accept(c net.Conn) {
 func (x *proxy) monitor(c *clientConn, r Request) {
 	defer c.Close()
 	c.SetReadDeadline(time.Now().Add(sniffTimeout))
+	var hello *tls.ClientHelloInfo
 	var isTLS bool
-	r.Host, isTLS = sniff(c)
+	r.Host, hello, isTLS = sniff(c)
 	if r.Host != "" && x.policy.Blocks(r.Host) {
 		r.Blocked, r.Reason = true, "the central blocklist has this host"
 		x.log(r)
 		x.refuse(c, isTLS, r)
 		return
+	}
+	if x.reader != nil {
+		handled, unread := x.read(c, r, hello, isTLS)
+		if handled {
+			return
+		}
+		r.Unread = unread
 	}
 	x.log(r)
 	up, err := x.direct.Dial("tcp", r.Server.String())
@@ -262,19 +279,20 @@ func (x *proxy) monitor(c *clientConn, r Request) {
 	netfilter.Relay(c, up)
 }
 
-// sniff finds the host in what a program sends first, without using it up.
-func sniff(c *clientConn) (host string, isTLS bool) {
+// sniff finds the host in what a program sends first, without using it up. hello
+// is nil if that isn't TLS or can't be read.
+func sniff(c *clientConn) (host string, hello *tls.ClientHelloInfo, isTLS bool) {
 	first := make([]byte, 1)
 	if _, err := io.ReadFull(c, first); err != nil {
-		return "", false
+		return "", nil, false
 	}
 	c.read = first
 	if first[0] == recordHandshake {
 		hello, err := readHello(c)
 		if err != nil {
-			return "", true
+			return "", nil, true
 		}
-		return cleanHost(hello.ServerName), true
+		return cleanHost(hello.ServerName), hello, true
 	}
 	buf := make([]byte, 0, 4<<10)
 	for len(buf) < maxHeaders && !bytes.Contains(buf, []byte("\r\n\r\n")) && couldBeHTTP(buf) {
@@ -288,9 +306,9 @@ func sniff(c *clientConn) (host string, isTLS bool) {
 	c.read = append(buf, c.read...)
 	req, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(buf)))
 	if err != nil {
-		return "", false
+		return "", nil, false
 	}
-	return hostOnly(req.Host), false
+	return hostOnly(req.Host), nil, false
 }
 
 // couldBeHTTP reports whether data can be the start of a request.
@@ -444,10 +462,7 @@ func (x *proxy) request(w http.ResponseWriter, req *http.Request) {
 	info := req.Context().Value(infoKey{}).(*connInfo)
 	r := Request{Time: time.Now(), Opened: info.opened, Client: info.client, Server: info.server, Host: hostOnly(req.Host), Method: req.Method}
 	path, pathErr := policy.CleanPath(req.URL.EscapedPath())
-	r.Path = path
-	if pathErr != nil {
-		r.Path = req.URL.EscapedPath()
-	}
+	r.Path = cleanPath(req.URL)
 	code, port := http.StatusForbidden, map[string]string{"http": "80", "https": "443"}[info.scheme]
 	access := x.policy.Access(r.Host)
 	switch _, p, err := net.SplitHostPort(req.Host); {
@@ -478,6 +493,15 @@ func (x *proxy) request(w http.ResponseWriter, req *http.Request) {
 	}
 	x.log(r)
 	x.forward(info.scheme, r).ServeHTTP(w, req)
+}
+
+// cleanPath returns a path as the policy sees it, or as it is if the policy
+// can't check it.
+func cleanPath(u *url.URL) string {
+	if p, err := policy.CleanPath(u.EscapedPath()); err == nil {
+		return p
+	}
+	return u.EscapedPath()
 }
 
 func (x *proxy) forward(scheme string, r Request) *httputil.ReverseProxy {

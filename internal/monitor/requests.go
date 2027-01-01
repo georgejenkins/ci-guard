@@ -21,6 +21,9 @@ type Request struct {
 	// Reason says why it was blocked, or why an allowed one failed. An allowed
 	// one is recorded before that.
 	Reason string
+	// Unread says why the requests on a connection stayed encrypted, although
+	// the policy asks to read them.
+	Unread string
 }
 
 // Refused is a packet that the gateway's firewall refused.
@@ -38,9 +41,9 @@ type request struct {
 }
 
 type requestKey struct {
-	execID, host, method, path, reason string
-	server                             netip.AddrPort
-	blocked                            bool
+	execID, host, method, path, reason, unread string
+	server                                     netip.AddrPort
+	blocked                                    bool
 }
 
 type openedKey struct {
@@ -95,7 +98,7 @@ func (m *Monitor) Request(r Request) {
 }
 
 func (m *Monitor) addRequest(r Request, chain Chain) {
-	key := requestKey{host: r.Host, method: r.Method, path: r.Path, reason: r.Reason, blocked: r.Blocked, server: r.Flow.Server}
+	key := requestKey{host: r.Host, method: r.Method, path: r.Path, reason: r.Reason, unread: r.Unread, blocked: r.Blocked, server: r.Flow.Server}
 	if len(chain) > 0 {
 		key.execID = chain[0].ExecID
 	}
@@ -143,15 +146,15 @@ func (m *Monitor) reportRequests(r *Report) map[reachedKey]*reached {
 		list = append(list, q)
 	}
 	slices.SortFunc(list, func(a, b *request) int {
-		return cmp.Or(a.Time.Compare(b.Time), a.Flow.Client.Compare(b.Flow.Client), cmp.Compare(a.Host, b.Host), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Reason, b.Reason))
+		return cmp.Or(a.Time.Compare(b.Time), a.Flow.Client.Compare(b.Flow.Client), cmp.Compare(a.Host, b.Host), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.Unread, b.Unread))
 	})
 	type key struct {
-		origin, program            string
-		source                     Source
-		address                    netip.Addr // only if there is no host
-		port                       uint16
-		host, method, path, reason string
-		blocked                    bool
+		origin, program                    string
+		source                             Source
+		address                            netip.Addr // only if there is no host
+		port                               uint16
+		host, method, path, reason, unread string
+		blocked                            bool
 	}
 	index := make(map[key]int)
 	ends := make(map[reachedKey]*reached)
@@ -173,7 +176,7 @@ func (m *Monitor) reportRequests(r *Report) map[reachedKey]*reached {
 
 		k := key{
 			origin: stepsKey(o.Steps) + "/" + o.Container, program: o.Program, source: o.Source,
-			port: q.Flow.Server.Port(), host: q.Host, method: q.Method, path: q.Path, reason: q.Reason, blocked: q.Blocked,
+			port: q.Flow.Server.Port(), host: q.Host, method: q.Method, path: q.Path, reason: q.Reason, unread: q.Unread, blocked: q.Blocked,
 		}
 		if q.Host == "" {
 			k.address = q.Flow.Server.Addr()
@@ -185,7 +188,7 @@ func (m *Monitor) reportRequests(r *Report) map[reachedKey]*reached {
 		index[k] = len(r.Requests)
 		r.Requests = append(r.Requests, ReportRequest{
 			ReportOrigin: o, Host: q.Host, Address: q.Flow.Server.Addr().String(), Port: q.Flow.Server.Port(),
-			Method: q.Method, Path: q.Path, Blocked: q.Blocked, Reason: q.Reason, Count: q.count, First: q.Time,
+			Method: q.Method, Path: q.Path, Blocked: q.Blocked, Reason: q.Reason, Unread: q.Unread, Count: q.count, First: q.Time,
 		})
 	}
 	return ends

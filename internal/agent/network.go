@@ -296,6 +296,7 @@ func record(m *monitor.Monitor) func(gateway.Event) {
 				Path:    redact.Text(r.Path),
 				Blocked: r.Blocked,
 				Reason:  redact.Text(r.Reason),
+				Unread:  r.Unread,
 			})
 		case e.Packet != nil && e.Packet.Server != probe:
 			m.Refuse(monitor.Refused{Time: e.Packet.Time, Protocol: e.Packet.Protocol, Server: e.Packet.Server})

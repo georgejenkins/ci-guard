@@ -64,6 +64,7 @@ func (p *Policy) ForJob(workflow, job string) (*Policy, string) {
 	replace(&out.KillOn, r.KillOn)
 	replace(&out.Credentials, r.Credentials)
 	replace(&out.ExpectedAlerts, r.ExpectedAlerts)
+	replace(&out.TLSVisibility, r.TLSVisibility)
 	if r.Privileges != nil {
 		var v Privileges
 		set(&v, out.Privileges)

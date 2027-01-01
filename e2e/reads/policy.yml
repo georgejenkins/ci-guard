@@ -1,0 +1,10 @@
+version: 1
+match:
+  repository_id: "$REPOSITORY_ID"
+  workflow_ref: $WORKFLOW_REF
+mode: monitor
+tls_visibility: all
+dns: [example.net]
+https:
+  - {host: registry.npmjs.org, methods: [GET], paths: ["/left-pad*"]}
+privileges: {sudo: true, docker: full}

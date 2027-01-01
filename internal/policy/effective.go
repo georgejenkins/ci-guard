@@ -19,10 +19,10 @@ type Effective struct {
 	Docker     DockerAccess `json:"docker"`
 	BuildProxy bool         `json:"build_proxy"`
 	// NoUserNamespaces and NoRareFeatures turn off what Privileges describes.
-	NoUserNamespaces bool     `json:"no_user_namespaces,omitempty"`
-	NoRareFeatures   bool     `json:"no_rare_kernel_features,omitempty"`
-	KillOn           []string `json:"kill_on"`
-	TLSVisibility    bool     `json:"tls_visibility"`
+	NoUserNamespaces bool          `json:"no_user_namespaces,omitempty"`
+	NoRareFeatures   bool          `json:"no_rare_kernel_features,omitempty"`
+	KillOn           []string      `json:"kill_on"`
+	TLSVisibility    TLSVisibility `json:"tls_visibility"`
 	// Credentials are more files to watch, beside those that ci-guard knows.
 	Credentials []Credential `json:"credentials,omitempty"`
 	// RiskySettings are more of them, in the same way.

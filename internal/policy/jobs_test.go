@@ -22,7 +22,7 @@ jobs:
     privileges: {sudo: true}
     programs: {allow: ["/usr/bin/*"]}
     risky_settings: {variables: []}
-  ci.yml/*: {mode: monitor}
+  ci.yml/*: {mode: monitor, tls_visibility: all}
   ci.yml/same: {}
   release.yml/publish:
     https: [{host: uploads.github.com, methods: [POST]}]
@@ -45,7 +45,7 @@ func TestForJob(t *testing.T) {
 		{"release.yml", "publish", "release.yml/publish", func(e Effective) bool {
 			return e.AllowsHost("uploads.github.com") && !e.AllowsHost("registry.npmjs.org") && e.AllowsHost("example.com") && len(e.KillOn) == 0 && !e.Sudo
 		}},
-		{"ci.yml", "docs", "ci.yml/*", func(e Effective) bool { return e.Mode == ModeMonitor && !e.Sudo }},
+		{"ci.yml", "docs", "ci.yml/*", func(e Effective) bool { return e.Mode == ModeMonitor && !e.Sudo && e.TLSVisibility == VisibilityAll }},
 		{"ci.yml", "same", "ci.yml/same", func(e Effective) bool { return e.Mode == ModeEnforce }},
 		{"release.yml", "build", "", func(e Effective) bool { return e.Mode == ModeEnforce && e.AllowsHost("registry.npmjs.org") }},
 		{"other.yml", "go", "", func(e Effective) bool { return !e.Sudo }},

@@ -124,6 +124,26 @@ https:
 	}
 }
 
+// A rule for methods and paths needs to see every request.
+func TestUnread(t *testing.T) {
+	java := request("repo.example.com", "", "", false)
+	java.Request.Unread = "Java has its own list of certificates"
+	pinned := request("pinned.example.com", "", "", false)
+	pinned.Request.Reason = "the program didn't accept ci-guard's certificate"
+	got, err := Policy(nil, []Job{{Run: "1", Time: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Events: []monitor.Event{
+		named, request("repo.example.com", "GET", "/a", false), java, request("pinned.example.com", "GET", "/b", false), pinned, request("api.example.com", "GET", "/c", false),
+	}}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const why = "; not under https, because some requests can't be read\n"
+	for _, want := range []string{"dns:\n  - pinned.example.com # ", "  - repo.example.com # ", why + "  - repo", why + "https:\n  - host: api.example.com # "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+}
+
 func TestPrograms(t *testing.T) {
 	start := func(source monitor.Source, files ...string) (out []monitor.Event) {
 		for _, f := range files {

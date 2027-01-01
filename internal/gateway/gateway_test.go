@@ -53,7 +53,7 @@ type running struct {
 func startGateway(t *testing.T, c *Config) *running {
 	t.Helper()
 	r := &running{socket: filepath.Join(t.TempDir(), "s")}
-	if c.enforce() {
+	if c.enforce() || c.Policy.TLSVisibility != policy.VisibilityOff {
 		var err error
 		if c.Authority, err = NewAuthority(c); err != nil {
 			t.Fatal(err)

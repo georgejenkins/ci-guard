@@ -59,7 +59,7 @@ type Policy struct {
 	Privileges     *Privileges
 	BuildProxy     *bool
 	KillOn         *[]string
-	TLSVisibility  *bool
+	TLSVisibility  *TLSVisibility
 	Credentials    *[]Credential
 	RiskySettings  *RiskySettings
 	ExpectedAlerts *[]ExpectedAlert

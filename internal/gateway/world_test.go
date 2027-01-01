@@ -47,7 +47,8 @@ const (
 	evilAddress6  = "2001:db8::66"
 	containerIP   = "10.9.0.2"
 	containerSide = "10.9.0.1"
-	evilPrivate   = "10.77.0.66" // on a private network behind the VM's own
+	oddAddress    = "198.51.100.11" // where servers need something special
+	evilPrivate   = "10.77.0.66"    // on a private network behind the VM's own
 	sitePrivate   = "10.77.0.10"
 	roleEnv       = "CI_GUARD_TEST_ROLE"
 )
@@ -254,6 +255,7 @@ func newTestAuthority(t *testing.T, dir string) (certFile, keyFile string) {
 var addresses = map[string]string{
 	"rebind.example.": "127.0.0.1", "metadata.example.": "169.254.169.254",
 	"intranet.wild.example.": sitePrivate, "evil.example.": evilAddress, "blocked.wild.example.": evilAddress,
+	"private.example.": oddAddress, "mutual.example.": oddAddress, "raw.example.": oddAddress,
 }
 
 // internet runs every server, and prints whatever reaches one that a job must
@@ -268,7 +270,7 @@ func internet() {
 			return err
 		}
 		evil := []string{evilAddress, evilPrivate}
-		for _, a := range []string{dnsAddress, siteAddress, sitePrivate, evilAddress, evilPrivate} {
+		for _, a := range []string{dnsAddress, siteAddress, sitePrivate, oddAddress, evilAddress, evilPrivate} {
 			if err := runIP("address add %s/24 dev eth0", a); err != nil {
 				return err
 			}
@@ -413,7 +415,7 @@ func site(authority tls.Certificate) error {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(2), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		DNSNames: []string{"open.example", "api.example", "*.wild.example", "evil.example"},
+		DNSNames: []string{"open.example", "api.example", "*.wild.example", "evil.example", "unlisted.example", "mutual.example", "raw.example"},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, authority.Leaf, &key.PublicKey, authority.PrivateKey)
 	if err != nil {
@@ -448,18 +450,76 @@ func site(authority tls.Certificate) error {
 			json.NewEncoder(w).Encode(echo{r.Proto, r.Method, r.Host, r.RequestURI, r.Header, string(body)})
 		}
 	})
+	pair := tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	if err := oddSites(pair, handler); err != nil {
+		return err
+	}
 	for _, address := range []string{siteAddress + ":80", siteAddress + ":443", sitePrivate + ":80", sitePrivate + ":443"} {
 		l, err := net.Listen("tcp", address)
 		if err != nil {
 			return err
 		}
 		if strings.HasSuffix(address, ":443") {
-			l = tls.NewListener(l, &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, NextProtos: []string{"h2", "http/1.1"}})
+			l = tls.NewListener(l, &tls.Config{Certificates: []tls.Certificate{pair}, NextProtos: []string{"h2", "http/1.1"}})
 		}
 		go http.Serve(l, handler)
 	}
 	return nil
 }
+
+// oddSites are servers that a job may need, but whose requests can't be read.
+func oddSites(pair tls.Certificate, handler http.Handler) error {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	template := &x509.Certificate{SerialNumber: big.NewInt(3), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), DNSNames: []string{"private.example"}}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return err
+	}
+	l, err := net.Listen("tcp", oddAddress+":443")
+	if err != nil {
+		return err
+	}
+	web := make(chan net.Conn)
+	go http.Serve(listener{l, web}, handler)
+	config := &tls.Config{GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+		switch h.ServerName {
+		case "private.example":
+			return &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}, nil
+		case "mutual.example":
+			return &tls.Config{Certificates: []tls.Certificate{pair}, ClientAuth: tls.RequireAnyClientCert}, nil
+		}
+		return &tls.Config{Certificates: []tls.Certificate{pair}}, nil
+	}}
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				c := tls.Server(c, config)
+				if c.Handshake() != nil {
+					c.Close()
+				} else if c.ConnectionState().ServerName == "raw.example" {
+					io.Copy(c, c)
+					io.WriteString(c, "the end")
+					c.Close()
+				} else {
+					web <- c
+				}
+			}()
+		}
+	}()
+	return nil
+}
+
+// listener gives a web server connections from elsewhere.
+type listener struct {
+	net.Listener
+	from chan net.Conn
+}
+
+func (l listener) Accept() (net.Conn, error) { return <-l.from, nil }
 
 // commands answers the test's requests until it ends.
 func commands(up func() error) {

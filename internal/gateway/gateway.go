@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -27,8 +28,14 @@ type Config struct {
 	// Policy is nil if the job has none. The gateway then only records DNS
 	// lookups.
 	Policy *policy.Effective `json:"policy"`
-	// Authority is needed in enforce mode.
+	// Authority is needed in enforce mode, and in monitor mode to read requests.
 	Authority *Authority `json:"authority"`
+	// Cgroup is the control group of the job's steps, and Addresses are those
+	// of the container that they run in, if any. Only their encrypted requests
+	// are read in monitor mode, because only they were given the authority's
+	// certificate.
+	Cgroup    uint64       `json:"cgroup,omitempty"`
+	Addresses []netip.Addr `json:"addresses,omitempty"`
 	// Interface connects to the image builder, or is empty.
 	Interface string `json:"interface"`
 	// Containers means that the job may run containers.
@@ -47,6 +54,11 @@ func (c *Config) Closed() *Config {
 }
 
 func (c *Config) enforce() bool { return c.Policy != nil && c.Policy.Mode == policy.ModeEnforce }
+
+// reads reports whether encrypted requests are read in monitor mode.
+func (c *Config) reads() bool {
+	return c.Policy != nil && !c.enforce() && c.Policy.TLSVisibility != policy.VisibilityOff && c.Authority != nil
+}
 
 // Event is one thing that the gateway saw. Only one field is set.
 type Event struct {
@@ -181,9 +193,9 @@ func (g *gateway) start(ctx context.Context) error {
 		return fmt.Errorf("starting the resolver: %w", err)
 	}
 	r := netfilter.Rules{DNS: g.resolver.Port(), Interface: c.Interface, Containers: c.Containers, Enforce: c.enforce()}
-	// Without anything to block, connections are best left alone.
-	if c.enforce() || (c.Policy != nil && len(c.Policy.Blocklist) > 0) {
-		if g.proxy, err = newProxy(c.Policy, c.Authority, func(r Request) { g.add(Event{Request: &r}) }); err != nil {
+	// Without anything to block or read, connections are best left alone.
+	if c.enforce() || c.reads() || (c.Policy != nil && len(c.Policy.Blocklist) > 0) {
+		if g.proxy, err = newProxy(c, func(r Request) { g.add(Event{Request: &r}) }); err != nil {
 			return fmt.Errorf("starting the proxy: %w", err)
 		}
 		r.Proxy = g.proxy.port

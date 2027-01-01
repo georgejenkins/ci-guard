@@ -577,6 +577,62 @@ jobs:
         if: always()
         run: journalctl --no-pager -o cat -u ci-guard-agent | grep -v '^level=info' | tail -60
 
+  # In monitor mode, a policy can ask to read encrypted requests.
+  reads:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Start the policy server
+        env:
+          REPOSITORY_ID: ${{ github.repository_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          mkdir "$RUNNER_TEMP/policies"
+          envsubst < e2e/reads/policy.yml | tee "$RUNNER_TEMP/policies/reads.yml"
+          e2e/server.sh policies
+      - name: Set up
+        id: start
+        run: |
+          e2e/start.sh '{"server": "https://localhost:8443"}'
+      - name: Secrets
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/reads.mjs secrets
+      - name: Tools
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: node e2e/reads.mjs tools
+      - name: Report
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: |
+          sleep 5
+          curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/report > "$RUNNER_TEMP/report.json"
+          curl -sS --unix-socket /run/ci-guard/agent.sock http://agent/summary | tee "$RUNNER_TEMP/summary.md"
+          sudo journalctl --no-pager -o cat -u 'ci-guard*' > "$RUNNER_TEMP/journal.txt"
+          find "$RUNNER_TEMP/data" "$RUNNER_TEMP/server.log" -type f -exec cat {} + > "$RUNNER_TEMP/data.txt"
+          test -s "$RUNNER_TEMP/data.txt"
+          node e2e/reads.mjs report
+      - name: Agent log
+        if: always()
+        run: journalctl --no-pager -o cat -u 'ci-guard*' | grep -v '^level=info' | tail -60
+
   # The documentation shows what comes of these steps.
   examples:
     needs: build

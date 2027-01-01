@@ -13,10 +13,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/georgejenkins/ci-guard/internal/policy"
 )
 
 // Authority signs the certificates for hosts whose traffic is decrypted. Each
-// job has its own, which is only valid for those hosts.
+// job has its own, which is only valid for those hosts if the policy lists them.
 type Authority struct {
 	Certificate string `json:"certificate"` // PEM
 	Key         string `json:"key"`         // PEM
@@ -26,15 +28,22 @@ type Authority struct {
 const validity = 7 * 24 * time.Hour
 
 // NewAuthority makes an authority for the hosts that a policy limits, now or
-// once the network is closed.
+// once the network is closed. If the requests to all hosts are read, it is valid
+// for any.
 func NewAuthority(c *Config) (*Authority, error) {
 	var domains []string
-	for _, r := range slices.Concat(c.Policy.HTTPS, c.Closed().Policy.HTTPS) {
+	rules := c.Policy.HTTPS
+	if c.enforce() {
+		rules = slices.Concat(rules, c.Closed().Policy.HTTPS)
+	}
+	for _, r := range rules {
 		if d := strings.TrimPrefix(r.Host, "*."); !slices.Contains(domains, d) {
 			domains = append(domains, d)
 		}
 	}
-	if len(domains) == 0 {
+	if !c.enforce() && c.Policy.TLSVisibility == policy.VisibilityAll {
+		domains = nil
+	} else if len(domains) == 0 {
 		return nil, errors.New("the policy limits no hosts")
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -46,7 +55,7 @@ func NewAuthority(c *Config) (*Authority, error) {
 		Subject:   pkix.Name{CommonName: "ci-guard, for this job only"},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(validity),
 		KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true,
-		PermittedDNSDomains: domains, PermittedDNSDomainsCritical: true,
+		PermittedDNSDomains: domains, PermittedDNSDomainsCritical: len(domains) > 0,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {

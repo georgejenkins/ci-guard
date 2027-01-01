@@ -112,6 +112,7 @@ func (r *Report) Markdown() string {
 		b.WriteString("\n")
 	}
 
+	r.requestTables(&b)
 	r.lookupTables(&b)
 	r.programTable(&b)
 
@@ -134,6 +135,9 @@ func (r *Report) Markdown() string {
 		b.WriteString("- A hostname is the one that the program gave when it connected. For ports other than 80 and 443, it is one that the same program or step looked up for that address.\n")
 	} else {
 		b.WriteString("- A hostname is one that the same program or step looked up for that address. A program can still connect for a different name.\n")
+	}
+	if r.reads() {
+		b.WriteString("- Only the method, host and path of a request are recorded, never its query string, headers or body.\n")
 	}
 	if base := r.Baseline; base != nil && base.Runs < base.Needed {
 		fmt.Fprintf(&b, "- Destinations that are new to this workflow raise an alert once %s have finished. So far it is %d.\n", count(base.Needed, "run"), base.Runs)
@@ -390,6 +394,95 @@ func (r *Report) blockedTables(b *strings.Builder, blocked []refusal) {
 		}
 	}
 	table("Connections that enforce mode would block", "", "Destination", would)
+	would = nil
+	for _, q := range r.Requests {
+		if r.effective == nil || q.Blocked || q.Method == "" || !q.FromJob() || r.effective.Access(q.Host) != policy.Limited || r.effective.AllowsRequest(q.Host, q.Method, q.Path) {
+			continue
+		}
+		would = append(would, refusal{q.ReportOrigin, code(q.Host) + " " + code(q.Method+" "+q.Path), "The policy doesn't allow this method and path.", q.Count})
+	}
+	table("Requests that enforce mode would block", "", "Request", would)
+}
+
+// reads reports whether the policy asks to read encrypted requests in monitor
+// mode.
+func (r *Report) reads() bool {
+	return r.effective != nil && r.Mode != policy.ModeEnforce && r.effective.TLSVisibility != policy.VisibilityOff
+}
+
+// requestTables lists the requests that were read in monitor mode, and the
+// connections where that wasn't possible.
+func (r *Report) requestTables(b *strings.Builder) {
+	if !r.reads() {
+		return
+	}
+	type group struct {
+		ReportOrigin
+		host, method, unread string
+		paths                []string
+		count                int
+	}
+	var read, unread []*group
+	index := make(map[string]*group)
+	for _, q := range r.Requests {
+		if q.Blocked || !q.FromJob() || (q.Method == "" && q.Unread == "") {
+			continue
+		}
+		k := strings.Join([]string{stepsKey(q.Steps), q.Container, q.Program, string(q.Source), q.Host, q.Method, q.Unread}, "\x00")
+		g := index[k]
+		if g == nil {
+			g = &group{ReportOrigin: q.ReportOrigin, host: q.Host, method: q.Method, unread: q.Unread}
+			g.Args = "" // the requests can come from several runs
+			index[k] = g
+			if q.Method == "" {
+				unread = append(unread, g)
+			} else {
+				read = append(read, g)
+			}
+		}
+		g.count += q.Count
+		if q.Path != "" && !slices.Contains(g.paths, q.Path) {
+			g.paths = append(g.paths, q.Path)
+		}
+	}
+	sends := func(g *group) int {
+		switch g.method {
+		case "GET", "HEAD", "OPTIONS":
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(read, func(a, b *group) int {
+		return cmp.Or(cmp.Compare(sends(a), sends(b)), slices.Compare(a.Steps, b.Steps))
+	})
+	slices.SortStableFunc(unread, func(a, b *group) int { return slices.Compare(a.Steps, b.Steps) })
+
+	b.WriteString("### Requests by step\n\n")
+	if len(read) == 0 {
+		b.WriteString("None could be read.\n\n")
+	} else {
+		b.WriteString("Those that can send data come first.\n\n| Step | Program | Host | Request |\n| --- | --- | --- | --- |\n")
+		for i, g := range read {
+			if i == maxRows || b.Len() > maxSummary*2/3 {
+				fmt.Fprintf(b, "\n%s not shown.\n", count(len(read)-i, "more row"))
+				break
+			}
+			fmt.Fprintf(b, "| %s | %s | %s | %s %s%s |\n", r.stepNames(g.ReportOrigin), where(g.ReportOrigin), code(g.host), code(g.method), names(g.paths, 3), times(g.count))
+		}
+		b.WriteString("\n")
+	}
+	if len(unread) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "<details><summary>Connections that stayed encrypted (%d)</summary>\n\n| Step | Program | Host | Reason |\n| --- | --- | --- | --- |\n", len(unread))
+	for i, g := range unread {
+		if i == maxRows || b.Len() > maxSummary*3/4 {
+			fmt.Fprintf(b, "\n%s not shown.\n", count(len(unread)-i, "more row"))
+			break
+		}
+		fmt.Fprintf(b, "| %s | %s | %s%s | %s |\n", r.stepNames(g.ReportOrigin), where(g.ReportOrigin), code(cmp.Or(g.host, "unknown")), times(g.count), text(sentence(g.unread)))
+	}
+	b.WriteString("\n</details>\n\n")
 }
 
 // lookupTables lists the names that need attention: those that the policy

@@ -349,6 +349,12 @@ func (a *agent) startNetwork(ctx, startCtx context.Context, setup *Setup) (*gate
 		if c.Authority, err = gateway.NewAuthority(c); err != nil {
 			return nil, errors.Join(policyErr, err)
 		}
+	} else if j.policy != nil && j.policy.TLSVisibility != policy.VisibilityOff {
+		if err := a.readRequests(startCtx, c, setup.Installer); err != nil {
+			c.Authority = nil
+			a.problem("Encrypted requests are not read, although the policy says so. The report has only their hosts.")
+			fmt.Fprintln(a.log, "reading encrypted requests:", err)
+		}
 	}
 	a.mu.Lock()
 	a.health.Enforced = enforce

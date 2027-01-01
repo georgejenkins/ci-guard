@@ -49,6 +49,7 @@ type place struct {
 	methods  []string
 	paths    []string
 	open     bool // some traffic to it wasn't decrypted
+	unread   bool // and couldn't be
 	exceeds  bool // a request needs more than every policy allows
 }
 
@@ -243,6 +244,10 @@ func collect(j Job, hosts, others, lookups places) {
 			decrypted[p.name] = true
 			continue
 		}
+		if q.Unread != "" || q.Reason != "" && q.Method == "" {
+			// A rule about methods would need what can't be read.
+			p.open, p.unread = true, true
+		}
 		if q.Method == "" {
 			continue
 		}
@@ -310,6 +315,9 @@ func (p *place) note(runs int) string {
 	}
 	if p.used && p.blocked {
 		parts = append(parts, "sometimes blocked")
+	}
+	if p.unread && len(p.methods) > 0 {
+		parts = append(parts, "not under https, because some requests can't be read")
 	}
 	return comment(cmp.Or(strings.Join(parts, "; "), "in every run"))
 }
