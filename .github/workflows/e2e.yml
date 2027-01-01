@@ -951,5 +951,5 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: georgejenkins/ci-guard@de1bf1a0fc556cc489c6e677e1832cd6db5f009e # v0.5.3
+      - uses: georgejenkins/ci-guard@de82551115ebbe86caf8676404d189c67b28c9a3 # v0.5.4
       - run: curl -sS --fail --unix-socket /run/ci-guard/agent.sock http://agent/health | grep '"state":"ready"'
