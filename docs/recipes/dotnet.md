@@ -42,7 +42,9 @@ match:
   repository_id: "456789"
   workflow_ref: example-org/api/.github/workflows/build.yml@refs/heads/main
 mode: enforce
-dns: [builds.dotnet.microsoft.com]
+dns:
+  - builds.dotnet.microsoft.com
+  - ci.dot.net # without it, the setup tries for six minutes
 # Steps can install packages, but not publish any.
 https:
   - host: api.nuget.org
@@ -50,4 +52,4 @@ https:
 privileges: { sudo: false, docker: none }
 ```
 
-Two things stay blocked, and the build works without them. The setup asks `aka.ms` and `ci.dot.net` where to find a version, and NuGet asks certificate authorities, such as `crl3.digicert.com`, about the signatures of packages.
+Two things stay blocked, and the build works without them. The setup asks `aka.ms` where to find a version, and NuGet asks certificate authorities, such as `crl3.digicert.com`, about the signatures of packages.
