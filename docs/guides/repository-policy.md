@@ -21,6 +21,14 @@ privileges: { sudo: false, docker: none }
 
 Start with `mode: monitor`. The job summary then lists what the policy doesn't allow. Once only things are left that you want to block, write `mode: enforce`. [Move a workflow to enforce mode](enforce.md) has the steps.
 
+Most connections are encrypted, so the summary has only their hosts. To see the method and path of each request while you monitor, add [`tls_visibility`](../reference/policy-file.md#tls_visibility), as in [ci-policy-monitor.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/local/ci-policy-monitor.yml):
+
+```yaml
+version: 1
+mode: monitor
+tls_visibility: all
+```
+
 | If the file | Then the job |
 | --- | --- |
 | is on the default branch | gets its rules. A field that you leave out has [its usual value](../reference/policy-file.md#fields), which for `mode` is `enforce`. |
@@ -104,7 +112,7 @@ To set rules that a repository can't loosen, use one of these:
 
 ## With a policy server or a maximum policy
 
-The file, with its entries for jobs, can then only tighten the platform team's rules. Fields that you leave out change nothing, and a host that the platform team doesn't allow stays blocked. This goes for `dns` and `https` separately: if you only list hosts under `https`, add `dns: []` to lose those that the platform team has under `dns`. The file can name [more files with credentials](../reference/policy-file.md#credentials) and [more risky settings](../reference/policy-file.md#risky_settings) to watch for, but not make an alert go away.
+The file, with its entries for jobs, can then only tighten the platform team's rules. Fields that you leave out change nothing, and a host that the platform team doesn't allow stays blocked. This goes for `dns` and `https` separately: if you only list hosts under `https`, add `dns: []` to lose those that the platform team has under `dns`. The file can name [more files with credentials](../reference/policy-file.md#credentials) and [more risky settings](../reference/policy-file.md#risky_settings) to watch for, but not make an alert go away. It can also turn [`tls_visibility`](../reference/policy-file.md#tls_visibility) on, but not off.
 
 What it asks for beyond that shows in the job summary under **Requested in this repository's own policy, but not applied**. [How the two are merged](../reference/policy-file.md#how-a-repositorys-policy-is-merged) has the details. To see the result, give `explain` the central policies too:
 

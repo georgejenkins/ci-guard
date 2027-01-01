@@ -21,6 +21,7 @@ Complete files to copy. `example-org`, `example.com` and the numbers stand for y
 | [central/settings.yml](central/settings.yml) | A blocklist for every job, and the strict default |
 | **Other policies** | |
 | [local/ci-policy-with-jobs.yml](local/ci-policy-with-jobs.yml) | A repository's own policy without a server, with rules for single jobs |
+| [local/ci-policy-monitor.yml](local/ci-policy-monitor.yml) | A repository's own policy that blocks nothing and shows the method and path of each request |
 | [local/ci-policy.yml](local/ci-policy.yml) | A repository that limits itself further than the platform team does |
 | [standalone/maximum-policy.yml](standalone/maximum-policy.yml) | The most that a repository can allow itself without a server |
 | **Policy server** | |

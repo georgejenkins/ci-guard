@@ -74,7 +74,7 @@ The server writes JSON lines to standard error. These messages matter most:
 
 | `msg` | Meaning |
 | --- | --- |
-| `alert` | An [alert](alerts.md). `from` says whether the agent or the server raised it. |
+| `alert` | An [alert](alerts.md). `from` says whether the agent or the server raised it. For one from the agent, `count` is how many of this name the job has raised so far. If there are more later, the alert comes again with the new number. |
 | `policy bound` | A job was given its policy. |
 | `a second key asked for a job's policy; the first one keeps it` | Something else in the job asked for the policy too. |
 | `the agent stopped the job` | An alert under `kill_on` was raised. |

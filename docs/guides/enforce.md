@@ -55,7 +55,29 @@ dns:
   - example.com # curl; in Build
 ```
 
-With `tls_visibility`, hosts whose requests could all be read are under `https`, with the methods and paths that were used. Loosen the paths that change from run to run, such as those with a version.
+With `tls_visibility`, hosts whose requests could all be read are under `https`, with the methods and paths that were used:
+
+```yaml
+version: 1
+mode: monitor
+dns:
+  - upload.example.com # curl, tool; in Deploy; not under https, because some requests can't be read
+https:
+  - host: registry.npmjs.org # node; in Install
+    methods: [GET]
+    paths:
+      - "/is-odd"
+      - "/left-pad/-/left-pad-1.3.0.tgz"
+```
+
+Loosen the paths that change from run to run, such as those with a version. Here it is enough to allow only reading, because publishing a package needs `PUT`:
+
+```yaml
+https:
+  - { host: registry.npmjs.org, methods: [GET, HEAD] }
+```
+
+[A connection stayed encrypted](../troubleshooting.md#a-connection-stayed-encrypted) explains why some requests can't be read.
 
 It also lists what enforce mode would block even then, such as other ports and addresses without a name.
 
@@ -112,7 +134,7 @@ If the policy limits [programs or parts of the kernel](../reference/policy-file.
 
 ## 5. Switch
 
-Check the last runs' summaries. The tables **Names outside the policy** and **Connections that enforce mode would block** should be empty, or list only what you want to block. The same goes for alerts with "(enforce mode would block it)". Then set the mode in the policy:
+Check the last runs' summaries. The tables **Names outside the policy**, **Connections that enforce mode would block** and **Requests that enforce mode would block** should be missing, or list only what you want to block. The last one needs [`tls_visibility`](../reference/policy-file.md#tls_visibility), at least with `true`, and is the only one that checks methods and paths. The same goes for alerts with "(enforce mode would block it)". Then set the mode in the policy:
 
 ```yaml
 mode: enforce

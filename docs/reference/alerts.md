@@ -102,6 +102,20 @@ If a build has a good reason for an alert, list it under [`expected_alerts`](pol
 
 It changes nothing about what is blocked. These alerts can't be expected, because no build should raise them: those marked **high**, and `action-changed`.
 
+### Very many alerts
+
+A step can raise thousands of alerts, by accident or to hide one among them. ci-guard keeps the details of the first 5,000 different ones, and beyond that of at least 100 of each kind. So many harmless alerts of one kind can't push out a rare one of another. Expected alerts count as kinds of their own.
+
+The summary then says what is missing:
+
+```text
+This report is incomplete.
+- The job raised more alerts than the agent keeps, so the details of some are missing.
+- Not kept: 1240 more credential-access alerts.
+```
+
+For `kill_on` and the policy server's log, an alert whose details weren't kept counts like any other. Up to `v0.5.1`, this isn't so: only the first 5,000 count, whatever their kind, and the summary doesn't have the numbers.
+
 ## From the policy server
 
 Nothing inside a job can take these back.

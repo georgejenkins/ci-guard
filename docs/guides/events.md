@@ -16,6 +16,8 @@ The server's log is one JSON object per line on standard error. Alerts have `"ms
 {"time":"2026-12-31T02:27:20Z","level":"WARN","msg":"alert","repository":"example-org/api","job":"1798683840","attempt":"1","run":"https://github.com/example-org/api/actions/runs/9001","alert":"runner-memory-access","from":"agent","count":1,"mode":"enforce"}
 ```
 
+`count` is how many alerts of this name the job has raised so far. If a step raises more, the line comes again with a higher number, so a rule that counts alerts should take the highest one for each `job`, `attempt` and `alert`. The number includes [alerts whose details weren't kept](../reference/alerts.md#very-many-alerts).
+
 Send that log to your log system, and make a rule for this message. These alerts deserve a page to someone:
 
 | Alert | Why |
@@ -44,6 +46,15 @@ This finds every program that reached one host:
 ```console
 $ docker exec ci-guard /ci-guard events --data /data --since 168h \
     | jq -r 'select(.connection.hosts // [] | index("example.com")) | [.repository, .run_id, .connection.program] | @tsv'
+```
+
+A job's events can be incomplete, for example because it raised [very many alerts](../reference/alerts.md#very-many-alerts). Each reason is a line with `gap`. This lists them for all jobs of the last day:
+
+```console
+$ docker exec ci-guard /ci-guard events --data /data --since 24h \
+    | jq -r 'select(.gap) | [.repository, .run_id, .gap] | @tsv'
+example-org/api	9001	The job raised more alerts than the agent keeps, so the details of some are missing.
+example-org/api	9001	Not kept: 1240 more credential-access alerts.
 ```
 
 ## Export to a SIEM

@@ -1,0 +1,13 @@
+# A repository's own policy, stored at .github/ci-policy.yml, that blocks nothing
+# and shows each request of a job. Let it run a few times before you write the
+# rules, or give the jobs' reports to ci-guard suggest.
+version: 1
+mode: monitor
+tls_visibility: all
+# These stay encrypted, for programs with their own list of certificates.
+dns: [repo.example.com]
+# What the jobs should need. The summary lists each other request under "Requests
+# that enforce mode would block".
+https:
+  - host: registry.npmjs.org
+    methods: [GET, HEAD]

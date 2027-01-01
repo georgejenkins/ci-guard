@@ -79,6 +79,21 @@ Prints a policy that allows what earlier jobs did. It reads the policy server's 
 | `--since` | Only what the server got since then: a duration such as `72h`, or a date such as `2026-12-31` |
 | `--programs` | Also list the [programs](policy-file.md#programs) that steps started |
 
+With [`tls_visibility`](policy-file.md#tls_visibility) in the policy, `suggest` also knows the requests. It writes a host under `https` only if all requests to it could be read. This is a part of what `ci-guard suggest report.json` prints:
+
+```yaml
+version: 1
+mode: monitor
+dns:
+  - upload.example.com # curl, tool; in Deploy; not under https, because some requests can't be read
+https:
+  - host: registry.npmjs.org # node; in Install
+    methods: [GET]
+    paths:
+      - "/is-odd"
+      - "/left-pad/-/left-pad-1.3.0.tgz"
+```
+
 ## events
 
 ```text
@@ -96,7 +111,7 @@ Besides the job, a line has one of these:
 | Field | Content |
 | --- | --- |
 | `connection`, `lookup`, `request`, `program`, `alert`, `step` | An entry of [the report](job-summary.md#the-report-as-json) |
-| `gap` | What the job's events may be missing |
+| `gap` | What the job's events may be missing, as a sentence. [Troubleshooting](../troubleshooting.md#the-report-is-incomplete) explains the common ones. |
 | `server_alert` | An [alert that the server raised](alerts.md#from-the-policy-server), with `detail` |
 
 ## firewall

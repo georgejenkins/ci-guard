@@ -26,7 +26,17 @@ $ cd action && npm ci && npm test
 
 The second line runs the tests that need root, as the root user of a user namespace. They then can't change your machine. `-exec sudo` works too.
 
+CI also feeds random data to the parts that read what a build sends. To run one of these tests for longer, for example the one that reads requests:
+
+```console
+$ go test ./internal/gateway -run '^$' -fuzz FuzzStream -fuzztime 5m -fuzzminimizetime 1x
+```
+
+The others are `FuzzMessages` in `internal/resolver`, `FuzzParse` in `internal/policy`, `FuzzArgs` in `internal/redact` and `FuzzIndex` in `internal/source`.
+
 The `e2e` workflow runs the action on hosted runners. It compares the report with what the job did, and tests the policy server with a real identity token. In enforce mode it tries to reach what is blocked, to become root, and as root to stop ci-guard.
+
+Some of GitHub's runners have a DNS server and a proxy for `api.github.com` on the VM, and others don't. `e2e/local-dns.sh proxy` sets up the same on a VM that has neither. Without `proxy`, nothing answers at the proxy's address, so a job only works there if ci-guard doesn't lead it to the VM. The script changes the VM's DNS settings, so run it only on a hosted runner.
 
 ## Build the action
 
@@ -55,10 +65,12 @@ Pin every action to the ID of a commit, with its version as a comment, in the wo
 
 ## Update dependencies
 
-Dependabot proposes updates of Go modules, npm packages, actions and container images each week. The rest needs a change by hand:
+Dependabot proposes updates of Go modules, npm packages, actions and container images each week, once a release is a week old. Security updates come at once. The rest needs a change by hand:
 
 - Tetragon, in `internal/tetragon/install.go` and `go.mod`, and BuildKit, in `internal/builder/builder.go`. Download the archive and check its SHA-256 first.
 - The actions in `docs/` and `examples/`.
+- New major versions of `@types/node`, which has to match the Node.js that `action.yml` asks for.
+- `govulncheck`, in `.github/workflows/vulnerabilities.yml`, and the theme of this site, in `docs/_config.yml`.
 
 The `vulnerabilities` workflow runs `govulncheck` for each push and once a week.
 

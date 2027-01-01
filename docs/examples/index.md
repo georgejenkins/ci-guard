@@ -14,6 +14,7 @@ A short example for each feature: the part of the policy, a step of a workflow, 
 | Example | Complete file |
 | --- | --- |
 | [Monitor a job](../get-started.md) | [monitor.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/workflows/monitor.yml) |
+| [See what a job requests](network.md#see-what-a-job-requests) | [ci-policy-monitor.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/local/ci-policy-monitor.yml) |
 
 ## Limit the network
 

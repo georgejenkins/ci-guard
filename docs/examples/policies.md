@@ -40,6 +40,8 @@ privileges: { user_namespaces: false }
 
 Without a server, give it [reports that jobs saved](alerts.md#fail-a-job-on-any-alert): `ci-guard suggest report-1.json report-2.json`.
 
+Under `https` are hosts whose requests were read. In monitor mode, that takes [`tls_visibility`](network.md#see-what-a-job-requests). Without it, ci-guard knows only the hosts, and lists them under `dns`.
+
 ## Check policies before they are used
 
 The policy server refuses the whole set if one file is invalid, and an invalid `.github/ci-policy.yml` fails every job of its repository. `validate` finds mistakes and weak spots:

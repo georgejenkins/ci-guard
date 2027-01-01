@@ -119,6 +119,19 @@ Almost every connection is encrypted, so without this field a report in monitor 
 | `true` | Hosts under `https`, `github.com` and `api.github.com`, which are the ones that enforce mode decrypts |
 | `all` | Every host, except those under `dns` and those that [GitHub's runner needs](#hosts-that-every-job-can-reach) |
 
+This reads everything but the traffic to one host, where a program has its own list of certificates:
+
+```yaml
+version: 1
+mode: monitor
+tls_visibility: all
+dns: [repo.example.com]
+https:
+  - { host: registry.npmjs.org, methods: [GET, HEAD] }
+```
+
+[See what a job requests](../examples/network.md#see-what-a-job-requests) shows what the summary then has.
+
 It changes nothing in enforce mode, and blocks nothing in monitor mode. Query strings, headers and bodies are never recorded. The certificates are made for this job only, and their key never leaves the gateway. This needs ci-guard `v0.5.0` or later. Older releases ignore the field in a central policy, and don't accept it in a repository's own file.
 
 These connections work as usual, but stay encrypted. The summary lists them with the reason:
@@ -126,11 +139,16 @@ These connections work as usual, but stay encrypted. The summary lists them with
 - **A Java that the job downloads**, because it has its own list of certificates. The runner's own versions are read. You can [point another one to the system's list](enforce-mode.md#java), and then it is read too.
 - **Containers that a step starts, image builds and Docker itself.** Steps in a job with `container:` are covered.
 - **Servers with a certificate that the VM doesn't trust**, such as a company's internal one, and servers that ask for the program's own certificate.
-- **Programs that rejected ci-guard's certificate before.** Nobody can know this in advance, so a program's first such connection fails. ci-guard then leaves the later ones alone. If that breaks a step, put the host under `dns`.
+- **Programs that rejected ci-guard's certificate before.** Nobody can know this in advance, so a program's first such connection fails. ci-guard then leaves the later ones alone. A program that accepted the certificate for some hosts can fail once for each host where it doesn't. If that breaks a step, put the host under `dns`.
 
-Traffic over HTTP/3 doesn't go through the proxy and isn't read either.
+[Troubleshooting](../troubleshooting.md#a-connection-stayed-encrypted) has every reason, and what to do. Traffic over HTTP/3 doesn't go through the proxy and isn't read either.
 
 A repository's own file can turn this on where the platform team hasn't, but can't turn it off.
+
+Up to `v0.5.1`, two things are different:
+
+- On some hosted runners, requests to `api.github.com` are missing. GitHub has a DNS server and a proxy for that host on the VM, and connections inside the VM are left out. Newer versions give programs the host's real address instead.
+- A program that opens several connections at once, and closes those that it doesn't need, can be taken for one that rejects the certificate. Its later connections to that host then stay encrypted.
 
 ### `tetragon`
 
@@ -282,7 +300,17 @@ A program can have any name, and a step can put one at most paths. So these list
 
 - Write a full name in lower case, without a scheme, port or path. IP addresses aren't allowed.
 - A wildcard can only be the first label. `*.example.com` covers `a.example.com` and `a.b.example.com`, but not `example.com`.
-- `ci-guard validate` warns about wildcards for domains where anyone can create a name, such as `*.amazonaws.com`, `*.fly.dev` or `*.co.uk`. It knows those in the [public suffix list](https://publicsuffix.org/) and some more.
+- `ci-guard validate` warns about wildcards for domains where anyone can create a name, such as `*.amazonaws.com`, `*.fly.dev` or `*.co.uk`. It knows those in the [public suffix list](https://publicsuffix.org/) and some more:
+
+```console
+$ ci-guard validate .github/ci-policy.yml
+.github/ci-policy.yml:3:7: warning: *.amazonaws.com: anyone can create names under amazonaws.com, so a build could send data to an attacker
+.github/ci-policy.yml:3:26: warning: *.fly.dev: anyone can create names under fly.dev, so a build could send data to an attacker
+.github/ci-policy.yml:3:39: warning: *.co.uk: anyone can create names under co.uk, so a build could send data to an attacker
+.github/ci-policy.yml: valid local policy
+```
+
+Write the full names that the job needs instead, such as `example-org-artifacts.s3.eu-west-1.amazonaws.com`.
 
 ## Paths
 
@@ -363,6 +391,7 @@ With a policy server or in standalone mode, a repository can only tighten the ce
 | `dns`, `https` | Only the hosts, methods and paths that both allow, wildcards included |
 | `tetragon`, `kill_on` | Everything that either lists |
 | `mode` | `enforce` if either says so |
+| `tls_visibility` | The one that shows more: `all`, then `true`, then `false` |
 | `programs` | Only programs that both allow and neither denies |
 | `privileges` | The stricter value of each |
 | `build_proxy` | On only if the central policy turns it on and the local one doesn't turn it off |

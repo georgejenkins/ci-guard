@@ -82,7 +82,7 @@ $ curl https://ci-guard.example.com/healthz
 ok
 ```
 
-[compose.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/server/compose.yml) does all this with Docker Compose, and has a proxy that gets a certificate by itself. [Policy server](../reference/server.md) lists all options.
+[compose.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/server/compose.yml) does all this with Docker Compose, and has a proxy that gets a certificate by itself. The proxy's image is pinned to a digest, so it doesn't update by itself: take the new one from that file, or let Dependabot propose updates for `docker-compose` in the repository where you keep your copy. [Policy server](../reference/server.md) lists all options.
 
 ## 4. Connect the action
 

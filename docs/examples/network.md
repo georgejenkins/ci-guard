@@ -70,7 +70,13 @@ The query string, the headers and the body aren't recorded. **Requests that enfo
 | --- | --- | --- | --- |
 | Use some tools | `node` | `registry.npmjs.org` `GET /is-odd` | The policy doesn't allow this method and path. |
 
-[Some connections stay encrypted](../reference/policy-file.md#tls_visibility), such as those of containers.
+Some connections can't be read, such as those of containers. They work as usual, and **Connections that stayed encrypted** says why:
+
+| Step | Program | Host | Reason |
+| --- | --- | --- | --- |
+| Test | `java` | `repo.example.com` | This Java program has its own list of certificates. |
+
+[Troubleshooting](../troubleshooting.md#a-connection-stayed-encrypted) has the other reasons. To leave a host encrypted from the start, put it under `dns`, as in [ci-policy-monitor.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/local/ci-policy-monitor.yml).
 
 ## Allow only some requests
 

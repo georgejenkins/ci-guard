@@ -26,6 +26,8 @@ This leaves a risk: an unknown hole in the kernel, or in a program that runs as 
 - The gateway notices within 40 seconds that monitoring stopped, and closes the network. A step that is root can prevent that too.
 - The policy server gets no more reports and raises `agent-silent`. A step can't stop that, because the server is elsewhere.
 
+The gateway reads what steps send, so it runs with few rights itself: not as root, with no power over the VM except its network settings, without the home folders, and with only the system calls that an ordinary service needs. A hole in it could open the network, but wouldn't by itself make a step root.
+
 A policy can make such holes harder to reach. It can [switch off parts of the kernel](../reference/policy-file.md#parts-of-the-kernel) that builds rarely need, and [limit which programs run](../reference/policy-file.md#programs).
 
 For the most valuable secrets, add a layer outside the VM. [GitHub's own firewall](../guides/github-firewall.md) is one.

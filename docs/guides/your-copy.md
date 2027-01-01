@@ -23,6 +23,8 @@ The released action applies [the policy that a repository has](repository-policy
    $ git clone --depth 1 --branch v1.2.3 https://github.com/georgejenkins/ci-guard source
    $ cp -r source/action.yml source/dist source/config.json ci-guard/
    ```
+
+   Before you copy them, [check the release](https://github.com/georgejenkins/ci-guard/blob/HEAD/SECURITY.md#check-a-release). This proves that ci-guard's own workflow built the files in `dist/`.
 3. Set up [a policy server](policy-server.md) or [standalone mode](standalone.md), and change `config.json` as those guides say.
 4. If the repository is private, allow your other repositories to use it under **Settings > Actions > General > Access**.
 
@@ -40,4 +42,4 @@ A job uses the settings in that commit. After you change `config.json`, `setting
 
 ## Update it
 
-Copy `action.yml` and `dist/` again from the release that you want. Keep your own `config.json` and policy files. Try the new version in one workflow before you update the others.
+[Check the release](https://github.com/georgejenkins/ci-guard/blob/HEAD/SECURITY.md#check-a-release) that you want, and copy its `action.yml` and `dist/` again. Keep your own `config.json` and policy files. Try the new version in one workflow before you update the others.

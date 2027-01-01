@@ -53,6 +53,15 @@ In both modes, DNS queries go through ci-guard:
 - Queries for `HTTPS` and `SVCB` records get an empty answer. Those records can send a client to another address or hide the name it connects to. Clients work without them.
 - If a DNS server can't be reached, the program gets a "server failure" answer instead of a network error.
 
-If there is a [blocklist](policy-file.md#settings-for-every-job), web traffic also goes through the proxy in monitor mode. Nothing is decrypted, unless the policy has [`tls_visibility`](policy-file.md#tls_visibility). Then ci-guard also adds its certificate to the system's list, and sets `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` and `SSL_CERT_FILE` for later steps.
+- In enforce mode, and in monitor mode with [`tls_visibility`](policy-file.md#tls_visibility), programs get the real address of a host for which GitHub has a proxy on the VM, such as `api.github.com` on some hosted runners. Up to `v0.5.1`, this is only so in enforce mode.
 
-In enforce mode it also sets variables for later steps: `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE` and `BUILDX_BUILDER`. [Enforce mode](enforce-mode.md) lists the other changes.
+What else changes depends on the policy:
+
+| | Monitor mode | Monitor mode with a [blocklist](policy-file.md#settings-for-every-job) | Monitor mode with [`tls_visibility`](policy-file.md#tls_visibility) | Enforce mode |
+| --- | --- | --- | --- | --- |
+| Web traffic goes through the proxy | No | Yes | Yes | Yes |
+| The proxy decrypts | Nothing | Nothing | The hosts that `tls_visibility` covers | The hosts that the policy limits |
+| ci-guard's certificate is in the system's list | No | No | Yes | Yes |
+| Variables that later steps get | None | None | `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE` | The same, and `BUILDX_BUILDER` if the policy allows image builds |
+
+In a job with `container:`, the list is that of the container, and steps also get `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`. [Enforce mode](enforce-mode.md) lists its other changes.

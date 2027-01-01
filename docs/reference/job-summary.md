@@ -26,6 +26,7 @@ At the end of a job, ci-guard adds **ci-guard: network activity** to the job's s
 | Names outside the policy | Only in monitor mode with a policy |
 | Names looked up without a connection | A lookup can carry data by itself, so check any that look unusual |
 | GitHub runner and VM services | Connections that no step made |
+| What this report covers | When monitoring started, and what the report leaves out |
 
 A step marked "(likely)" was matched by time and not by its processes.
 
@@ -35,7 +36,8 @@ A step marked "(likely)" was matched by time and not by its processes.
 - Connections to `127.0.0.1`.
 - Lookups that a program encrypts, such as DNS over HTTPS. The connection itself is listed.
 - Connections that fail before a packet is sent, for example because there is no route.
-- In monitor mode without [`tls_visibility`](policy-file.md#tls_visibility), connections to `api.github.com` on some hosted runners. GitHub's DNS server on the VM leads to a proxy there, and connections inside the VM are left out. The lookup is listed, and the end of the summary says so. With `tls_visibility`, ci-guard gives programs the real address, as in enforce mode.
+- In monitor mode without [`tls_visibility`](policy-file.md#tls_visibility), connections to `api.github.com` on some hosted runners. GitHub's DNS server on the VM leads to a proxy there, and connections inside the VM are left out. The lookup is listed, and the end of the summary [says so](#names-that-lead-to-the-vm-itself). With `tls_visibility`, ci-guard gives programs the real address, as in enforce mode. Up to `v0.5.1`, these connections are missing with `tls_visibility` too, and the summary doesn't say so.
+- Entries beyond a limit. The first lines of the summary then say that [the report is incomplete](../troubleshooting.md#the-report-is-incomplete). For alerts, the limit is [5,000 different ones](alerts.md#very-many-alerts).
 
 In monitor mode without a policy, the hostname beside an address is one that the same program or step looked up. Many names can share an address, and a program can connect for a different one, so it isn't proof.
 
@@ -100,3 +102,27 @@ Entries of the last six also have:
 | `method` | How the step was found: `process`, `client` (it was talking to Docker) or `time` |
 | `program`, `args` | The program, and its arguments without secrets. Under `programs` there are no arguments. |
 | `container`, `image` | The container, if there was one |
+
+With [`tls_visibility`](policy-file.md#tls_visibility), this prints the requests that can send data:
+
+```console
+$ jq -r '.requests[] | select(.method | IN("GET", "HEAD", null) | not) | [.program, .method, .host + .path] | @tsv' report.json
+/usr/bin/gh	POST	api.github.com/gists
+/usr/bin/curl	POST	upload.example.com/files
+```
+
+### Names that lead to the VM itself
+
+In `lookups`, `inside` is `true` if the program was told that the name is the VM itself, such as `127.0.0.2`. Connections to it are then left out. Versions up to `v0.5.1` don't have this field. On hosted runners where GitHub has its own proxy for `api.github.com`, it looks like this without `tls_visibility`:
+
+```json
+{"steps":[1],"source":"step","method":"process","program":"/usr/bin/gh","name":"api.github.com","types":["A"],"result":"NOERROR","found":true,"inside":true,"count":1,"first":"2026-12-31T02:27:11Z","allowed":null,"blocked":false}
+```
+
+**What this report covers**, at the end of the summary, then has this line:
+
+```text
+Connections to api.github.com are left out too, because a DNS server on the VM said that it is the VM itself. On some hosted runners, GitHub has a proxy for api.github.com there.
+```
+
+To see these requests, set `tls_visibility: true` in the policy.

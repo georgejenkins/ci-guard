@@ -46,6 +46,8 @@ To set rules for many repositories, which they can only tighten, [make your own 
 
 A policy can also say which programs steps start, switch off parts of the kernel, limit Docker, and end a job on an alert. [Policy file](docs/reference/policy-file.md) explains every field.
 
+To see what a job sends before you block anything, use `mode: monitor` with `tls_visibility: all`. The job summary then has the method, host and path of each request, such as `POST` `api.github.com/gists`. [See what a job requests](docs/examples/network.md#see-what-a-job-requests) has an example.
+
 ## Examples
 
 [Recipes](docs/recipes/index.md) has complete workflows and policies for common tools, such as npm, pip, Maven, Docker, Terraform and AWS.

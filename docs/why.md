@@ -35,7 +35,7 @@ Pinning actions to a commit, lock files and code review decide which code gets i
 | --- | --- | --- |
 | Sends secrets to its own server | The host is in the summary | Blocked |
 | Gets around a list of hosts: with an IP address, its own DNS server, DNS queries that carry data, QUIC, or another name in the request | The connections and lookups are in the summary | Blocked |
-| Puts secrets into a new repository, a gist or someone else's repository on GitHub | The summary has GitHub's host, but not what was sent | Blocked. A job can only write to its own repository, unless the policy says otherwise. |
+| Puts secrets into a new repository, a gist or someone else's repository on GitHub | The summary has GitHub's host. With [`tls_visibility`](reference/policy-file.md#tls_visibility), it also has the method and path of each request, such as `POST` `/gists`. | Blocked. A job can only write to its own repository, unless the policy says otherwise. |
 | Reads secrets from the runner's memory | An alert | Blocked, with an alert |
 | Collects SSH keys, cloud credentials and registry tokens from files | An alert | An alert. The files can be read, but sent only to hosts that the policy allows. |
 | Changes an action that a later step uses | An alert | Blocked, with an alert |

@@ -27,7 +27,7 @@ The recipes are written for a [policy server](../guides/policy-server.md). They 
 
 1. **Add ci-guard to the workflow.** Copy the recipe's workflow, or change yours: put the ci-guard step before all others, and add `id-token: write` to `permissions`.
 2. **Add the policy** to the folder that the policy server reads. Replace `example-org/api`, the name of the workflow file and the branch. `gh api repos/OWNER/REPO --jq .id` prints the number for `repository_id`.
-3. **Monitor first.** Set `mode: monitor` and run the workflow. The job summary lists what the policy doesn't allow yet under **Names outside the policy**. Add what the job needs.
+3. **Monitor first.** Set `mode: monitor` and run the workflow. The job summary lists what the policy doesn't allow yet under **Names outside the policy**. With [`tls_visibility: true`](../reference/policy-file.md#tls_visibility), it also checks the methods and paths under `https`, and lists the others under **Requests that enforce mode would block**. Add what the job needs.
 4. **Set `mode: enforce`.** [Move a workflow to enforce mode](../guides/enforce.md) has more on this step.
 
 Pull requests need a second file, because they run from another ref. It can have the same hosts, with this `match`:

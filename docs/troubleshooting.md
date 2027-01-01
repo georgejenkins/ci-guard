@@ -27,9 +27,38 @@ These show under **Allowed, but failed**:
 
 | Reason | What to do |
 | --- | --- |
-| The program didn't accept ci-guard's certificate | The program has its own certificate list. See [Certificates](reference/enforce-mode.md#certificates). In monitor mode, this happens only once per program with [`tls_visibility`](reference/policy-file.md#tls_visibility), and its later connections work. |
-| The program closed the connection without a request, probably because of ci-guard's certificate | The same. Some programs look at the certificate late. It can also be a program that only tests whether it can connect. |
+| The program didn't accept ci-guard's certificate | The program has its own certificate list. See [Certificates](reference/enforce-mode.md#certificates). In monitor mode with [`tls_visibility`](reference/policy-file.md#tls_visibility), this happens once per program, or once per host if it accepts the certificate for others. Its later connections work. |
+| The program closed the connection without a request, probably because of ci-guard's certificate | The same. Some programs look at the certificate late. It can also be a program that only tests whether it can connect. Up to `v0.5.1`, it can also be one that opens several connections at once and closes those that it doesn't need. |
 | The host's address isn't allowed | The name leads to a private address. |
+
+### A connection stayed encrypted
+
+With [`tls_visibility`](reference/policy-file.md#tls_visibility), the summary lists connections whose requests couldn't be read under **Connections that stayed encrypted**. They worked as usual:
+
+| Step | Program | Host | Reason |
+| --- | --- | --- | --- |
+| Test | `java` | `repo.example.com` | This Java program has its own list of certificates. |
+| Deploy | `tool` | `upload.example.com` | The program doesn't accept ci-guard's certificate. |
+
+Most of these can't reach a host under `https` in enforce mode, so look at the reason before you switch:
+
+| Reason | What to do |
+| --- | --- |
+| This Java program has its own list of certificates | [Point it to the system's list](reference/enforce-mode.md#java). |
+| The program doesn't accept ci-guard's certificate | If the program has an option or a variable for more certificates, point it to `/etc/ssl/certs/ca-certificates.crt`. See [Certificates](reference/enforce-mode.md#certificates). |
+| It comes from a container | `tls_visibility` doesn't cover containers that a step starts or image builds. In enforce mode, containers get [the certificate and the variables for it](reference/enforce-mode.md#certificates), and `RUN` steps need `build_proxy: true`. |
+| It comes from another service on the VM, such as Docker | Nothing. `docker pull` shows like this, and works in enforce mode too. |
+| The VM doesn't trust the server's certificate | This is usual for a company's internal server. List the host under `dns`. |
+| The server asks for the program's own certificate | List the host under `dns`. |
+| The program uses an old version of TLS | Update the program. ci-guard reads TLS 1.2 and 1.3. |
+| The program doesn't name a host | Update the program, or use the host's name instead of its address. Enforce mode blocks this. |
+| The connection can't be read as TLS | The program sends something else to port 443. Enforce mode blocks this. |
+| It isn't HTTP | The program uses another protocol inside TLS. List the host under `dns`. |
+| ci-guard can't connect to the server in the same way | The server may have been down for a moment. If it stays like this, list the host under `dns`. |
+
+### Requests to `api.github.com` are missing
+
+On some hosted runners, GitHub has a DNS server and a proxy for `api.github.com` on the VM, and connections inside the VM are left out. The end of the summary [says so](reference/job-summary.md#names-that-lead-to-the-vm-itself). Set [`tls_visibility: true`](reference/policy-file.md#tls_visibility) to see them, with a version after `v0.5.1`. In enforce mode they are always listed.
 
 ### Pushing to another repository fails
 
@@ -115,6 +144,8 @@ The summary lists the reasons under **This report is incomplete**. Common ones:
 | Message | Meaning |
 | --- | --- |
 | `N events of this job never reached the policy server.` | The server was down at the end of the job. The job summary still has them. |
-| `The job raised more alerts than the agent keeps, …` | The first 5,000 different ones are kept, and at least 100 of each kind. A line with `Not kept` says how many more of a kind there were. `kill_on` and the policy server's log treat those like any other. |
-| `Tetragon lost N events.` | The job did more at once than could be recorded. Some rows may be missing. |
+| `The job raised more alerts than the agent keeps, …` | The first 5,000 different ones are kept, and at least 100 of each kind. `kill_on` and the policy server's log treat the others like any other. |
+| `Not kept: N more … alerts.` | How many alerts of one kind are missing. See [Very many alerts](reference/alerts.md#very-many-alerts) for an example. |
+| `Tetragon lost N events.` | The job did more at once than could be recorded. Some rows may be missing. N can include events that no row needs. Up to `v0.5.1`, events that were lost because the agent was slow don't count. |
+| `Encrypted requests are not read, although the policy says so. …` | ci-guard couldn't prepare the job for [`tls_visibility`](reference/policy-file.md#tls_visibility), so the report has only hosts. The job itself isn't affected. |
 | `Monitoring stopped working before the end of the job.` | Look for a `tampering` alert. If there is none, the runner may have been out of memory. |
