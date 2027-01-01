@@ -84,6 +84,13 @@ lookup('lookup from a container on its own network', { ...ownNetwork, name: 'exa
 const many = report.lookups.filter(l => stepsOf(l) === 'Names' && /^n\d+\.example\.org$/.test(l.name))
 check('200 lookups at the same time', many.length === 200, `${many.length} were matched to the step`)
 
+// On some runners, this name leads to a proxy on the VM.
+const api = report.lookups.find(l => stepsOf(l) === "GitHub's API" && l.name === 'api.github.com')
+const proxied = summary.includes('- Connections to <code>api&#46;github&#46;com</code> are left out too')
+if (api?.inside) check("the summary says that a connection to GitHub's API is left out", proxied, summary.slice(-3000))
+else connection("GitHub's API", { step: "GitHub's API", source: 'step', method: 'process', program: '/curl', port: 443, host: 'api.github.com' })
+check('the summary says so only if it is', proxied === Boolean(api?.inside), JSON.stringify(api))
+
 const alerts = report.alerts.map(short).join('\n')
 const alert = (name, step) => check(name, report.alerts.some(a => a.name === name && stepsOf(a) === step), alerts)
 alert('runner-memory-access', 'Runner memory')
