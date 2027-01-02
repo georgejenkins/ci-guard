@@ -51,11 +51,21 @@ For the most valuable secrets, add a layer outside the VM. [GitHub's own firewal
 - A job's name comes from its workflow file. Rules for single jobs hold for what the steps run, but whoever can change the file can give a job the name of another.
 - A pull request that edits `.github/ci-policy.yml` doesn't change its own run, because the file is read from the base branch or the default branch.
 - A pull request from the same repository can change its workflow file, and remove ci-guard from it. A policy server then raises [`never-checked-in`](../guides/policy-server.md#notice-jobs-that-skip-ci-guard), if the webhook is set up.
-- A pull request from a fork can't identify itself, so on a policy server it gets the strict default. Without a server it gets the repository's own policy. GitHub gives it no secrets unless the workflow uses `pull_request_target`.
+- A pull request from a fork can't get an identity token or a ticket, so on a policy server it gets the strict default. Without a server it gets the repository's own policy. GitHub gives it no secrets unless the workflow uses `pull_request_target`.
 
-## Identity tokens
+## Identity tokens and tickets
 
-With a policy server, a job needs `id-token: write` to identify itself, and then every step of it can request a token for any service. Cloud accounts and registries should trust only the job that needs them, and not a whole repository or branch. [Jobs that log in or publish](../recipes/index.md#jobs-that-log-in-or-publish) shows how.
+GitHub gives `id-token: write` to a whole job, and then every step of it can request a token for any service. With a policy server, only the [guard job](../guides/policy-server.md#5-add-a-guard-job-to-each-workflow) needs that. It runs a workflow of the platform team and nothing else, and gets a ticket for each other job, so those don't need the permission.
+
+A job that logs in to a cloud account or a registry with its identity still has it. The account should trust only that job, and not a whole repository or branch. [Jobs that log in or publish](../recipes/index.md#jobs-that-log-in-or-publish) shows how.
+
+A ticket is good for nothing but the policy of a job, and it isn't a secret. Every step of a run can find the tickets of all its jobs on the VM, and the job's log shows its ticket when ci-guard starts. In a public repository, everyone can read that log. So the server accepts one only under these conditions:
+
+- GitHub shows the job that asks as running, in the run that the ticket is from.
+- No other job has used the ticket in this attempt. All copies of a job with a matrix share one, and so do the jobs of a reusable workflow.
+- It is the first request for this job, or comes from the same agent as the first.
+
+With a stolen ticket, someone could ask in the seconds between a job's start and its agent's request. The job then fails, in monitor mode too, because the agent never goes on with a policy that something else asked for. So the thief can make a job fail, but can't loosen its rules. For a job that runs without ci-guard, they could also ask in its place, and `never-checked-in` isn't raised then. If anything but a job's agent asks with a ticket, the server raises [`ticket-reused`](../reference/alerts.md#from-the-policy-server).
 
 ## What is stored
 

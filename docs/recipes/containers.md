@@ -21,12 +21,18 @@ on:
 permissions:
   contents: read
   packages: write
-  id-token: write # the server needs to know which job this is
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   image:
+    needs: guard
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Log in
         env:
@@ -71,6 +77,7 @@ GitHub starts the service before the first step, so its image needs no host in t
 
 `.github/workflows/test.yml`:
 
+{% raw %}
 ```yaml
 name: test
 on:
@@ -78,9 +85,13 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write # the server needs to know which job this is
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   test:
+    needs: guard
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -91,6 +102,8 @@ jobs:
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -101,6 +114,7 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
 ```
+{% endraw %}
 
 The policy:
 

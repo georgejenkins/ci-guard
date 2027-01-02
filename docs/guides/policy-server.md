@@ -12,7 +12,7 @@ The server gives each job its policy, keeps what each job did, and notices jobs 
 
 Create an App in your organization:
 
-- **Repository permissions:** Contents (read) and Actions (read).
+- **Repository permissions:** Contents (read) and Actions (read). The server reads policies and workflow files, and asks whether a job is running.
 - **Webhook:** off, unless you want [alerts for jobs that never check in](#notice-jobs-that-skip-ci-guard).
 
 Install it on every repository that will use ci-guard, and on the one that will hold the policies. Create a private key and download it.
@@ -67,11 +67,13 @@ $ docker run -d --name ci-guard -p 127.0.0.1:8080:8080 \
     --audience https://ci-guard.example.com \
     --owner-id 12345678 \
     --app-id 123456 --app-key-file /app.pem \
-    --policy-repo example-org/ci-policies/policies
+    --policy-repo example-org/ci-policies/policies \
+    --identify-workflow example-org/ci-guard/.github/workflows/identify.yml
 ```
 
 - `--audience` is the server's public address.
 - `--owner-id` is the number that `gh api orgs/example-org --jq .id` prints. The server refuses jobs of any other owner.
+- `--identify-workflow` is a file that the [next step](#4-connect-the-action) adds to your copy of the action.
 - User 65532 must be able to read the key file.
 - `/data` has to survive a restart, because it holds the policy that each job was given.
 
@@ -86,34 +88,100 @@ ok
 
 ## 4. Connect the action
 
-In [your own copy of the action](your-copy.md), set `server` in `config.json` to the same address as `--audience`:
+In [your own copy of the action](your-copy.md):
 
-```json
-{
-  "server": "https://ci-guard.example.com",
-  "standalone": false
-}
-```
+1. Set `server` in `config.json` to the same address as `--audience`:
+
+   ```json
+   {
+     "server": "https://ci-guard.example.com",
+     "standalone": false
+   }
+   ```
+
+2. Add [identify.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/server/identify.yml) as `.github/workflows/identify.yml`, and set `SERVER` in it to the same address. The next section says what it is for.
 
 {: .warning }
 > From now on, every job that uses this copy needs an answer from the server. A job whose policy can't be read fails, because it might be one to enforce.
 
-If you use `settings.yml`, put a copy of it beside `config.json`. It applies to jobs that can't identify themselves, such as those of pull requests from forks.
+If you use `settings.yml`, put a copy of it beside `config.json`. It applies to jobs that the server can't know, such as those of pull requests from forks.
 
-## 5. Let jobs identify themselves
+## 5. Add a guard job to each workflow
 
-The server accepts a job by the identity token that GitHub signs for it. Allow the job to request one:
+The server has to know which job asks for a policy. GitHub can prove that with an identity token, but it gives the permission for that, `id-token: write`, to a whole job. Every package that the job installs could then get a token for your cloud accounts too. So only one small job gets the permission. This guard job runs nothing but `identify.yml`, and gets a ticket from the server for each other job:
 
+{% raw %}
 ```yaml
 permissions:
   contents: read
-  id-token: write
+jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
+  build:
+    needs: guard
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 ```
+{% endraw %}
 
-{: .warning }
-> With `id-token: write`, every step of the job can request a token for any service. Check first that your cloud accounts trust [only the jobs that need them](../recipes/index.md#jobs-that-log-in-or-publish), and not a whole repository.
+- **Every job needs `guard`,** also one that comes after another job: `needs: [guard, build]`. GitHub passes tickets on only to jobs that list it there.
+- **No other job needs `id-token: write` for ci-guard.** A job that [logs in or publishes](../recipes/index.md#jobs-that-log-in-or-publish) with its identity has the permission for that, and uses a ticket like the others.
+- **A job without a ticket** gets the [strict default](../reference/policy-file.md#the-strict-default). Pull requests from forks never have one, because GitHub gives them no identity token.
+- **The guard job is for one workflow file.** It can't be inside a reusable workflow that your repositories call.
 
-A job without this permission gets the [strict default](../reference/policy-file.md#the-strict-default).
+[Identity tokens and tickets](../concepts/security-model.md#identity-tokens-and-tickets) says what a ticket proves, and what someone could do with a stolen one.
+
+### Jobs that run after a failure
+
+A job with `if: always()` also runs if the guard job failed, and then there are no tickets. Without a default, the expression fails the job:
+
+{% raw %}
+```yaml
+ticket: ${{ fromJSON(needs.guard.outputs.tickets || '{}')[github.job] }}
+```
+{% endraw %}
+
+### Jobs in reusable workflows
+
+A job that calls a reusable workflow has a ticket too. Pass it on as an input, with the ID of the calling job:
+
+{% raw %}
+```yaml
+  scan:
+    needs: guard
+    uses: example-org/workflows/.github/workflows/scan.yml@<commit SHA>
+    with:
+      ticket: ${{ fromJSON(needs.guard.outputs.tickets).scan }}
+```
+{% endraw %}
+
+The reusable workflow declares the input, and gives it to ci-guard in each of its jobs:
+
+{% raw %}
+```yaml
+on:
+  workflow_call:
+    inputs:
+      ticket:
+        type: string
+        required: true
+jobs:
+  trivy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ inputs.ticket }}
+```
+{% endraw %}
+
+A ticket doesn't prove that the job is in that reusable workflow. If a policy has [`job_workflow_ref`](../reference/policy-file.md#match), leave out the ticket and give the job `id-token: write` instead. ci-guard then uses the job's own token.
 
 ## 6. Check it
 
@@ -123,7 +191,7 @@ Run a workflow. Its job summary names the policy:
 Policy: build.yml at version 9a0ad5625889, monitor mode.
 ```
 
-If it says "the strict default", no policy matched the job. Compare `match` with the job's `workflow_ref`, which the server's log has:
+If it says "the strict default", it also says why: the job had no ticket, or no policy matched it. For the second, compare `match` with the job's `workflow_ref`, which the server's log has:
 
 ```console
 $ docker logs ci-guard 2>&1 | grep "policy bound"
@@ -137,7 +205,7 @@ The server can raise an alert when a job of a repository with a policy runs with
 2. Subscribe it to the event **Workflow job**. That needs the Actions (read) permission.
 3. Start the server with `--webhook-secret-file` and a file that has the same secret.
 
-It then expects every job of every repository that a policy names, including jobs in other workflows. Such a job raises `never-checked-in` after 5 minutes, or when it ends. Jobs of pull requests from forks don't, because they can't identify themselves.
+It then expects every job of every repository that a policy names, including jobs in other workflows. Such a job raises `never-checked-in` after 5 minutes, or when it ends. Jobs of pull requests from forks don't, because they can't get a ticket. Neither do guard jobs that got their tickets.
 
 ## Cancel jobs that go on without ci-guard
 

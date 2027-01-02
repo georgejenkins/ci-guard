@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 634" role="img" aria-label="The action asks GitHub for an identity token and starts the agent with it. The agent sends the token and a public key to the policy server, which asks GitHub whether the job is running and answers with the policy. While the steps run, the agent reports every 10 seconds. At the end, the action reads the report from the agent and writes the job summary.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 782" role="img" aria-label="The guard job asks GitHub for an identity token, sends it to the policy server and gets a ticket for each job. In a job, the action starts the agent with its ticket. The agent sends the ticket and a public key to the policy server, which asks GitHub whether the job is running and answers with the policy. While the steps run, the agent reports every 10 seconds. At the end, the action reads the report from the agent and writes the job summary.">
   <style>
     text { font: 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #3b3f45; text-anchor: middle }
     .t { font-size: 16px; font-weight: 600; fill: #1b1f24 }
@@ -18,42 +18,49 @@
     }
   </style>
   <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="h" d="M0 0 10 5 0 10z"/></marker></defs>
-  <rect class="vm" x="2" y="362" width="716" height="100" rx="8"/>
-  <text class="t" x="360" y="390">The job&#x27;s steps run</text>
   <rect class="own" x="14" y="8" width="144" height="40" rx="6"/>
-  <text class="t" x="86" y="34">Action</text>
-  <path class="d" fill="none" d="M86 48V626"/>
-  <rect class="own" x="196" y="8" width="144" height="40" rx="6"/>
-  <text class="t" x="268" y="34">Agent</text>
-  <path class="d" fill="none" d="M268 48V626"/>
-  <rect class="own" x="378" y="8" width="144" height="40" rx="6"/>
-  <text class="t" x="450" y="34">Policy server</text>
-  <path class="d" fill="none" d="M450 48V626"/>
-  <rect class="job" x="560" y="8" width="144" height="40" rx="6"/>
-  <text class="t" x="632" y="34">GitHub</text>
-  <path class="d" fill="none" d="M632 48V626"/>
+  <text class="t" x="86" y="34">Guard job</text>
+  <path class="d" fill="none" d="M86 48V180"/>
   <path class="l" d="M86 84H630"/>
   <text x="177" y="76">asks for a token</text>
-  <path class="l" d="M86 124H266"/>
-  <text x="177" y="116">starts it</text>
-  <path class="l" d="M268 164H448"/>
-  <text x="359" y="156">token, public key</text>
-  <path class="l" d="M450 204H630"/>
-  <text x="541" y="196">is the job running?</text>
-  <path class="l" d="M450 244H270"/>
-  <text x="359" y="236">policy</text>
-  <rect class="own" x="184" y="262" width="168" height="40" rx="6"/>
-  <text class="t" x="268" y="288">Applies the policy</text>
-  <path class="l" d="M268 338H88"/>
-  <text x="177" y="330">ready</text>
-  <path class="l" d="M268 440H448"/>
-  <text x="359" y="432">every 10 s: report</text>
-  <path class="l" d="M86 500H266"/>
-  <text x="177" y="492">asks for the report</text>
-  <path class="l" d="M268 540H448"/>
-  <text x="359" y="532">last events</text>
-  <path class="l" d="M268 580H88"/>
-  <text x="177" y="572">report</text>
-  <rect class="own" x="2" y="594" width="168" height="32" rx="6"/>
-  <text class="t" x="86" y="616">Writes the summary</text>
+  <path class="l" d="M86 124H448"/>
+  <text x="177" y="116">token</text>
+  <path class="l" d="M450 164H88"/>
+  <text x="177" y="156">a ticket for each job</text>
+  <rect class="vm" x="2" y="510" width="716" height="100" rx="8"/>
+  <text class="t" x="360" y="538">The job&#x27;s steps run</text>
+  <rect class="own" x="14" y="196" width="144" height="40" rx="6"/>
+  <text class="t" x="86" y="222">Action</text>
+  <path class="d" fill="none" d="M86 236V774"/>
+  <rect class="own" x="196" y="196" width="144" height="40" rx="6"/>
+  <text class="t" x="268" y="222">Agent</text>
+  <path class="d" fill="none" d="M268 236V774"/>
+  <rect class="own" x="378" y="8" width="144" height="40" rx="6"/>
+  <text class="t" x="450" y="34">Policy server</text>
+  <path class="d" fill="none" d="M450 48V774"/>
+  <rect class="job" x="560" y="8" width="144" height="40" rx="6"/>
+  <text class="t" x="632" y="34">GitHub</text>
+  <path class="d" fill="none" d="M632 48V774"/>
+  <path class="l" d="M86 272H266"/>
+  <text x="177" y="264">starts it, with its ticket</text>
+  <path class="l" d="M268 312H448"/>
+  <text x="359" y="304">ticket, public key</text>
+  <path class="l" d="M450 352H630"/>
+  <text x="541" y="344">is the job running?</text>
+  <path class="l" d="M450 392H270"/>
+  <text x="359" y="384">policy</text>
+  <rect class="own" x="184" y="410" width="168" height="40" rx="6"/>
+  <text class="t" x="268" y="436">Applies the policy</text>
+  <path class="l" d="M268 486H88"/>
+  <text x="177" y="478">ready</text>
+  <path class="l" d="M268 588H448"/>
+  <text x="359" y="580">every 10 s: report</text>
+  <path class="l" d="M86 648H266"/>
+  <text x="177" y="640">asks for the report</text>
+  <path class="l" d="M268 688H448"/>
+  <text x="359" y="680">last events</text>
+  <path class="l" d="M268 728H88"/>
+  <text x="177" y="720">report</text>
+  <rect class="own" x="2" y="742" width="168" height="32" rx="6"/>
+  <text class="t" x="86" y="764">Writes the summary</text>
 </svg>

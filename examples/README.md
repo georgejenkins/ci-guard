@@ -2,11 +2,13 @@
 
 Complete files to copy. `example-org`, `example.com` and the numbers stand for your own. The [documentation](https://georgejenkins.github.io/ci-guard/examples/) explains each feature with a short example and shows what comes of it. For tools such as npm, Maven or Terraform, copy from its [recipes](https://georgejenkins.github.io/ci-guard/recipes/).
 
+Workflows with `example-org/ci-guard` are for a [policy server](https://georgejenkins.github.io/ci-guard/guides/policy-server.html). Each has a [guard job](https://georgejenkins.github.io/ci-guard/guides/policy-server.html#5-add-a-guard-job-to-each-workflow), which gets a ticket for the other jobs.
+
 | File | Shows |
 | --- | --- |
 | **Workflows** | |
 | [workflows/monitor.yml](workflows/monitor.yml) | Monitoring a job, without a policy |
-| [workflows/enforce.yml](workflows/enforce.yml) | A job that gets a policy, keeps its report and fails if there was an alert |
+| [workflows/enforce.yml](workflows/enforce.yml) | A guard job, and a job that gets its policy with a ticket, keeps its report and fails if there was an alert |
 | [workflows/image.yml](workflows/image.yml) | Building an image and pushing it |
 | [workflows/integration.yml](workflows/integration.yml) | A service container and Docker Compose |
 | [workflows/check-policies.yml](workflows/check-policies.yml) | Checking the central policies in their own repository |
@@ -26,6 +28,7 @@ Complete files to copy. `example-org`, `example.com` and the numbers stand for y
 | [standalone/maximum-policy.yml](standalone/maximum-policy.yml) | The most that a repository can allow itself without a server |
 | **Policy server** | |
 | [server/compose.yml](server/compose.yml), [server/Caddyfile](server/Caddyfile) | The server behind a proxy that adds HTTPS |
+| [server/identify.yml](server/identify.yml) | What the guard job of each workflow calls, so that no other job needs `id-token: write` |
 | [server/export.sh](server/export.sh) | Sending events to a SIEM |
 
 `ci-guard validate` checks the policies:

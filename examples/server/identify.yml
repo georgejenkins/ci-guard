@@ -34,7 +34,8 @@ jobs:
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$SERVER" | jq -er .value)"
           echo "::add-mask::$token"
           answer="$RUNNER_TEMP/tickets.json"
-          if ! curl -sS --fail-with-body --retry 5 -H "Authorization: Bearer $token" -d '' -o "$answer" "$SERVER/v1/tickets"; then
+          if ! curl -sS --fail-with-body --retry 5 --retry-connrefused --connect-timeout 10 -d '' \
+              -H "Authorization: Bearer $token" -o "$answer" "$SERVER/v1/tickets"; then
             echo "::error title=ci-guard::The policy server gave no tickets. $(cat "$answer" 2> /dev/null)"
             exit 1
           fi

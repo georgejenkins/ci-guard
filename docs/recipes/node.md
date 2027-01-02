@@ -12,6 +12,7 @@ Malicious npm packages often use a stolen token to publish more of themselves, o
 
 `.github/workflows/build.yml`:
 
+{% raw %}
 ```yaml
 name: build
 on:
@@ -19,12 +20,18 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write # the server needs to know which job this is
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   build:
+    needs: guard
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -34,6 +41,7 @@ jobs:
       - run: npm run build
       - run: npm test
 ```
+{% endraw %}
 
 The policy:
 
@@ -58,6 +66,7 @@ Yarn 1 has a hostname of its own for the same registry.
 
 `.github/workflows/build.yml`:
 
+{% raw %}
 ```yaml
 name: build
 on:
@@ -65,12 +74,18 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write # the server needs to know which job this is
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   build:
+    needs: guard
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -80,6 +95,7 @@ jobs:
       - run: yarn build
       - run: yarn test
 ```
+{% endraw %}
 
 The policy:
 
@@ -102,6 +118,7 @@ privileges: { sudo: false, docker: none }
 
 `.github/workflows/build.yml`:
 
+{% raw %}
 ```yaml
 name: build
 on:
@@ -109,14 +126,20 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write # the server needs to know which job this is
 env:
   npm_config_audit: false # it needs POST
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   build:
+    needs: guard
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -127,6 +150,7 @@ jobs:
       - run: pnpm build
       - run: pnpm test
 ```
+{% endraw %}
 
 The policy:
 

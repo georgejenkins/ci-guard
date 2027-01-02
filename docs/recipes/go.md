@@ -12,6 +12,7 @@ Go's proxy fetches any module that it is asked for, from any host. A step could 
 
 `.github/workflows/build.yml`:
 
+{% raw %}
 ```yaml
 name: build
 on:
@@ -19,12 +20,18 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write # the server needs to know which job this is
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   build:
+    needs: guard
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -32,6 +39,7 @@ jobs:
       - run: go build ./...
       - run: go test ./...
 ```
+{% endraw %}
 
 The policy:
 

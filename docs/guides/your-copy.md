@@ -25,6 +25,7 @@ The released action applies [the policy that a repository has](repository-policy
    ```
 
    Before you copy them, [check the release](https://github.com/georgejenkins/ci-guard/blob/HEAD/SECURITY.md#check-a-release). This proves that ci-guard's own workflow built the files in `dist/`.
+   For a policy server, you also need [identify.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/server/identify.yml), which [its guide](policy-server.md#4-connect-the-action) explains.
 3. Set up [a policy server](policy-server.md) or [standalone mode](standalone.md), and change `config.json` as those guides say.
 4. If the repository is private, allow your other repositories to use it under **Settings > Actions > General > Access**.
 
@@ -38,8 +39,10 @@ steps:
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 ```
 
+With a policy server, each job also needs [a ticket](policy-server.md#5-add-a-guard-job-to-each-workflow).
+
 A job uses the settings in that commit. After you change `config.json`, `settings.yml` or `maximum-policy.yml`, update the commit in every workflow.
 
 ## Update it
 
-[Check the release](https://github.com/georgejenkins/ci-guard/blob/HEAD/SECURITY.md#check-a-release) that you want, and copy its `action.yml` and `dist/` again. Keep your own `config.json` and policy files. Try the new version in one workflow before you update the others.
+[Check the release](https://github.com/georgejenkins/ci-guard/blob/HEAD/SECURITY.md#check-a-release) that you want, and copy its `action.yml` and `dist/` again. Keep your own `config.json` and policy files. If `examples/server/identify.yml` has changed, copy it too, and set `SERVER` in it again. Update the policy server before the workflows. Try the new version in one workflow before you update the others.

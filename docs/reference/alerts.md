@@ -123,6 +123,7 @@ Nothing inside a job can take these back.
 | `agent-silent` | There was no report from the job's agent for 35 seconds, and GitHub says that the job still runs. |
 | `monitoring-stopped` | The agent says that it no longer sees what steps do. |
 | `never-checked-in` | A job ran for 5 minutes, or to its end, without asking for its policy. This needs [the GitHub App's webhook](../guides/policy-server.md#notice-jobs-that-skip-ci-guard). |
+| `ticket-reused` | Something besides the job's agent asked for a policy with [a ticket](../concepts/security-model.md#identity-tokens-and-tickets). A step of the same run, or someone who reads its log, may have tried to pose as the job. The server raises this once for each job. |
 
 `agent-silent` needs a GitHub App. Without one, the server can't tell a job that ended from one whose agent was stopped.
 

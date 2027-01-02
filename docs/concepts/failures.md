@@ -27,7 +27,7 @@ To detect from outside the VM that something stopped ci-guard, use a [policy ser
 
 | What is down | Running jobs | New jobs |
 | --- | --- | --- |
-| Policy server | Keep their policy. The agent sends its events later. If the server isn't back at the end, the summary says how many are lost. The server gets no reports, so it raises no alerts. | The agent tries for 60 seconds. Then the job fails, with its network closed. |
+| Policy server | Keep their policy. The agent sends its events later. If the server isn't back at the end, the summary says how many are lost. The server gets no reports, so it raises no alerts. | The guard job tries six times and fails, and GitHub skips the jobs that need it. If the server stops after that, the agent tries for 60 seconds. Then the job fails, with its network closed. |
 | GitHub's API | Keep their policy | The same as above |
 | The policy repository | Keep their policy | Use the last good policies, which the server keeps |
 | `github.com`, where Tetragon is downloaded from | Not affected | Fail at setup if their policy is, or could be, in enforce mode. Otherwise they run without monitoring. |

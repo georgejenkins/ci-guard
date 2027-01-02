@@ -1,6 +1,7 @@
 # Releases run from tags, and the job is in a reusable workflow that the
 # platform team owns. A repository can't get this policy with a workflow of its
-# own.
+# own. A ticket doesn't prove which workflow a job is in, so this one needs
+# id-token: write and no ticket.
 version: 1
 match:
   repository_id: "456789"

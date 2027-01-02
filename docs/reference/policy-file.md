@@ -60,19 +60,19 @@ With a policy server or in standalone mode, a field that is left out of a local 
 
 ### `match`
 
-Every field that is present must match the job. All but `job` come from its identity token.
+Every field that is present must match the job. All but `job` come from an identity token that GitHub signed: that of the run's [guard job](../guides/policy-server.md#5-add-a-guard-job-to-each-workflow), or the job's own.
 
 | Field | Matches |
 | --- | --- |
 | `repository_id` | The repository's numeric ID, in quotes. `gh api repos/OWNER/REPO --jq .id` prints it. Always set it, because a repository's name can be used again after it is renamed or deleted. |
 | `workflow_ref` | The workflow file and the ref it runs from, such as `example-org/api/.github/workflows/build.yml@refs/heads/main`. A `*` at the end matches any ending. |
-| `job_workflow_ref` | The same for a reusable workflow that the job is in |
+| `job_workflow_ref` | The same for a reusable workflow that the job is in. The job has to use [its own identity token](../guides/policy-server.md#jobs-in-reusable-workflows), because a ticket doesn't prove this. |
 | `event_name` | A list of events, such as `[push, schedule]` |
 | `job` | A list of jobs by their ID, which is the key under `jobs:` in the workflow file, such as `[build, test]`. Use it with `workflow_ref`. |
 
 - For a pull request, the ref is `refs/pull/<number>/merge`. Use `@refs/pull/*`.
 - If a job could match two policies, the server refuses the whole set. The order of files never matters. If one policy for a workflow has `job`, the others for it need `job` too.
-- GitHub's identity token doesn't have the job's ID. The agent tells the server, before the job's first step, and the server never changes its answer.
+- A ticket has the job's ID from the workflow file. For a job with a token of its own or in a reusable workflow, the agent tells the server the ID, before the job's first step. The server never changes its answer.
 
 ### `jobs`
 
@@ -327,7 +327,7 @@ GitHub's runner needs these, so a policy can't remove them:
 
 ## The strict default
 
-It applies to a job that no central policy matches, to one that can't identify itself to the policy server, and in standalone mode to a repository without a policy.
+It applies to a job that no central policy matches, to one that has neither a ticket nor an identity token for the policy server, and in standalone mode to a repository without a policy.
 
 - It allows only the hosts that every job can reach.
 - `sudo` is off, and Docker can only build.
@@ -356,7 +356,7 @@ enforce_unlisted_from: 2027-06-01
 
 So what your tools have in common needs to be written only once. An entry in a policy is added to these.
 
-The server uses the file beside the policies. The copy in the action is for jobs that can't identify themselves, and for all jobs with a policy if there is no server.
+The server uses the file beside the policies. The copy in the action is for jobs without a ticket, and for all jobs with a policy if there is no server.
 
 ## How a repository's policy is merged
 

@@ -6,13 +6,15 @@ nav_order: 7
 
 # Action
 
-## Input
+## Inputs
 
 | Input | Value |
 | --- | --- |
 | `github-token` | The job's own token, which is the default. The agent uses it to read the repository's own policy, and public lists from GitHub. |
+| `ticket` | What the workflow's [guard job](../guides/policy-server.md#5-add-a-guard-job-to-each-workflow) got for this job. Only for a policy server. |
+| `check-run-id` | The number that GitHub gave the job, which is the default. It goes to the policy server with the ticket. Don't set it. |
 
-There are no inputs for the mode, the policy or the server, because a workflow could then loosen its own rules.
+There are no inputs for the mode, the policy or the server, because a workflow could then loosen its own rules. A ticket is for one job, and the policy server chooses the policy.
 
 ## Files
 
@@ -21,8 +23,9 @@ These sit in the action's own repository. See [Make your own copy of the action]
 | File | Content |
 | --- | --- |
 | `config.json` | The settings below |
-| `settings.yml` | [Settings for every job](policy-file.md#settings-for-every-job) that can't identify itself, and for every job without a server |
+| `settings.yml` | [Settings for every job](policy-file.md#settings-for-every-job) without a ticket, and for every job without a server |
 | `maximum-policy.yml` | The most that a repository can allow itself, in standalone mode |
+| `.github/workflows/identify.yml` | What guard jobs call, with a policy server. It has the server's address too. |
 
 | Setting in `config.json` | Value | Default |
 | --- | --- | --- |
@@ -34,8 +37,10 @@ These sit in the action's own repository. See [Make your own copy of the action]
 
 | Permission | Needed for |
 | --- | --- |
-| `id-token: write` | Getting a policy from the server. Without it, the job gets the strict default. |
+| `id-token: write` | The [guard job](../guides/policy-server.md#5-add-a-guard-job-to-each-workflow), with a policy server. Other jobs need it only if they log in somewhere with their identity. |
 | `contents: read` | Reading [the repository's own policy](../guides/repository-policy.md) without a policy server, unless the repository is public. Also for GitHub's own firewall. |
+
+With a policy server, a job that has `id-token: write` and no `ticket` uses an identity token of its own. Only a policy with [`job_workflow_ref`](policy-file.md#match) needs that. With neither, the job gets the [strict default](policy-file.md#the-strict-default).
 
 ## Runners
 

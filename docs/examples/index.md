@@ -72,6 +72,7 @@ A short example for each feature: the part of the policy, a step of a workflow, 
 | Example | Complete file |
 | --- | --- |
 | [Run the policy server](../guides/policy-server.md) | [compose.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/server/compose.yml) |
+| [Give each job a ticket](../guides/policy-server.md#5-add-a-guard-job-to-each-workflow) | [identify.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/server/identify.yml), [enforce.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/workflows/enforce.yml) |
 | [Set a maximum without a server](../guides/standalone.md) | [maximum-policy.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/standalone/maximum-policy.yml) |
 | [Write a policy from earlier runs](policies.md#write-a-policy-from-earlier-runs) | |
 | [Check policies before they are used](policies.md#check-policies-before-they-are-used) | [check-policies.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/workflows/check-policies.yml) |

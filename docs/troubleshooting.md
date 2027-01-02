@@ -121,7 +121,7 @@ The first lines of the summary name the policy and the reason.
 | Message | What to do |
 | --- | --- |
 | `No central policy matches this job.` | Compare [`match`](reference/policy-file.md#match) with the job. A pull request has another ref than its branch. In the server's log, `policy bound` has the job's `workflow_ref` and event. |
-| `This job can't get an identity token.` | Add `id-token: write` under `permissions`. Pull requests from forks can't have it. |
+| `This job has no ticket from its workflow's guard job.` | Add [the guard job](guides/policy-server.md#5-add-a-guard-job-to-each-workflow), list it under `needs`, and pass the job's ticket to ci-guard. If the guard job says that GitHub gives no identity token, give it `id-token: write`. Pull requests from forks can't have a ticket. |
 | `Nothing is blocked`, although the repository has a policy | The file has to be on the default branch. If it is, use the latest release of ci-guard in the workflow. |
 | Another [entry](reference/policy-file.md#jobs) than you expected, or none | The first lines of the summary name it. `ci-guard validate` warns about entries for jobs that don't exist. |
 | `Requested in this repository's own policy, but not applied` | The central policy doesn't allow these. Ask the platform team to add them. |
@@ -130,7 +130,7 @@ The first lines of the summary name the policy and the reason.
 
 ## The policy server refuses a job
 
-The server's log has `"msg":"request refused"` with the reason:
+The guard job, or the job itself, shows the reason. The server's log has it too, with `"msg":"request refused"`:
 
 | Reason | What to do |
 | --- | --- |
@@ -140,6 +140,12 @@ The server's log has `"msg":"request refused"` with the reason:
 | `there are rules for single jobs of this workflow, but this release of the action doesn't say which job it is in` | Use the latest release of ci-guard in the workflow. |
 | `the job isn't running` | A finished job, or a copy of its token, asked for a policy. |
 | `GitHub hasn't confirmed that the job is running` | GitHub's API is slow or down, or the App lacks the Actions (read) permission. |
+| `only a job of … gets tickets` | The guard job has to call the workflow that `--identify-workflow` names. Don't copy its steps into a job of your own. |
+| `this server gives no tickets` | Start the server with [`--identify-workflow`](reference/server.md#options). |
+| `this is the job …, but its ticket is for the job …` | Use `[github.job]` in the expression for `ticket`, and not the name of another job. |
+| `something else has used a ticket for this job`, `another job has used the ticket of the job …` | The server has also raised [`ticket-reused`](reference/alerts.md#from-the-policy-server). Two jobs with the same ticket are a mistake in the workflow. Otherwise, find out which step or person used it before you run the job again. |
+| `the ticket isn't valid` | The server doesn't have the ticket. It keeps them in `--data` for 60 days, so this folder has to survive a restart. |
+| `send the job's identity token as a bearer token` | The server is older than the action, and doesn't know tickets. Update the server. |
 | `this release of the action doesn't know the policy's rules…` | Use the latest release of ci-guard in the workflow. |
 | `loading central policies` | The server has no valid set yet. The message names the file and the line. |
 

@@ -13,6 +13,8 @@ services:
       - --app-id=123456
       - --app-key-file=/app.pem
       - --policy-repo=example-org/ci-policies/policies
+      # identify.yml in your copy of the action. Guard jobs call it.
+      - --identify-workflow=example-org/ci-guard/.github/workflows/identify.yml
       # Optional: notice jobs that skip ci-guard, and cancel their runs.
       - --webhook-secret-file=/webhook-secret
       - --cancel-runs

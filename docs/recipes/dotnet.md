@@ -10,6 +10,7 @@ nav_order: 6
 
 `.github/workflows/build.yml`:
 
+{% raw %}
 ```yaml
 name: build
 on:
@@ -17,14 +18,20 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write # the server needs to know which job this is
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   build:
+    needs: guard
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -33,6 +40,7 @@ jobs:
       - run: dotnet build --no-restore
       - run: dotnet test --no-build
 ```
+{% endraw %}
 
 The policy:
 

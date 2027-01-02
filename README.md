@@ -134,6 +134,26 @@ You don't have to write it from nothing. [`ci-guard suggest`](docs/guides/enforc
 
 The policy server also raises an alert when a workflow goes somewhere new or starts a new program, and notices jobs that run without ci-guard.
 
+With a policy server, each workflow gets a small guard job, which shows GitHub's identity token to the server and gets a ticket for each other job. Your build jobs don't need `id-token: write`, so a malicious package can't get a token for your cloud accounts there:
+
+```yaml
+jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
+  build:
+    needs: guard
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
+      - run: npm ci
+```
+
+[Add a guard job to each workflow](docs/guides/policy-server.md#5-add-a-guard-job-to-each-workflow) explains it.
+
 ## Requirements
 
 - A GitHub-hosted Ubuntu 24.04 or 26.04 runner with an x64 processor. On others, the job gets a warning and isn't monitored.

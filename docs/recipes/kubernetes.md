@@ -12,6 +12,7 @@ ci-guard only lets HTTPS through on port 443, which EKS, GKE and AKS use. A clus
 
 `.github/workflows/deploy.yml`:
 
+{% raw %}
 ```yaml
 name: deploy
 on:
@@ -19,13 +20,22 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   deploy:
+    needs: guard
     runs-on: ubuntu-24.04
     environment: production
+    permissions:
+      contents: read
+      id-token: write # AWS accepts this job's identity
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
@@ -34,6 +44,7 @@ jobs:
       - run: aws eks update-kubeconfig --name main
       - run: helm upgrade --install api ./chart --atomic
 ```
+{% endraw %}
 
 The policy:
 

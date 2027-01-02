@@ -19,6 +19,7 @@ In the app registration, add a federated credential for GitHub with the entity t
 
 `.github/workflows/deploy.yml`:
 
+{% raw %}
 ```yaml
 name: deploy
 on:
@@ -26,15 +27,24 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write
 env:
   AZURE_CORE_COLLECT_TELEMETRY: false
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   deploy:
+    needs: guard
     runs-on: ubuntu-24.04
     environment: production
+    permissions:
+      contents: read
+      id-token: write # Azure accepts this job's identity
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
@@ -44,6 +54,7 @@ jobs:
       - run: zip -r app.zip dist
       - run: az webapp deploy --resource-group api --name example-org-api --src-path app.zip
 ```
+{% endraw %}
 
 The policy:
 

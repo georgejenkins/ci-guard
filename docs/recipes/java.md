@@ -14,6 +14,7 @@ To limit a registry by method or path, list it under [`https`](../reference/poli
 
 `.github/workflows/build.yml`:
 
+{% raw %}
 ```yaml
 name: build
 on:
@@ -21,12 +22,18 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write # the server needs to know which job this is
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   build:
+    needs: guard
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -35,6 +42,7 @@ jobs:
           cache: maven
       - run: mvn --batch-mode verify
 ```
+{% endraw %}
 
 The policy:
 
@@ -52,6 +60,7 @@ privileges: { sudo: false, docker: none }
 
 `.github/workflows/build.yml`:
 
+{% raw %}
 ```yaml
 name: build
 on:
@@ -59,12 +68,18 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write # the server needs to know which job this is
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   build:
+    needs: guard
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -73,6 +88,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - run: ./gradlew build
 ```
+{% endraw %}
 
 The policy:
 

@@ -25,7 +25,7 @@ A complete workflow and policy for the tools that you use. Copy both, and put yo
 
 The recipes are written for a [policy server](../guides/policy-server.md). They also work [without one](#without-a-policy-server).
 
-1. **Add ci-guard to the workflow.** Copy the recipe's workflow, or change yours: put the ci-guard step before all others, and add `id-token: write` to `permissions`.
+1. **Add ci-guard to the workflow.** Copy the recipe's workflow, or change yours: add the `guard` job, and in each other job `needs: guard` and the ci-guard step with its ticket, before all other steps. [The server's guide](../guides/policy-server.md#5-add-a-guard-job-to-each-workflow) explains these lines.
 2. **Add the policy** to the folder that the policy server reads. Replace `example-org/api`, the name of the workflow file and the branch. `gh api repos/OWNER/REPO --jq .id` prints the number for `repository_id`.
 3. **Monitor first.** Set `mode: monitor` and run the workflow. The job summary lists what the policy doesn't allow yet under **Names outside the policy**. With [`tls_visibility: true`](../reference/policy-file.md#tls_visibility), it also checks the methods and paths under `https`, and lists the others under **Requests that enforce mode would block**. Add what the job needs.
 4. **Set `mode: enforce`.** [Move a workflow to enforce mode](../guides/enforce.md) has more on this step.
@@ -45,15 +45,16 @@ A policy covers all jobs of a workflow file. To keep them apart, make a file for
 
 ## Jobs that log in or publish
 
-With a policy server, every job needs `id-token: write`. Any step can then request an identity, for a cloud account or a registry as well. It could also print the identity to the job's log, for someone else to use. So don't rely on the policy alone, and make sure that the other side accepts only the job that is meant to log in:
+Cloud accounts and registries accept the identity token of a job that has `id-token: write`. Every step of that job can then request an identity, for any service. It could also print the identity to the job's log, for someone else to use. So don't rely on the policy alone, and make sure that only the job that is meant to log in can do it:
 
-1. **Keep that job small.** Install packages and run builds in another job, and hand over the result as an artifact.
-2. **Give it an environment**, such as `environment: production`. In the repository's settings, create it under **Environments** before the first run, because GitHub otherwise makes one without rules.
-3. **Limit the environment** to the branch or the tags that you deploy from, under **Deployment branches and tags**. Otherwise anyone who can push a branch can use it. You can also require an approval there.
-4. **Name the environment on the other side**: in the registry's form for trusted publishers, or in the subject that the cloud account trusts, which is `repo:example-org/api:environment:production`.
+1. **Give only that job the permission.** Under the workflow's own `permissions`, `id-token: write` would be for every job. ci-guard doesn't need it there, because the `guard` job has its own.
+2. **Keep that job small.** Install packages and run builds in another job, and hand over the result as an artifact.
+3. **Give it an environment**, such as `environment: production`. In the repository's settings, create it under **Environments** before the first run, because GitHub otherwise makes one without rules.
+4. **Limit the environment** to the branch or the tags that you deploy from, under **Deployment branches and tags**. Otherwise anyone who can push a branch can use it. You can also require an approval there.
+5. **Name the environment on the other side**: in the registry's form for trusted publishers, or in the subject that the cloud account trusts, which is `repo:example-org/api:environment:production`.
 
 In repositories created, renamed or transferred after July 15, 2026, the subject has the numbers of the owner and the repository too, as in `repo:example-org@123456/api@456789:environment:production`. [GitHub's reference](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims) has the details. In a private repository, environments need a paid plan.
 
 ## Without a policy server
 
-Save the policy as [`.github/ci-policy.yml`](../guides/repository-policy.md) on the repository's default branch, without `match`. If the repository has other workflows, put it under [`jobs`](../guides/repository-policy.md#give-jobs-their-own-rules) instead, for example as `build.yml/*`. If a recipe has a policy for each job, make an entry for each, such as `release.yml/publish`. The workflow then uses `georgejenkins/ci-guard`, and needs `id-token: write` only if it logs in somewhere with it. In [standalone mode](../guides/standalone.md), `maximum-policy.yml` has to allow the same hosts.
+Save the policy as [`.github/ci-policy.yml`](../guides/repository-policy.md) on the repository's default branch, without `match`. If the repository has other workflows, put it under [`jobs`](../guides/repository-policy.md#give-jobs-their-own-rules) instead, for example as `build.yml/*`. If a recipe has a policy for each job, make an entry for each, such as `release.yml/publish`. The workflow then uses `georgejenkins/ci-guard`. Leave out the `guard` job, and `needs: guard` and `ticket` in the others. In [standalone mode](../guides/standalone.md), `maximum-policy.yml` has to allow the same hosts.

@@ -171,6 +171,8 @@ match:
   job_workflow_ref: example-org/workflows/.github/workflows/publish.yml@refs/heads/main
 ```
 
+The last one needs [the job's own identity token](../guides/policy-server.md#jobs-in-reusable-workflows) instead of a ticket.
+
 If one job could match two files, the server refuses the whole set, so the order of files never matters.
 
 ## Let a repository limit itself further

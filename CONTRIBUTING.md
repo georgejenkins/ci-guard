@@ -31,9 +31,9 @@ $ go test ./internal/gateway -run '^$' -fuzz FuzzStream -fuzztime 5m -fuzzminimi
 
 The others are `FuzzMessages` in `internal/resolver`, `FuzzParse` in `internal/policy`, `FuzzArgs` in `internal/redact` and `FuzzIndex` in `internal/source`.
 
-The `e2e` workflow runs the action on hosted runners. It compares the report with what the job did, and tests the policy server with a real identity token. In enforce mode it tries to reach what is blocked, to become root, and as root to stop ci-guard.
+The `e2e` workflow runs the action on hosted runners. It compares the report with what the job did, and tests the policy server with a real identity token. Its `guard` and `guarded` jobs pass tickets on, with a copy of the server in each. In enforce mode it tries to reach what is blocked, to become root, and as root to stop ci-guard.
 
-It doesn't cover a GitHub App in an organization, pull requests from forks, and GitHub's own firewall. Try these by hand before a release that changes them.
+It doesn't cover a GitHub App in an organization, a guard job that calls `identify.yml` in another repository, pull requests from forks, and GitHub's own firewall. Try these by hand before a release that changes them.
 
 Some of GitHub's runners have a DNS server and a proxy for `api.github.com` on the VM, and others don't. `e2e/local-dns.sh proxy` sets up the same on a VM that has neither. Without `proxy`, nothing answers at the proxy's address, so a job only works there if ci-guard doesn't lead it to the VM. The script changes the VM's DNS settings, so run it only on a hosted runner.
 
@@ -88,4 +88,4 @@ In `docs/examples/`, a step that is followed by a table is a test: the `examples
 
 ci-guard knows the credential files of common tools and the risky settings from `internal/policy/defaults.yml`. To add one, change that file and the table in `docs/reference/alerts.md`.
 
-In `docs/recipes/`, the `recipes` workflow runs each pair of a workflow and a policy, with the project of the same name in `e2e/recipes/`. `node e2e/recipes.mjs list` prints the names. Steps that publish or deploy run with a login that isn't valid, so this tests the hosts and not the result.
+In `docs/recipes/`, the `recipes` workflow runs each pair of a workflow and a policy, with the project of the same name in `e2e/recipes/`. It leaves out the guard job, and each job uses its own identity token instead. `node e2e/recipes.mjs list` prints the names. Steps that publish or deploy run with a login that isn't valid, so this tests the hosts and not the result.

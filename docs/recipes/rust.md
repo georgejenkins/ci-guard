@@ -10,6 +10,7 @@ nav_order: 5
 
 `.github/workflows/build.yml`:
 
+{% raw %}
 ```yaml
 name: build
 on:
@@ -17,16 +18,23 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write # the server needs to know which job this is
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   build:
+    needs: guard
     runs-on: ubuntu-24.04
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: cargo build --locked
       - run: cargo test --locked
 ```
+{% endraw %}
 
 The policy:
 

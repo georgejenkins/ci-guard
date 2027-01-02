@@ -32,6 +32,7 @@ The bucket's name is part of the hostname. ci-guard decrypts these requests, bec
 
 `.github/workflows/deploy.yml`:
 
+{% raw %}
 ```yaml
 name: deploy
 on:
@@ -39,13 +40,22 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   deploy:
+    needs: guard
     runs-on: ubuntu-24.04
     environment: production
+    permissions:
+      contents: read
+      id-token: write # AWS accepts this job's identity
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
@@ -54,6 +64,7 @@ jobs:
       - run: aws s3 sync dist s3://example-org-site --delete
       - run: aws cloudfront create-invalidation --distribution-id E1EXAMPLE --paths "/*"
 ```
+{% endraw %}
 
 The policy:
 
@@ -77,6 +88,7 @@ kill_on: [runner-memory-access, action-changed]
 
 `.github/workflows/deploy.yml`:
 
+{% raw %}
 ```yaml
 name: deploy
 on:
@@ -84,13 +96,22 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   deploy:
+    needs: guard
     runs-on: ubuntu-24.04
     environment: production
+    permissions:
+      contents: read
+      id-token: write # AWS accepts this job's identity
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
@@ -103,6 +124,7 @@ jobs:
       - run: docker build --tag 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:latest --push .
       - run: aws ecs update-service --cluster main --service api --force-new-deployment
 ```
+{% endraw %}
 
 The policy:
 

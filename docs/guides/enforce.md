@@ -161,7 +161,7 @@ dns: [registry.npmjs.org]
 privileges: { sudo: false, docker: none }
 ```
 
-Pull requests from forks can't identify themselves. They always get the strict default.
+Pull requests from forks can't get [a ticket](policy-server.md#5-add-a-guard-job-to-each-workflow). Their jobs always get the strict default.
 
 ## 7. Enforce the strict default
 

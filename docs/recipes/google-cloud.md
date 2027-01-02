@@ -25,6 +25,7 @@ Anyone can push to Artifact Registry with an account of their own, so the policy
 
 `.github/workflows/deploy.yml`:
 
+{% raw %}
 ```yaml
 name: deploy
 on:
@@ -32,13 +33,22 @@ on:
     branches: [main]
 permissions:
   contents: read
-  id-token: write
 jobs:
+  guard:
+    permissions:
+      id-token: write
+    uses: example-org/ci-guard/.github/workflows/identify.yml@<commit SHA>
   deploy:
+    needs: guard
     runs-on: ubuntu-24.04
     environment: production
+    permissions:
+      contents: read
+      id-token: write # Google Cloud accepts this job's identity
     steps:
       - uses: example-org/ci-guard@<commit SHA>
+        with:
+          ticket: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
@@ -48,6 +58,7 @@ jobs:
       - run: docker build --tag "europe-west1-docker.pkg.dev/example-project/api/api:$GITHUB_SHA" --push .
       - run: gcloud run deploy api --region europe-west1 --image "europe-west1-docker.pkg.dev/example-project/api/api:$GITHUB_SHA"
 ```
+{% endraw %}
 
 The policy:
 
