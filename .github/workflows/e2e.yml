@@ -189,6 +189,95 @@ jobs:
         if: always()
         run: cat server.log
 
+  # Takes tickets from one job to the next, as a guard job does. The server isn't
+  # one that both jobs can reach, so the second one gets a copy of what it knows.
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    outputs:
+      tickets: ${{ steps.ask.outputs.tickets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Start the policy server
+        env:
+          REPOSITORY_ID: ${{ github.repository_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/policies"
+          envsubst < e2e/tickets/policy.yml | tee "$RUNNER_TEMP/policies/policy.yml"
+          IDENTIFY_WORKFLOW="${WORKFLOW_REF%@*}" e2e/server.sh policies
+      - name: Ask for tickets
+        id: ask
+        run: e2e/identify.sh
+      - name: Without an identity
+        run: |
+          env -u ACTIONS_ID_TOKEN_REQUEST_URL GITHUB_OUTPUT="$RUNNER_TEMP/fork" e2e/identify.sh
+          test "$(cat "$RUNNER_TEMP/fork")" = 'tickets={}'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tickets
+          path: ${{ runner.temp }}/data/tickets
+          if-no-files-found: error
+      - name: Server log
+        if: always()
+        run: cat "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/github.log"
+
+  guarded:
+    needs: [build, guard]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tickets
+          path: ${{ runner.temp }}/data/tickets
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Start the policy server
+        env:
+          REPOSITORY_ID: ${{ github.repository_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/policies"
+          envsubst < e2e/tickets/policy.yml > "$RUNNER_TEMP/policies/policy.yml"
+          IDENTIFY_WORKFLOW="${WORKFLOW_REF%@*}" e2e/server.sh policies
+      - id: number
+        uses: ./e2e/check-run-id
+      - name: Set up
+        env:
+          TOKEN: ${{ github.token }}
+          TICKET: ${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}
+          CHECK_RUN_ID: ${{ steps.number.outputs.check-run-id }}
+        run: env "INPUT_TICKET=$TICKET" "INPUT_CHECK-RUN-ID=$CHECK_RUN_ID" e2e/start.sh '{"server":"https://localhost:8443"}'
+      - name: Check
+        env:
+          TICKETS: ${{ needs.guard.outputs.tickets }}
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+        run: node e2e/tickets.mjs
+      - name: Server log
+        if: always()
+        run: cat "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/github.log"
+
   # Runs the whole chain in enforce mode: GitHub's identity token, the policy
   # server, the gateway and the lock-down.
   enforce:

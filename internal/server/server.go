@@ -30,6 +30,11 @@ type Server struct {
 	History *History
 	// Watch notices jobs whose agent is stopped or missing.
 	Watch *Watch
+	// Tickets are for jobs without an identity token. Only a job of
+	// IdentifyWorkflow gets them, which is owner/name/.github/workflows/file, or
+	// empty.
+	Tickets          *Tickets
+	IdentifyWorkflow string
 	// EventSecret is the GitHub App's webhook secret, or empty if GitHub sends
 	// no events.
 	EventSecret []byte
@@ -43,6 +48,7 @@ func (s *Server) Handler() http.Handler {
 		io.WriteString(w, "ok\n")
 	})
 	mux.HandleFunc("POST "+api.BindPath, s.bind)
+	mux.HandleFunc("POST "+api.TicketsPath, s.tickets)
 	mux.HandleFunc("POST "+api.HealthPath, s.health)
 	mux.HandleFunc("POST "+api.EventsPath, s.history)
 	if len(s.EventSecret) > 0 {
@@ -56,12 +62,46 @@ const (
 	maxBody  = 4 << 10
 )
 
+const needToken = "send the job's identity token as a bearer token"
+
+// verify returns the job that a token identifies, or nil after it has refused
+// the token.
+func (s *Server) verify(ctx context.Context, w http.ResponseWriter, token string) *Identity {
+	id, err := s.Verifier.Verify(ctx, token)
+	switch {
+	case errors.Is(err, errOwner):
+		s.fail(w, nil, http.StatusForbidden, errOwner.Error(), nil)
+	case errors.Is(err, errKeys):
+		s.fail(w, nil, http.StatusServiceUnavailable, errKeys.Error(), err)
+	case err != nil:
+		s.fail(w, nil, http.StatusUnauthorized, "the identity token isn't valid", err)
+	default:
+		return id
+	}
+	return nil
+}
+
+// confirm asks GitHub whether a job is running. It returns false after it has
+// refused the job.
+func (s *Server) confirm(ctx context.Context, w http.ResponseWriter, id *Identity) bool {
+	if s.GitHub == nil {
+		return true
+	}
+	err := s.GitHub.ConfirmJob(ctx, id)
+	if errors.Is(err, errNotRunning) || errors.Is(err, errNoAccess) {
+		s.fail(w, id, http.StatusForbidden, err.Error(), nil)
+	} else if err != nil {
+		s.fail(w, id, http.StatusServiceUnavailable, "GitHub hasn't confirmed that the job is running", err)
+	}
+	return err == nil
+}
+
 func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || len(token) > maxToken {
-		s.fail(w, nil, http.StatusUnauthorized, "send the job's identity token as a bearer token", nil)
+	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if (scheme != "Bearer" && scheme != api.TicketScheme) || len(token) > maxToken {
+		s.fail(w, nil, http.StatusUnauthorized, needToken, nil)
 		return
 	}
 	var req api.BindRequest
@@ -81,16 +121,14 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	id, err := s.Verifier.Verify(ctx, token)
-	switch {
-	case errors.Is(err, errOwner):
-		s.fail(w, nil, http.StatusForbidden, errOwner.Error(), nil)
-		return
-	case errors.Is(err, errKeys):
-		s.fail(w, nil, http.StatusServiceUnavailable, errKeys.Error(), err)
-		return
-	case err != nil:
-		s.fail(w, nil, http.StatusUnauthorized, "the identity token isn't valid", err)
+	var id *Identity
+	var ticket *ticketed // nil if the job has a token of its own
+	if scheme == api.TicketScheme {
+		id, jobID, ticket = s.redeem(w, token, req.CheckRunID, req.RunAttempt, jobID)
+	} else {
+		id = s.verify(ctx, w, token)
+	}
+	if id == nil {
 		return
 	}
 
@@ -109,21 +147,16 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	if b == nil {
-		if s.GitHub != nil {
-			if err := s.GitHub.ConfirmJob(ctx, id); errors.Is(err, errNotRunning) || errors.Is(err, errNoAccess) {
-				s.fail(w, id, http.StatusForbidden, err.Error(), nil)
-				return
-			} else if err != nil {
-				s.fail(w, id, http.StatusServiceUnavailable, "GitHub hasn't confirmed that the job is running", err)
-				return
-			}
+		if !s.confirm(ctx, w, id) {
+			return
 		}
 		var problem *refusal
 		if b, problem = s.choose(ctx, id, jobID, req.Key); problem != nil {
 			s.fail(w, id, problem.code, problem.message, problem.err)
 			return
 		}
-		if tooOld(b) {
+		b.Ticket = ticket != nil
+		if tooOld(b) || ticket != nil && !s.claim(w, ticket, id) {
 			return
 		}
 		if b, created, err = s.Store.Create(b); err != nil {
@@ -132,6 +165,14 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if b.Key != req.Key && (ticket != nil || b.Ticket) {
+		// A step in another job can have read a ticket and said that it is in this
+		// job, with the ID of one that has a looser policy. The agent must not go
+		// on with that.
+		s.Watch.Reused(b.Job)
+		s.fail(w, id, http.StatusConflict, "something else has used a ticket for this job", nil)
+		return
+	}
 	if tooOld(b) {
 		return
 	}
@@ -139,7 +180,7 @@ func (s *Server) bind(w http.ResponseWriter, r *http.Request) {
 	log := s.Log.With(jobAttrs(id)...)
 	switch {
 	case created:
-		log.Info("policy bound", "job_id", b.JobID, "policy", b.Name, "version", b.Version, "mode", b.Policy.Mode, "local", b.Local, "entry", b.Entry)
+		log.Info("policy bound", "job_id", b.JobID, "policy", b.Name, "version", b.Version, "mode", b.Policy.Mode, "local", b.Local, "entry", b.Entry, "ticket", b.Ticket)
 	case b.Key == req.Key:
 		log.Info("policy sent again")
 	default:

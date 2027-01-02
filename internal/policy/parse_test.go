@@ -257,6 +257,7 @@ func FuzzParse(f *testing.F) {
 }
 
 // Each job has to start with ci-guard, except where the command is all it needs.
+// With a policy server, only the guard job can have an identity.
 func TestExampleWorkflows(t *testing.T) {
 	files, err := filepath.Glob("../../examples/workflows/*.yml")
 	if err != nil || len(files) == 0 {
@@ -269,19 +270,40 @@ func TestExampleWorkflows(t *testing.T) {
 		}
 		var workflow struct {
 			Permissions map[string]string
-			Jobs        map[string]struct{ Steps []struct{ Uses string } }
+			Jobs        map[string]struct {
+				Needs       any
+				Uses        string
+				Permissions map[string]string
+				Steps       []struct {
+					Uses string
+					With map[string]string
+				}
+			}
 		}
 		if err := yaml.Unmarshal(data, &workflow); err != nil || len(workflow.Jobs) == 0 {
 			t.Errorf("%s: %v", f, err)
 		}
+		if workflow.Permissions["id-token"] != "" {
+			t.Errorf("%s: every job can identify itself", f)
+		}
+		guard := workflow.Jobs["guard"]
 		for name, job := range workflow.Jobs {
+			if job.Uses != "" {
+				if name != "guard" || job.Permissions["id-token"] != "write" || !strings.HasPrefix(job.Uses, "example-org/ci-guard/.github/workflows/identify.yml@") {
+					t.Errorf("%s: the job %s isn't a guard job", f, name)
+				}
+				continue
+			}
 			first := job.Steps[0].Uses
 			own := strings.HasPrefix(first, "example-org/ci-guard@")
 			if !own && !strings.HasPrefix(first, "georgejenkins/ci-guard@") && !strings.HasPrefix(filepath.Base(f), "check-") {
 				t.Errorf("%s: the job %s starts with %q", f, name, first)
 			}
-			if own && workflow.Permissions["id-token"] != "write" {
-				t.Errorf("%s: the job %s can't identify itself", f, name)
+			if own && (guard.Uses == "" || job.Needs != "guard" || job.Steps[0].With["ticket"] != "${{ fromJSON(needs.guard.outputs.tickets)[github.job] }}") {
+				t.Errorf("%s: the job %s has no ticket", f, name)
+			}
+			if own && job.Permissions["id-token"] != "" {
+				t.Errorf("%s: the job %s can identify itself", f, name)
 			}
 		}
 	}

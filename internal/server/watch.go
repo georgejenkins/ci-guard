@@ -22,6 +22,9 @@ const (
 	AlertBlind = "monitoring-stopped"
 	// AlertMissing means that a job ran without asking for its policy.
 	AlertMissing = "never-checked-in"
+	// AlertReused means that something other than a job's agent used the job's
+	// ticket.
+	AlertReused = "ticket-reused"
 )
 
 const (
@@ -40,6 +43,7 @@ type Watch struct {
 	Policies *Policies
 	Store    *Store
 	History  *History // keeps the alerts
+	Tickets  *Tickets // says which jobs are guard jobs
 	// GitHub says whether a job still runs. Without it, a job that ended looks
 	// the same as one whose agent was stopped, so there are no alerts for that.
 	GitHub *GitHub
@@ -68,6 +72,7 @@ type watched struct {
 	suspect bool
 	raised  string // the server's own alert, if there was one
 	cancels int    // how often its run was cancelled
+	reused  bool   // something else used its ticket
 	ended   bool
 }
 
@@ -118,6 +123,16 @@ func (w *Watch) bound(b *Binding, now time.Time) *watched {
 		j.bound, j.mode, j.last, j.next, j.raised = true, b.Policy.Mode, now, time.Time{}, ""
 	}
 	return j
+}
+
+// Reused raises an alert, once, for a job whose ticket something else used too.
+func (w *Watch) Reused(key string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if j := w.jobs[key]; j != nil && !j.reused {
+		j.reused = true
+		w.note(j, AlertReused, "something besides this job's agent asked for a policy with its ticket")
+	}
 }
 
 func (w *Watch) add(j *watched) {
@@ -200,6 +215,11 @@ func (w *Watch) Ended(ref jobRef, now time.Time) error {
 // raise logs an alert. w.mu must be held.
 func (w *Watch) raise(j *watched, name, detail string) {
 	j.raised = name
+	w.note(j, name, detail)
+}
+
+// note logs and keeps an alert that changes nothing else. w.mu must be held.
+func (w *Watch) note(j *watched, name, detail string) {
 	log := w.Log.With(j.attrs()...)
 	log.Error("alert", "alert", name, "from", "server", "mode", j.mode, "detail", detail)
 	if err := w.History.Note(j.jobRef, j.bound, name, detail, time.Now().UTC()); err != nil {
@@ -258,6 +278,15 @@ func (w *Watch) check(ctx context.Context, j *watched, now time.Time) {
 	missing := !j.bound && j.raised == ""
 	reports := now.Sub(j.last) <= api.HealthLimit
 	w.mu.Unlock()
+	if missing {
+		// A guard job runs without an agent.
+		if g, err := w.Tickets.get(j.ID, j.Attempt); g != nil {
+			w.forget(j)
+			return
+		} else if err != nil {
+			log.Warn("the tickets can't be read", "error", err)
+		}
+	}
 
 	var running bool
 	var why string

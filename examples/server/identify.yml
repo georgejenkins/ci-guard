@@ -1,0 +1,42 @@
+# The guard job of each workflow calls this. GitHub lets that job identify itself
+# to the policy server, and it gets a ticket for each other job of the workflow.
+# Nothing else runs here, so no build can use the identity.
+#
+# Put it into your own copy of the action, as .github/workflows/identify.yml, with
+# your server's address. The server needs its name in --identify-workflow.
+name: identify
+on:
+  workflow_call:
+    outputs:
+      tickets:
+        description: A JSON object with a ticket for each job ID. It is empty for pull requests from forks.
+        value: ${{ jobs.identify.outputs.tickets }}
+jobs:
+  identify:
+    # The guard job sets the permissions.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tickets: ${{ steps.ask.outputs.tickets }}
+    steps:
+      - name: Ask for tickets
+        id: ask
+        shell: bash
+        env:
+          SERVER: https://ci-guard.example.com # the same as in config.json
+        run: |
+          if [ -z "$ACTIONS_ID_TOKEN_REQUEST_URL" ]; then
+            echo "GitHub gives this run no identity token, so its jobs get the strict default."
+            echo 'tickets={}' >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          token="$(curl -sSf --retry 5 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$SERVER" | jq -er .value)"
+          echo "::add-mask::$token"
+          answer="$RUNNER_TEMP/tickets.json"
+          if ! curl -sS --fail-with-body --retry 5 -H "Authorization: Bearer $token" -d '' -o "$answer" "$SERVER/v1/tickets"; then
+            echo "::error title=ci-guard::The policy server gave no tickets. $(cat "$answer" 2> /dev/null)"
+            exit 1
+          fi
+          tickets="$(jq -ec . "$answer")"
+          echo "tickets=$tickets" >> "$GITHUB_OUTPUT"

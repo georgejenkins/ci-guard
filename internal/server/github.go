@@ -227,6 +227,15 @@ func (g *GitHub) CancelRun(ctx context.Context, ref jobRef, force bool) error {
 	return err
 }
 
+// File returns a file of a repository at a commit.
+func (g *GitHub) File(ctx context.Context, repository, name, commit string) ([]byte, error) {
+	token, err := g.token(ctx, repository, "contents")
+	if err != nil {
+		return nil, err
+	}
+	return g.Client.File(ctx, token, repository, name, commit)
+}
+
 // LocalPolicy returns a repository's own policy file and the commit it is from.
 // The file is nil if there is none. base is a branch, or empty for the default
 // branch.

@@ -4,6 +4,11 @@ inputs:
   github-token:
     description: The job's own token. The agent uses it to read this repository's own policy, and public lists from GitHub.
     default: ${{ github.token }}
+  ticket:
+    description: What the workflow's guard job got for this job. With a policy server, this is how the job gets its policy.
+  check-run-id:
+    description: The number that GitHub gave this job. Leave it as it is.
+    default: ${{ job.check_run_id }}
 runs:
   using: node24
   pre: dist/pre.js

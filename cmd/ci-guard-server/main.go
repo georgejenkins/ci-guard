@@ -29,8 +29,8 @@ expects a proxy in front of it that adds HTTPS.
   --audience URL      this server's public address; tokens must be made for it
   --owner-id ID       numeric ID of an organization or user whose repositories
                       are served; can be repeated
-  --data DIR          where bindings, events and the last good policies are
-                      kept
+  --data DIR          where bindings, tickets, events and the last good
+                      policies are kept
 
 POLICIES is one of:
   --policy-repo OWNER/REPO[/FOLDER]
@@ -40,6 +40,10 @@ POLICIES is one of:
   --app-id ID         the GitHub App's ID or client ID
   --app-key-file FILE the GitHub App's private key
   --no-app            don't confirm with GitHub that jobs are running
+  --identify-workflow OWNER/REPO/.github/workflows/FILE
+                      the workflow that guard jobs call. Its jobs get a ticket
+                      for each other job of a run, which then needs no identity
+                      token
   --webhook-secret-file FILE
                       the App's webhook secret. The App then needs the
                       workflow job event, sent to URL/v1/github/events, to
@@ -55,7 +59,7 @@ POLICIES is one of:
 
 type config struct {
 	audience, data, policyRepo, policyDir, appID, appKeyFile string
-	secretFile                                               string
+	secretFile, identifyWorkflow                             string
 	noApp, cancelRuns                                        bool
 	owners                                                   []string
 	listen, issuer, api                                      string
@@ -73,6 +77,7 @@ func parseArgs(args []string) (*config, error) {
 	fs.StringVar(&c.appID, "app-id", "", "")
 	fs.StringVar(&c.appKeyFile, "app-key-file", "", "")
 	fs.BoolVar(&c.noApp, "no-app", false, "")
+	fs.StringVar(&c.identifyWorkflow, "identify-workflow", "", "")
 	fs.StringVar(&c.secretFile, "webhook-secret-file", "", "")
 	fs.BoolVar(&c.cancelRuns, "cancel-runs", false, "")
 	fs.StringVar(&c.listen, "listen", ":8080", "")
@@ -90,10 +95,12 @@ func parseArgs(args []string) (*config, error) {
 		return nil, errors.New("--audience, --owner-id and --data are needed")
 	case (c.policyRepo == "") == (c.policyDir == ""):
 		return nil, errors.New("use either --policy-repo or --policy-dir")
-	case c.noApp && (c.appID != "" || c.appKeyFile != "" || c.policyRepo != "" || c.secretFile != "" || c.cancelRuns):
+	case c.noApp && (c.appID != "" || c.appKeyFile != "" || c.policyRepo != "" || c.secretFile != "" || c.cancelRuns || c.identifyWorkflow != ""):
 		return nil, errors.New("--no-app can't be used with the App's options or --policy-repo")
 	case !c.noApp && !hasApp:
 		return nil, errors.New("--app-id and --app-key-file are needed, or --no-app")
+	case c.identifyWorkflow != "" && !server.IsWorkflowFile(c.identifyWorkflow):
+		return nil, errors.New("--identify-workflow must look like owner/repo/.github/workflows/identify.yml")
 	case c.refresh < 10*time.Second:
 		return nil, errors.New("--refresh must be at least 10s")
 	}
@@ -119,12 +126,15 @@ func main() {
 }
 
 func run(ctx context.Context, c *config, log *slog.Logger) error {
-	s := &server.Server{Log: log}
+	s := &server.Server{Log: log, IdentifyWorkflow: c.identifyWorkflow}
 	var err error
 	if s.Verifier, err = server.NewVerifier(c.issuer, c.audience, c.owners); err != nil {
 		return err
 	}
 	if s.Store, err = server.OpenStore(filepath.Join(c.data, "bindings")); err != nil {
+		return err
+	}
+	if s.Tickets, err = server.OpenTickets(filepath.Join(c.data, "tickets")); err != nil {
 		return err
 	}
 	if s.History, err = server.OpenHistory(c.data); err != nil {
@@ -168,7 +178,7 @@ func run(ctx context.Context, c *config, log *slog.Logger) error {
 			return errors.New("the webhook secret must have at least 16 characters")
 		}
 	}
-	s.Watch = &server.Watch{Policies: s.Policies, Store: s.Store, History: s.History, GitHub: s.GitHub, Cancel: c.cancelRuns, Log: log}
+	s.Watch = &server.Watch{Policies: s.Policies, Store: s.Store, History: s.History, Tickets: s.Tickets, GitHub: s.GitHub, Cancel: c.cancelRuns, Log: log}
 	if err := s.Watch.Load(time.Now()); err != nil {
 		log.Error("some jobs that were running before the restart aren't watched", "error", err)
 	}
@@ -204,7 +214,7 @@ func run(ctx context.Context, c *config, log *slog.Logger) error {
 
 func prune(ctx context.Context, s *server.Server, log *slog.Logger) {
 	for tick := time.NewTicker(24 * time.Hour); ; {
-		if err := errors.Join(s.Store.Prune(time.Now()), s.History.Prune(time.Now())); err != nil {
+		if err := errors.Join(s.Store.Prune(time.Now()), s.Tickets.Prune(time.Now()), s.History.Prune(time.Now())); err != nil {
 			log.Error("old files could not be deleted", "error", err)
 		}
 		select {

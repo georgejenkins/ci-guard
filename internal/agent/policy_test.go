@@ -73,9 +73,10 @@ func (f *fakeGitHub) start(t *testing.T) *github.Client {
 func TestServerPolicy(t *testing.T) {
 	var handler http.HandlerFunc
 	requests := 0
+	authorization := "Bearer the-token"
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
-		if r.Method != "POST" || r.URL.Path != api.BindPath || r.Header.Get("Authorization") != "Bearer the-token" || r.Header.Get(api.JobHeader) != "build" {
+		if r.Method != "POST" || r.URL.Path != api.BindPath || r.Header.Get("Authorization") != authorization || r.Header.Get(api.JobHeader) != "build" {
 			t.Errorf("got %s %s with %q", r.Method, r.URL, r.Header)
 		}
 		handler(w, r)
@@ -123,6 +124,26 @@ func TestServerPolicy(t *testing.T) {
 	if err != nil || j.problem != "" || j.report.Name != "build.yml" || j.report.Version != "c1" || j.report.Mode != policy.ModeMonitor || !reflect.DeepEqual(*j.policy, want) || len(b.key) == 0 {
 		t.Errorf("got %+v, %v", j, err)
 	}
+
+	// A ticket says nothing about the job, so its numbers go with it.
+	var asked api.BindRequest
+	handler = func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		json.Unmarshal(data, &asked)
+		r.Body = io.NopCloser(strings.NewReader(string(data)))
+		answer("build.yml", "")(w, r)
+	}
+	authorization = "Ticket the-ticket"
+	ticketed := with(func(s *Setup) { s.Ticket, s.Token, s.CheckRunID, s.RunAttempt = "the-ticket", "", "5002", "1" })
+	if j, _, err := get(ticketed, time.Minute); err != nil || j.report.Name != "build.yml" || asked.CheckRunID != "5002" || asked.RunAttempt != "1" {
+		t.Errorf("with a ticket: got %+v, %v after %+v", j, err, asked)
+	}
+	// If something else used it first, the job can't go on, even in monitor mode.
+	handler = fail(409, `{"error": "something else has used a ticket for this job"}`)
+	if j, _, err := get(ticketed, time.Minute); j != nil || err == nil || !strings.Contains(err.Error(), "something else") || requests != 1 {
+		t.Errorf("with a used ticket: got %+v, %v after %d requests", j, err, requests)
+	}
+	authorization = "Bearer the-token"
 
 	// The server may need a moment, such as while GitHub starts the job.
 	handler = func(w http.ResponseWriter, r *http.Request) {
@@ -178,7 +199,7 @@ func TestServerPolicy(t *testing.T) {
 		"version: 1\nenforce_unlisted_from: 2020-01-01\nblocklist: [evil.example]": policy.ModeEnforce,
 	} {
 		j, _, err := get(with(func(s *Setup) { s.Token, s.Settings = "", settings }), time.Minute)
-		if err != nil || j.policy.Mode != mode || j.report.Mode != mode || !strings.Contains(j.report.Reason, "id-token: write") || requests != 0 ||
+		if err != nil || j.policy.Mode != mode || j.report.Mode != mode || !strings.Contains(j.report.Reason, "no ticket from its workflow's guard job") || requests != 0 ||
 			j.policy.Blocks("evil.example") != (settings != "") || !j.policy.AllowsRequest("api.github.com", "POST", "/repos/example-org/api/issues") ||
 			!j.policy.AllowsHost(storageHost) || j.policy.AllowsHost("evilaccount.blob.core.windows.net") {
 			t.Errorf("without a token: got %+v, %v", j, err)

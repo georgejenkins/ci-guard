@@ -115,6 +115,34 @@ func replace[T any](dst **T, v *T) {
 	}
 }
 
+// WorkflowJob is a job in a workflow file.
+type WorkflowJob struct {
+	// Uses is the reusable workflow that the job calls, or empty.
+	Uses string `json:"uses,omitempty"`
+	// Matrix means that the job can have several copies.
+	Matrix bool `json:"matrix,omitempty"`
+}
+
+// WorkflowJobs returns the jobs of a workflow file by their IDs.
+func WorkflowJobs(data []byte) (map[string]WorkflowJob, error) {
+	var w struct {
+		Jobs map[string]struct {
+			Uses     string    `yaml:"uses"`
+			Strategy yaml.Node `yaml:"strategy"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &w); err != nil {
+		return nil, err
+	}
+	jobs := make(map[string]WorkflowJob, len(w.Jobs))
+	for id, j := range w.Jobs {
+		if IsJobID(id) {
+			jobs[id] = WorkflowJob{j.Uses, !j.Strategy.IsZero()}
+		}
+	}
+	return jobs, nil
+}
+
 // CheckJobs warns about entries for jobs that aren't in workflows, which is the
 // folder with the repository's workflow files. Such an entry has no effect.
 func (p *Policy) CheckJobs(workflows fs.FS) (problems []Problem) {
@@ -127,20 +155,19 @@ func (p *Policy) CheckJobs(workflows fs.FS) (problems []Problem) {
 			warn("this has no effect, because there is no workflow file %s", j.Workflow)
 			continue
 		}
-		var w struct {
-			Jobs map[string]struct {
-				Uses string `yaml:"uses"`
-			} `yaml:"jobs"`
+		if err != nil || j.Job == "*" {
+			continue
 		}
-		if err != nil || yaml.Unmarshal(data, &w) != nil || j.Job == "*" {
+		jobs, err := WorkflowJobs(data)
+		if err != nil {
 			continue
 		}
 		// The jobs of a reusable workflow are in another file.
 		reuses := false
-		for _, x := range w.Jobs {
+		for _, x := range jobs {
 			reuses = reuses || x.Uses != ""
 		}
-		if _, ok := w.Jobs[j.Job]; !ok && !reuses {
+		if _, ok := jobs[j.Job]; !ok && !reuses {
 			warn("this has no effect, because %s has no job with the ID %s", j.Workflow, j.Job)
 		}
 	}

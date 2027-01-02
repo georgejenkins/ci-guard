@@ -19,6 +19,9 @@ type Binding struct {
 	// JobID is the job's ID in its workflow file. The agent said it, before the
 	// job's first step. It is empty if the agent is too old for that.
 	JobID string `json:"job_id,omitempty"`
+	// Ticket means that the job asked with a ticket. Identity then has what the
+	// guard job's token said about the run.
+	Ticket bool `json:"ticket,omitempty"`
 	// BindResponse is what the agent on the job's VM gets.
 	api.BindResponse
 }
@@ -75,22 +78,14 @@ func (s *Store) Create(b *Binding) (*Binding, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	tmp, err := writeTemp(name, data)
-	if err != nil {
-		return nil, false, err
+	if created, err := createFile(name, data); err != nil || created {
+		return b, created, err
 	}
-	defer os.Remove(tmp)
-	// Unlike a rename, a link fails if the name exists. The first one wins.
-	if err := os.Link(tmp, name); errors.Is(err, fs.ErrExist) {
-		old, err := s.Get(b.Identity.CheckRunID, b.Identity.RunAttempt)
-		if err == nil && old == nil {
-			err = errors.New("the binding disappeared")
-		}
-		return old, false, err
-	} else if err != nil {
-		return nil, false, err
+	old, err := s.Get(b.Identity.CheckRunID, b.Identity.RunAttempt)
+	if err == nil && old == nil {
+		err = errors.New("the binding disappeared")
 	}
-	return b, true, syncDir(s.dir)
+	return old, false, err
 }
 
 // Since returns the bindings that were made after a time.
@@ -152,6 +147,22 @@ func writeTemp(name string, data []byte) (string, error) {
 		return "", err
 	}
 	return f.Name(), nil
+}
+
+// createFile writes a new file in one step. It returns false if name exists.
+func createFile(name string, data []byte) (bool, error) {
+	tmp, err := writeTemp(name, data)
+	if err != nil {
+		return false, err
+	}
+	defer os.Remove(tmp)
+	// Unlike a rename, a link fails if the name exists. The first one wins.
+	if err := os.Link(tmp, name); errors.Is(err, fs.ErrExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, syncDir(filepath.Dir(name))
 }
 
 // writeFile replaces name in one step.

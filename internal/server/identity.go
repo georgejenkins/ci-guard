@@ -33,6 +33,7 @@ type Identity struct {
 	RepositoryID      string `json:"repository_id"`
 	OwnerID           string `json:"repository_owner_id"`
 	WorkflowRef       string `json:"workflow_ref"`
+	WorkflowSHA       string `json:"workflow_sha,omitempty"`
 	JobWorkflowRef    string `json:"job_workflow_ref"`
 	EventName         string `json:"event_name"`
 	RunnerEnvironment string `json:"runner_environment"`
@@ -94,6 +95,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Identity, error) 
 	var c struct {
 		Repository        string `json:"repository"`
 		WorkflowRef       string `json:"workflow_ref"`
+		WorkflowSHA       string `json:"workflow_sha"`
 		JobWorkflowRef    string `json:"job_workflow_ref"`
 		EventName         string `json:"event_name"`
 		RunnerEnvironment string `json:"runner_environment"`
@@ -129,6 +131,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Identity, error) 
 		RepositoryID:      string(c.RepositoryID),
 		OwnerID:           string(c.OwnerID),
 		WorkflowRef:       c.WorkflowRef,
+		WorkflowSHA:       c.WorkflowSHA,
 		JobWorkflowRef:    c.JobWorkflowRef,
 		EventName:         c.EventName,
 		RunnerEnvironment: c.RunnerEnvironment,
@@ -252,6 +255,7 @@ func (k *signingKeys) fetch(ctx context.Context) error {
 var (
 	repositoryName = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
 	numericID      = regexp.MustCompile(`^[0-9]{1,20}$`)
+	commitID       = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 )
 
 func isID(s string) bool { return numericID.MatchString(s) }

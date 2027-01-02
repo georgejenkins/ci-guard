@@ -1,0 +1,7 @@
+version: 1
+match:
+  repository_id: "$REPOSITORY_ID"
+  workflow_ref: $WORKFLOW_REF
+  job: [guarded]
+mode: monitor
+dns: [registry.npmjs.org]

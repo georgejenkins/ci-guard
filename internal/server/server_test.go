@@ -35,6 +35,7 @@ const (
 	audience = "https://policy.example.com"
 	ownerID  = "77"
 	mainRef  = "example-org/api/.github/workflows/build.yml@refs/heads/main"
+	mainSHA  = "0123456789abcdef0123456789abcdef01234567"
 )
 
 var b64 = base64.RawURLEncoding
@@ -82,7 +83,7 @@ func (is *issuer) claims(change map[string]any) map[string]any {
 		"iss": is.URL, "aud": audience, "sub": "repo:example-org/api:ref:refs/heads/main",
 		"iat": time.Now().Unix(), "nbf": time.Now().Add(-time.Minute).Unix(), "exp": time.Now().Add(5 * time.Minute).Unix(),
 		"check_run_id": "5001", "run_id": "9001", "run_attempt": "1", "repository": "example-org/api",
-		"repository_id": "456789", "repository_owner_id": ownerID, "workflow_ref": mainRef, "job_workflow_ref": mainRef,
+		"repository_id": "456789", "repository_owner_id": ownerID, "workflow_ref": mainRef, "workflow_sha": mainSHA, "job_workflow_ref": mainRef,
 		"event_name": "push", "runner_environment": "github-hosted", "workflow": "build",
 	}
 	for k, v := range change {
@@ -127,7 +128,7 @@ func TestVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &Identity{"5001", "9001", "2", "example-org/api", "456789", ownerID, mainRef, mainRef, "push", "github-hosted", ""}
+	want := &Identity{"5001", "9001", "2", "example-org/api", "456789", ownerID, mainRef, mainSHA, mainRef, "push", "github-hosted", ""}
 	if !reflect.DeepEqual(id, want) {
 		t.Errorf("got %+v", id)
 	}
@@ -240,6 +241,7 @@ type fakeGitHub struct {
 	commit    string
 	files     map[string]string
 	local     map[string]string // the repository's own policy, by branch
+	workflow  string            // the file at mainSHA, or empty if it is missing
 	requests  []string
 	grants    []string
 	cancelled []string
@@ -349,6 +351,15 @@ func newFakeGitHub(t *testing.T) (*fakeGitHub, *GitHub) {
 			http.NotFound(w, r)
 		}
 	}
+	mux.HandleFunc("GET /repos/example-org/api/contents/.github/workflows/build.yml", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer contents:api" {
+			http.Error(w, "", http.StatusForbidden)
+		} else if f.workflow == "" || r.URL.Query().Get("ref") != mainSHA {
+			http.NotFound(w, r)
+		} else {
+			io.WriteString(w, f.workflow)
+		}
+	})
 	mux.HandleFunc("GET /repos/example-org/api/commits/{branch...}", local)
 	mux.HandleFunc("GET /repos/example-org/api/contents/.github/ci-policy.yml", local)
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -406,6 +417,9 @@ func (f *fixture) open(t *testing.T) {
 	if f.server.Store, err = OpenStore(filepath.Join(f.data, "bindings")); err != nil {
 		t.Fatal(err)
 	}
+	if f.server.Tickets, err = OpenTickets(filepath.Join(f.data, "tickets")); err != nil {
+		t.Fatal(err)
+	}
 	repo := &Repo{GitHub: f.server.GitHub, Repository: "example-org/policies", Folder: "ci"}
 	if f.server.Policies, err = OpenPolicies(t.Context(), repo, filepath.Join(f.data, "policies.json"), f.server.Log); err != nil {
 		t.Fatal(err)
@@ -413,7 +427,7 @@ func (f *fixture) open(t *testing.T) {
 	if f.server.History, err = OpenHistory(f.data); err != nil {
 		t.Fatal(err)
 	}
-	f.server.Watch = &Watch{Policies: f.server.Policies, Store: f.server.Store, History: f.server.History, GitHub: f.server.GitHub, Log: f.server.Log}
+	f.server.Watch = &Watch{Policies: f.server.Policies, Store: f.server.Store, History: f.server.History, Tickets: f.server.Tickets, GitHub: f.server.GitHub, Log: f.server.Log}
 	if err := f.server.Watch.Load(time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -429,9 +443,14 @@ func agentKey(t *testing.T) string {
 
 func (f *fixture) bind(t *testing.T, token, key string) (int, *api.BindResponse, *api.ErrorResponse) {
 	t.Helper()
-	body, _ := json.Marshal(api.BindRequest{Key: key})
+	return f.ask(t, "Bearer "+token, api.BindRequest{Key: key})
+}
+
+func (f *fixture) ask(t *testing.T, authorization string, ask api.BindRequest) (int, *api.BindResponse, *api.ErrorResponse) {
+	t.Helper()
+	body, _ := json.Marshal(ask)
 	req, _ := http.NewRequest("POST", f.http.URL+api.BindPath, bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", authorization)
 	if f.rules != "" {
 		req.Header.Set(api.RulesHeader, f.rules)
 	}

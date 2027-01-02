@@ -47,7 +47,11 @@ export interface Release {
 
 /** What the agent needs to get this job's policy. */
 export interface Setup extends Release {
-  /** The job's identity token. Empty if this job can't have one. */
+  /** What the workflow's guard job got for this job, or empty, and the job's own numbers. */
+  ticket: string
+  check_run_id: string
+  run_attempt: string
+  /** The job's own identity token. Empty if it has a ticket, or can't have a token. */
   token: string
   /** Why GitHub gave no token, although the job may have one. */
   error: string
@@ -134,10 +138,13 @@ export function expectsPolicy(release: Release): boolean {
   return release.server !== '' || release.standalone
 }
 
-/** Collects what the agent needs, with a token that proves to the policy server which job this is. */
+/** Collects what the agent needs, with a ticket or a token that says to the policy server which job this is. */
 export async function getSetup(release: Release, env = process.env, wait = 1000): Promise<Setup> {
   const setup: Setup = {
     ...release,
+    ticket: release.server ? (env['INPUT_TICKET'] ?? '') : '',
+    check_run_id: env['INPUT_CHECK-RUN-ID'] ?? '',
+    run_attempt: env['GITHUB_RUN_ATTEMPT'] ?? '',
     token: '',
     error: '',
     repository: env['GITHUB_REPOSITORY'] ?? '',
@@ -148,9 +155,11 @@ export async function getSetup(release: Release, env = process.env, wait = 1000)
     job: env['GITHUB_JOB'] ?? '',
     workspace: env['GITHUB_WORKSPACE'] ?? '',
   }
+  // The runner has printed it by now, but no later step has to.
+  if (setup.ticket) process.stdout.write(`::add-mask::${escapeData(setup.ticket)}\n`)
   const url = env['ACTIONS_ID_TOKEN_REQUEST_URL']
   const secret = env['ACTIONS_ID_TOKEN_REQUEST_TOKEN']
-  if (!release.server || !url || !secret) return setup
+  if (!release.server || setup.ticket || !url || !secret) return setup
   for (let i = 0; i < 4; i++) {
     if (i > 0) await new Promise(resolve => setTimeout(resolve, wait * 2 ** (i - 1)))
     try {

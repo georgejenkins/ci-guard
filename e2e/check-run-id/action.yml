@@ -1,0 +1,12 @@
+name: check-run-id
+description: Shows what the default of check-run-id in ../../action.yml gives.
+inputs:
+  check-run-id:
+    description: The number that GitHub gave this job.
+    default: ${{ job.check_run_id }}
+outputs:
+  check-run-id:
+    description: The input's value.
+runs:
+  using: node24
+  main: main.cjs

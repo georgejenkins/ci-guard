@@ -11,6 +11,15 @@ import (
 const BindPath = "/v1/bind"
 
 const (
+	// TicketsPath is where a guard job asks for tickets, with POST and its
+	// identity token. The answer is a JSON object that has one for each job ID.
+	TicketsPath = "/v1/tickets"
+	// TicketScheme comes before a ticket in the Authorization header. An identity
+	// token has Bearer there.
+	TicketScheme = "Ticket"
+)
+
+const (
 	// RulesHeader says which rules of a policy an agent knows. The first
 	// release doesn't send it. An agent ignores what it doesn't know, so the
 	// server has to tell.
@@ -28,11 +37,15 @@ const (
 	JobHeader = "Ci-Guard-Job"
 )
 
-// BindRequest asks for a job's policy. The identity token goes in the
-// Authorization header.
+// BindRequest asks for a job's policy. The identity token or the ticket goes in
+// the Authorization header.
 type BindRequest struct {
 	// Key is an Ed25519 public key in base64, made by the agent for this job.
 	Key string `json:"key"`
+	// CheckRunID and RunAttempt say which job asks. They are only for requests
+	// with a ticket, because an identity token has them.
+	CheckRunID string `json:"check_run_id,omitempty"`
+	RunAttempt string `json:"run_attempt,omitempty"`
 }
 
 // BindResponse is the policy that holds for the job.

@@ -32,7 +32,13 @@ import (
 type Setup struct {
 	// Server is the policy server's address, or empty if there is none.
 	Server string `json:"server"`
-	// Token is the job's identity token, or empty if the job can't have one.
+	// Ticket is what the workflow's guard job got for this job, or empty.
+	// CheckRunID and RunAttempt are the job's numbers, which go with it.
+	Ticket     string `json:"ticket"`
+	CheckRunID string `json:"check_run_id"`
+	RunAttempt string `json:"run_attempt"`
+	// Token is the job's own identity token, or empty if the job has a ticket or
+	// can't have a token.
 	Token string `json:"token"`
 	// Error says why a token that should be available isn't.
 	Error string `json:"error"`
@@ -151,8 +157,8 @@ func (b *binder) policy(ctx context.Context) (*jobPolicy, error) {
 		j, err = b.repository(ctx, settings)
 	case s.Error != "":
 		err = errors.New(s.Error)
-	case s.Token == "":
-		j = b.unlisted(settings, "This job can't get an identity token. It needs the id-token: write permission, which GitHub doesn't give to pull requests from forks.")
+	case s.Ticket == "" && s.Token == "":
+		j = b.unlisted(settings, "This job has no ticket from its workflow's guard job. Pull requests from forks can't get one.")
 	default:
 		j, err = b.server(ctx)
 	}
@@ -332,7 +338,12 @@ func bind(ctx context.Context, client *http.Client, id *Setup, key string) (res 
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return nil, false, errors.New("the policy server's address must start with https://")
 	}
-	body, err := json.Marshal(api.BindRequest{Key: key})
+	ask, authorization := api.BindRequest{Key: key}, "Bearer "+id.Token
+	if id.Ticket != "" {
+		ask.CheckRunID, ask.RunAttempt = id.CheckRunID, id.RunAttempt
+		authorization = api.TicketScheme + " " + id.Ticket
+	}
+	body, err := json.Marshal(ask)
 	if err != nil {
 		return nil, false, err
 	}
@@ -342,7 +353,7 @@ func bind(ctx context.Context, client *http.Client, id *Setup, key string) (res 
 	if err != nil {
 		return nil, false, err
 	}
-	req.Header.Set("Authorization", "Bearer "+id.Token)
+	req.Header.Set("Authorization", authorization)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(api.RulesHeader, strconv.Itoa(api.Rules))
 	req.Header.Set(api.JobHeader, id.Job)

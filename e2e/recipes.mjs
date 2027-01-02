@@ -112,7 +112,8 @@ function policy(id) {
 // The steps themselves are GitHub's to run, so this can't be a script.
 function prepare(id) {
   const { workflow } = of(id)
-  const jobs = workflow.split(/^jobs:\n/m)[1].split(/^(?= {2}[\w-]+:\n)/m)
+  // The guard job has no steps of its own. Here each job identifies itself instead.
+  const jobs = workflow.split(/^jobs:\n/m)[1].split(/^(?= {2}[\w-]+:\n)/m).filter(j => /^ {4}steps:\n/m.test(j))
   const job = tested[id] ? jobs.find(j => j.startsWith(`  ${tested[id]}:\n`)) : jobs.at(-1)
   const stepsOf = j => j.split(/^ {4}steps:\n/m)[1].replace(/^ {6}/gm, '').split(/^(?=- )/m)
   const items = stepsOf(job)
