@@ -25,6 +25,7 @@ The released action applies [the policy that a repository has](repository-policy
    ```
 
    Before you copy them, [check the release](https://github.com/georgejenkins/ci-guard/blob/HEAD/SECURITY.md#check-a-release). This proves that ci-guard's own workflow built the files in `dist/`.
+
    For a policy server, you also need [identify.yml](https://github.com/georgejenkins/ci-guard/blob/HEAD/examples/server/identify.yml), which [its guide](policy-server.md#4-connect-the-action) explains.
 3. Set up [a policy server](policy-server.md) or [standalone mode](standalone.md), and change `config.json` as those guides say.
 4. If the repository is private, allow your other repositories to use it under **Settings > Actions > General > Access**.

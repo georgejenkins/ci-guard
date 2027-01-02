@@ -133,6 +133,7 @@ jobs:
 - **Every job needs `guard`,** also one that comes after another job: `needs: [guard, build]`. GitHub passes tickets on only to jobs that list it there.
 - **No other job needs `id-token: write` for ci-guard.** A job that [logs in or publishes](../recipes/index.md#jobs-that-log-in-or-publish) with its identity has the permission for that, and uses a ticket like the others.
 - **A job without a ticket** gets the [strict default](../reference/policy-file.md#the-strict-default). Pull requests from forks never have one, because GitHub gives them no identity token.
+- **A job with a matrix** has one ticket for all its copies, and needs no other lines.
 - **The guard job is for one workflow file.** It can't be inside a reusable workflow that your repositories call.
 
 [Identity tokens and tickets](../concepts/security-model.md#identity-tokens-and-tickets) says what a ticket proves, and what someone could do with a stolen one.
